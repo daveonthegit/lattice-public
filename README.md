@@ -117,6 +117,8 @@ Each org can run its own Convex project on Convex's Free plan ($0/month, per tea
 For a small org (~10 people and their agents), Lattice's live-state traffic fits comfortably inside the Free plan (the 15-minute expiry cron alone is ~2,880 function calls/month).
 
 
+## License
+
 MIT — see [LICENSE](LICENSE). Bundled fonts and icons keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Agent wiring (Phase 3)
