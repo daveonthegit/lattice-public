@@ -1,0 +1,139 @@
+# Lattice
+
+Lightweight org work awareness for people and their agents: **see** who is doing what, **pull in** finished work, and **steer clear** of each other.
+
+Each org runs its own Convex project for live state (intents, landings, asks, overlaps, GitHub activity, and an append-only event log). Org knowledge stays as Markdown in the org's own git repository.
+
+## Phase 1 Scope (Convex Core)
+
+This repository currently implements Phase 1:
+
+- **Convex schema & append-only event log** (`convex/schema.ts`): `events`, `people`, `actors`, `tokens`, `intents`, `landings`, `asks`, `gh_activity`, and `overlaps`.
+- **CLI-facing HTTP actions** (`convex/http.ts`): `/api/health`, `/api/login`, `/api/tokens/revoke`, `/api/intents`, `/api/intents/touch`, `/api/intents/drop`, `/api/look` (plain text and `--json`), `/api/landings`, `/api/asks`, and `/api/asks/reply`. See [docs/http-contract.md](docs/http-contract.md) for the full contract.
+- **Overlap detection** (`convex/lib/overlaps.ts`, `convex/lib/dbHelpers.ts`): detects overlaps within the same repo by shared touched file (ignoring lockfiles and configured paths), same branch, same PR URL, or same area label. Overlaps only notify and never block.
+- **36 h quiet + expiry lifecycle** (`convex/expiry.ts`, `convex/crons.ts`): intents go `quiet` after 36 hours without a touch and `expired` 24 hours later (60 hours total), deactivating their overlaps. A periodic cron runs every 15 minutes.
+- **Safe `look` renderer** (`convex/lib/lookRenderer.ts`, `convex/lib/sanitize.ts`): renders the agent-facing text view fenced as untrusted informational data, collapses user text to one line with control characters stripped, and enforces a strict 1,200-character budget.
+
+## Phase 4: GitHub App
+
+Signed webhook receiver (`/github/webhook`), manifest-flow setup (`/github/setup`), unannounced-work tracking, auto-landing on merge, and a PR check named `lattice` that is always `neutral`. See [docs/github-app.md](docs/github-app.md). Never make the check required.
+
+## Phase 5: Web UI
+
+A live React UI (`web/`) with GitHub App sign-in, org-member-only access, asks, intents, people, repos, unannounced work and the knowledge pages. See [docs/web-ui.md](docs/web-ui.md).
+
+## Phase 6: Knowledge
+
+The instance repo's `knowledge/` Markdown is indexed in Convex on push webhooks, and `lattice know search|show|add|lint` use it. See [docs/knowledge.md](docs/knowledge.md).
+
+## Deployment
+
+See [docs/deploy.md](docs/deploy.md).
+
+## CLI: `lattice` (Phase 2)
+
+`bin/lattice` is a thin client in bash + `curl` + `jq` (plus `gh` for `login`). All logic lives on the server.
+
+### Install
+
+```bash
+install -m 0755 bin/lattice /usr/local/bin/lattice   # or symlink it onto your PATH
+lattice login --url https://<deployment>.convex.site --org <github-org>
+```
+
+`login` sends `gh auth token` to the server once and stores the returned revocable Lattice token in `~/.config/lattice/<org>.json` (mode 0600; the GitHub token is never stored). The org is picked for later commands from `LATTICE_ORG`, else the owner of the `origin` remote, else the only config file present.
+
+### Use
+
+```text
+lattice post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID]
+lattice look [--repo R | --all | --me] [--json]
+lattice land <pr-url> "<what now exists>" [--intent ID]
+lattice ask <login|@all> "<text>" [--ref ID]
+lattice reply <ask> yes|no|counter "<text>"
+lattice drop <intent>
+lattice know search <words> | show <path> | add <path.md> ... | lint   # org knowledge, see docs/knowledge.md
+lattice init [--force]            # LATTICE.md, AGENTS.md stanza, .claude/settings.json + .codex/hooks.json hooks
+lattice hooks install             # git pre-push hook; chains an existing one; refuses when core.hooksPath is set
+lattice wait --asks [--timeout S] # wait for an ask addressed to you
+lattice hook session-start|prompt|git|stop [--json]   # internal, for hooks (Phase 3)
+```
+
+The repo name comes from the `origin` remote (falling back to the directory name). Environment: `LATTICE_AGENT` (actor suffix, default `cli`), `LATTICE_TASK` (task id on posts), `LATTICE_QUIET=1` (session-start hook prints only when an overlap exists; no waiter), `LATTICE_WAIT=1` (opt in: the Stop hook waits up to `LATTICE_WAIT_TIMEOUT` seconds, default 20, for an ask), `LATTICE_CONFIG_DIR`, `LATTICE_CACHE_DIR`.
+
+**Failure rule:** if the server cannot be reached, every command prints `lattice: offline, nothing posted` and exits 0; `hook` subcommands always exit 0, print at most a few lines, and stay silent on any error. Lattice never stops work.
+
+### CLI tests
+
+```bash
+npm run test:cli
+```
+
+Runs `tests/cli/run.sh` against a local mock HTTP server (`tests/cli/mock_server.py`, Python 3) and a `gh` stub. No network or Convex account needed.
+
+## Local Setup
+
+Requirements: Node.js 20+ and npm. No Convex cloud account or login is required to typecheck or run the test suite.
+
+```bash
+npm install
+npm run typecheck
+npm test
+```
+
+Tests run in-memory against Convex's `convex-test` harness with Vitest (`@edge-runtime/vm`).
+
+### Optional: Running a Local Convex Dev Backend
+
+When you are ready to exercise HTTP requests against a running local backend (without deploying to cloud), run:
+
+```bash
+npx convex dev --local
+```
+
+Configure environment variables on your Convex deployment:
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `LATTICE_GITHUB_ORG` | **Required for `/api/login`.** GitHub org required for membership checks; when unset, `/api/login` refuses with `503 org_not_configured` | _(unset — login closed)_ |
+| `LATTICE_ALLOW_ANY_GITHUB_USER` | Local dev opt-in only: set to `1` to allow any valid GitHub user to log in without `LATTICE_GITHUB_ORG` | _(unset)_ |
+| `LATTICE_ORG_NAME` | Short org slug shown in the `look` header | `lattice` |
+| `LATTICE_IGNORE_FILES` | Comma-separated extra file names or `*.ext` patterns ignored by overlap detection (in addition to common lockfiles) | _(unset)_ |
+
+## Convex Free Plan Limits
+
+Each org can run its own Convex project on Convex's Free plan ($0/month, per team, with hard caps rather than surprise overage billing). From Convex's pricing and limits documentation:
+
+- **Function calls:** 1,000,000 / month
+- **Database storage:** 0.5 GB
+- **Database I/O:** 1 GB / month
+- **Data egress (bandwidth):** 1 GB / month
+- **Action compute:** 20 GB-hours / month
+- **File storage:** 1 GB
+- **Search storage:** 0.5 GB
+- **Team size:** up to 6 developers, up to 40 deployments per team
+- **Max document size:** 1 MiB
+
+For a small org (~10 people and their agents), Lattice's live-state traffic fits comfortably inside the Free plan (the 15-minute expiry cron alone is ~2,880 function calls/month).
+
+
+MIT — see [LICENSE](LICENSE). Bundled fonts and icons keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Agent wiring (Phase 3)
+
+Enforcement comes from hooks, not from agents choosing to read a file. Every hook is offline-safe (silent, exit 0, never denies a tool call) and is a no-op when `lattice` is not on `PATH`.
+
+| Event | Runs | Effect |
+| --- | --- | --- |
+| SessionStart (startup/resume/clear) | `lattice hook session-start` | `look` for this repo becomes context (quiet mode: only on overlap) |
+| PreToolUse, Bash | `lattice hook git` | only for `git commit`/`git push` (checked from the tool-call JSON): posts an intent from the branch name or last commit subject if none is live for actor+repo+branch, else touches it with changed files; prints one line |
+| UserPromptSubmit | `lattice hook prompt` | new asks/overlaps for you only, cached 60 s, usually nothing |
+| Stop (opt-in `LATTICE_WAIT=1`) | `lattice hook stop` | waits briefly for an ask, off when `LATTICE_QUIET=1` |
+
+**Claude Code:** `plugins/lattice` is a plugin (`hooks/hooks.json`, `skills/lattice/SKILL.md`); the repo root `.claude-plugin/marketplace.json` lists it. Try it with `claude --plugin-dir plugins/lattice`. Without the plugin, `lattice init` merges the same hooks into `.claude/settings.json`.
+
+**Codex:** `integrations/codex/hooks.json` (SessionStart, UserPromptSubmit, PreToolUse `^Bash$`); `lattice init` writes it to `.codex/hooks.json`. Codex asks you to trust project hooks once (`/hooks`); the project must be trusted too.
+
+**Git:** `lattice hooks install` writes `.git/hooks/pre-push` (never blocks; an existing hook is kept as `pre-push.pre-lattice` and still runs, with its exit code). If `core.hooksPath` is set it writes nothing and prints the line to add.
+
+Hook commands use `--json` so the text reaches the agent as `additionalContext`; plain stdout that begins with `[` is parsed as JSON by Claude Code and Codex. Text written by other people stays inside the server's `[lattice data]` fence and on one line.

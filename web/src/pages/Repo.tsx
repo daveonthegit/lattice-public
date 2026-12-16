@@ -1,0 +1,73 @@
+import { useQuery } from "convex/react";
+import { useMemo } from "react";
+import { Link, useParams } from "react-router-dom";
+import { api } from "../../../convex/_generated/api";
+import { useApp } from "../ctx";
+import { agoLong, plural } from "../format";
+import { Crumbs, Icon, IntentRow, LandingRow, Loading, SectionHead } from "../ui";
+
+export function RepoPage() {
+  const { repo = "" } = useParams();
+  const { session, viewer, org } = useApp();
+  const data = useQuery(api.web.repo, { session, repo });
+  const names = useMemo(() => ({} as Record<string, string>), []);
+  if (!data) return <Loading />;
+  if (!data.ok) {
+    return (
+      <main>
+        <Crumbs items={[{ label: "Repos" }, { label: repo }]} />
+        <div className="empty"><h3>Nothing seen in {repo} yet</h3><p>A repo shows up after its first intent, landing or branch.</p><Link className="btn sm" to="/">Back to Now</Link></div>
+      </main>
+    );
+  }
+  const now = data.at;
+  const intents = [...data.live, ...data.quiet];
+  return (
+    <main>
+      <Crumbs items={[{ label: "Repos" }, { label: <span className="mono">{data.repo}</span> }]} />
+      <div className="page-h">
+        <Icon name="folder-code" size="lg" style={{ width: 30, height: 30, color: "var(--fg-2)", marginTop: 2 }} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <h1>{data.repo}</h1>
+          <div className="meta-line">
+            <span>{plural(data.people, "person", "people")} in it now</span>
+            {data.overlaps ? <span className="ov" style={{ height: 20 }}>{plural(data.overlaps, "overlap")}</span> : null}
+          </div>
+        </div>
+        <div className="acts"><a className="btn" href={`https://github.com/${org}/${data.repo}`} target="_blank" rel="noreferrer"><Icon name="square-share-line" size="sm" />GitHub</a></div>
+      </div>
+
+      <section className="repo-view section" aria-labelledby="h-now">
+        <SectionHead><span id="h-now">In it now</span></SectionHead>
+        {intents.length === 0 ? <div className="empty"><h3>Nobody is in {data.repo} right now</h3><p>Live and quiet intents for this repo show here.</p></div> : (
+          <div className="lat"><div className="person"><div className="rows">
+            {intents.map((i) => <IntentRow key={i.intentId} i={i} now={now} viewer={viewer} names={names} />)}
+          </div></div></div>
+        )}
+      </section>
+
+      <div className="section repo-view">
+        <section aria-labelledby="h-land">
+          <SectionHead sub="reuse before you rebuild"><span id="h-land">Recent landings</span></SectionHead>
+          {data.landings.length === 0 ? <div className="empty"><h3>No landings yet</h3><p>Merged PRs and <span className="mono">lattice land</span> lines show here.</p></div> : (
+            <div className="lat"><div className="person" style={{ paddingTop: 8 }}><div className="rows">
+              {data.landings.map((l) => <LandingRow key={l.landingId} l={l} now={now} />)}
+            </div></div></div>
+          )}
+        </section>
+        <div style={{ marginTop: 28 }}>
+          <section className="card">
+            <h3><Icon name="chat-round-dots" />Open asks about it</h3>
+            {data.asks.length === 0 ? <p className="note" style={{ margin: 0 }}>No open asks mention {data.repo}.</p> : data.asks.map((a) => (
+              <Link className="mini" to="/asks" key={a.askId}>
+                <Icon name="chat-round-dots" size="sm" style={{ color: "var(--ask)" }} />
+                <span><span className="w">{a.text}</span><br /><span className="m nowrap">{a.askId} · {a.state} · from {a.fromLogin}/{a.fromAgent} · {agoLong(a.createdAt, now)}</span></span>
+                <Icon name="alt-arrow-right" />
+              </Link>
+            ))}
+          </section>
+        </div>
+      </div>
+    </main>
+  );
+}

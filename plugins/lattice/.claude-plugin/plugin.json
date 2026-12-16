@@ -1,0 +1,6 @@
+{
+  "name": "lattice",
+  "version": "0.1.0",
+  "description": "Org work awareness for agents: look at session start, auto-post intents on git commit/push, surface asks and overlaps. Hooks never block a tool call and stay silent when offline.",
+  "license": "MIT"
+}

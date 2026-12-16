@@ -1,0 +1,134 @@
+import { v } from "convex/values";
+import { internalMutation } from "./_generated/server";
+import {
+  allocateAskId,
+  appendEvent,
+  ensurePersonAndActor,
+} from "./lib/dbHelpers";
+import { normalizeLogin, sanitizeOneLine } from "./lib/sanitize";
+
+export const createAsk = internalMutation({
+  args: {
+    actor: v.string(),
+    login: v.string(),
+    to: v.string(),
+    text: v.string(),
+    ref: v.optional(v.string()),
+    now: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const now = args.now ?? Date.now();
+    const fromLogin = normalizeLogin(args.login);
+    const rawTo = sanitizeOneLine(args.to, 64);
+    const to = rawTo.toLowerCase() === "@all" ? "@all" : normalizeLogin(rawTo);
+    const text = sanitizeOneLine(args.text, 280);
+    const ref = args.ref ? sanitizeOneLine(args.ref, 200) : undefined;
+
+    if (!to) throw new Error("to is required");
+    if (!text) throw new Error("text is required");
+
+    await ensurePersonAndActor(ctx, {
+      login: fromLogin,
+      actor: args.actor,
+      now,
+    });
+
+    const askId = await allocateAskId(ctx);
+    const docId = await ctx.db.insert("asks", {
+      askId,
+      fromActor: args.actor,
+      fromLogin,
+      to,
+      text,
+      ref,
+      state: "open",
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const ask = (await ctx.db.get(docId))!;
+    await appendEvent(ctx, {
+      at: now,
+      actor: args.actor,
+      type: "ask",
+      payload: {
+        askId,
+        to,
+        text,
+        ref,
+      },
+    });
+
+    return ask;
+  },
+});
+
+export const replyAsk = internalMutation({
+  args: {
+    actor: v.string(),
+    login: v.string(),
+    askId: v.string(),
+    decision: v.union(
+      v.literal("yes"),
+      v.literal("no"),
+      v.literal("counter"),
+      v.literal("done"),
+      v.literal("withdrawn"),
+    ),
+    text: v.optional(v.string()),
+    now: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const now = args.now ?? Date.now();
+    const login = normalizeLogin(args.login);
+    await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+
+    const existing = await ctx.db
+      .query("asks")
+      .withIndex("by_askId", (q) => q.eq("askId", args.askId))
+      .first();
+
+    if (!existing) {
+      return null;
+    }
+
+    const cleanText = args.text ? sanitizeOneLine(args.text, 280) : undefined;
+    if (args.decision === "counter" && !cleanText) {
+      throw new Error("counter reply requires text");
+    }
+
+    const patch: {
+      state: "yes" | "no" | "counter" | "done" | "withdrawn";
+      replyText?: string;
+      counterText?: string;
+      repliedBy: string;
+      updatedAt: number;
+    } = {
+      state: args.decision,
+      repliedBy: args.actor,
+      updatedAt: now,
+    };
+
+    if (args.decision === "counter") {
+      patch.counterText = cleanText;
+    } else if (cleanText) {
+      patch.replyText = cleanText;
+    }
+
+    await ctx.db.patch(existing._id, patch);
+
+    const updated = (await ctx.db.get(existing._id))!;
+    await appendEvent(ctx, {
+      at: now,
+      actor: args.actor,
+      type: "ask.reply",
+      payload: {
+        askId: updated.askId,
+        decision: args.decision,
+        text: cleanText,
+      },
+    });
+
+    return updated;
+  },
+});

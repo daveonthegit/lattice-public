@@ -1,0 +1,1173 @@
+// Public queries and mutations for the web UI. Every call carries the web
+// session secret; nothing here is reachable without a live session, and a
+// session only exists for a verified org member (see webAuth.completeSignIn).
+import { v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
+import {
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
+import { DAY_MS, UNANNOUNCED_GRACE_MS } from "./lib/constants";
+import { appendEvent } from "./lib/dbHelpers";
+import { renderLookText } from "./lib/lookRenderer";
+import { getPageCore, listCore, searchCore, sourceUrl } from "./knowledge";
+import { buildLook } from "./look";
+import {
+  normalizeLogin,
+  normalizeRepo,
+  parseActor,
+  sanitizeOneLine,
+} from "./lib/sanitize";
+import { resolveSession, type SessionState } from "./lib/session";
+import { intentSizeValidator } from "./schema";
+
+type Viewer = Extract<SessionState, { state: "ok" }>;
+
+function org(): string {
+  return process.env.LATTICE_ORG_NAME || process.env.LATTICE_GITHUB_ORG || "lattice";
+}
+
+// ---------------------------------------------------------------------------
+// View shapes
+// ---------------------------------------------------------------------------
+
+export interface OverlapView {
+  key: string;
+  otherIntentId: string;
+  otherLogin: string;
+  otherAgent: string;
+  otherWhat: string;
+  reason: "file" | "branch" | "pr" | "area";
+  detail: string;
+  firstSeenAt: number;
+  acked: boolean;
+}
+
+export interface IntentView {
+  intentId: string;
+  actor: string;
+  agent: string;
+  login: string;
+  repo: string;
+  what: string;
+  size: "S" | "M" | "L";
+  state: Doc<"intents">["state"];
+  branch?: string;
+  areas: string[];
+  files: string[];
+  prUrl?: string;
+  source: Doc<"intents">["source"];
+  task?: string;
+  createdAt: number;
+  touchedAt: number;
+  quietAt: number;
+  expiresAt: number;
+  overlaps: OverlapView[];
+}
+
+export interface LandingView {
+  landingId: string;
+  actor: string;
+  agent: string;
+  login: string;
+  repo: string;
+  prUrl: string;
+  prRef: string; // "repo#58" when the URL is a PR, else the repo
+  whatExists: string;
+  auto: boolean;
+  intentId?: string;
+  files: string[];
+  landedAt: number;
+}
+
+export interface AskView {
+  askId: string;
+  fromActor: string;
+  fromLogin: string;
+  fromAgent: string;
+  to: string;
+  text: string;
+  ref?: string;
+  state: Doc<"asks">["state"];
+  replyText?: string;
+  counterText?: string;
+  repliedBy?: string;
+  createdAt: number;
+  updatedAt: number;
+  /** What the viewer can do with it right now. */
+  viewerCan: "answer" | "settle" | "withdraw" | "none";
+}
+
+export interface UnannouncedView {
+  id: string;
+  repo: string;
+  branch?: string;
+  pr?: string;
+  author: string;
+  firstSeenAt: number;
+  /** The person this belongs to (bots and second accounts resolved by alias). */
+  owner: string;
+  /** The viewer's own branch: they can post an intent for it. */
+  mine: boolean;
+}
+
+function prRefOf(repo: string, prUrl: string): string {
+  const m = /\/pull\/(\d+)/.exec(prUrl);
+  return m ? `${repo}#${m[1]}` : repo;
+}
+
+function toLandingView(l: Doc<"landings">): LandingView {
+  return {
+    landingId: l.landingId,
+    actor: l.actor,
+    agent: parseActor(l.actor).agent,
+    login: l.login,
+    repo: l.repo,
+    prUrl: l.prUrl,
+    prRef: prRefOf(l.repo, l.prUrl),
+    whatExists: l.whatExists,
+    auto: l.auto,
+    intentId: l.intentId,
+    files: l.files,
+    landedAt: l.landedAt,
+  };
+}
+
+function viewerCanAct(ask: Doc<"asks">, login: string): AskView["viewerCan"] {
+  if (ask.state === "open") {
+    if (ask.fromLogin === login) return "withdraw";
+    if (ask.to === login || ask.to === "@all") return "answer";
+    return "none";
+  }
+  if (ask.state === "counter" && ask.fromLogin === login) return "settle";
+  return "none";
+}
+
+function toAskView(a: Doc<"asks">, login: string): AskView {
+  return {
+    askId: a.askId,
+    fromActor: a.fromActor,
+    fromLogin: a.fromLogin,
+    fromAgent: parseActor(a.fromActor).agent,
+    to: a.to,
+    text: a.text,
+    ref: a.ref,
+    state: a.state,
+    replyText: a.replyText,
+    counterText: a.counterText,
+    repliedBy: a.repliedBy,
+    createdAt: a.createdAt,
+    updatedAt: a.updatedAt,
+    viewerCan: viewerCanAct(a, login),
+  };
+}
+
+/** Asks the viewer may see: addressed to them, to @all, or sent by them. */
+async function visibleAsks(
+  ctx: QueryCtx,
+  login: string,
+): Promise<Doc<"asks">[]> {
+  const out = new Map<string, Doc<"asks">>();
+  for (const state of ["open", "counter"] as const) {
+    for (const a of await ctx.db
+      .query("asks")
+      .withIndex("by_state", (q) => q.eq("state", state))
+      .collect()) {
+      if (a.to === login || a.to === "@all" || a.fromLogin === login) {
+        out.set(a.askId, a);
+      }
+    }
+  }
+  return [...out.values()].sort((a, b) => b.createdAt - a.createdAt);
+}
+
+// ---------------------------------------------------------------------------
+// World loader: active intents and overlaps, shared by several screens
+// ---------------------------------------------------------------------------
+
+async function loadActiveIntents(ctx: QueryCtx): Promise<Doc<"intents">[]> {
+  const live = await ctx.db
+    .query("intents")
+    .withIndex("by_state", (q) => q.eq("state", "live"))
+    .collect();
+  const quiet = await ctx.db
+    .query("intents")
+    .withIndex("by_state", (q) => q.eq("state", "quiet"))
+    .collect();
+  return [...live, ...quiet];
+}
+
+function buildIntentViews(
+  intents: Doc<"intents">[],
+  overlaps: Doc<"overlaps">[],
+  byId: Map<string, Doc<"intents">>,
+): IntentView[] {
+  const perIntent = new Map<string, OverlapView[]>();
+  for (const ov of overlaps) {
+    for (const [self, other] of [
+      [ov.a, ov.b],
+      [ov.b, ov.a],
+    ] as const) {
+      const o = byId.get(other);
+      const list = perIntent.get(self) ?? [];
+      list.push({
+        key: ov.overlapKey,
+        otherIntentId: other,
+        otherLogin: o?.login ?? "",
+        otherAgent: o ? parseActor(o.actor).agent : "",
+        otherWhat: o?.what ?? "",
+        reason: ov.reason,
+        detail: ov.detail,
+        firstSeenAt: ov.firstSeenAt,
+        acked: ov.ackedAt !== undefined,
+      });
+      perIntent.set(self, list);
+    }
+  }
+  return intents.map((i) => ({
+    intentId: i.intentId,
+    actor: i.actor,
+    agent: parseActor(i.actor).agent,
+    login: i.login,
+    repo: i.repo,
+    what: i.what,
+    size: i.size,
+    state: i.state,
+    branch: i.branch,
+    areas: i.areas,
+    files: i.files,
+    prUrl: i.prUrl,
+    source: i.source,
+    task: i.task,
+    createdAt: i.createdAt,
+    touchedAt: i.touchedAt,
+    quietAt: i.quietAt,
+    expiresAt: i.expiresAt,
+    overlaps: perIntent.get(i.intentId) ?? [],
+  }));
+}
+
+async function loadIntentViews(ctx: QueryCtx): Promise<IntentView[]> {
+  const intents = await loadActiveIntents(ctx);
+  const overlaps = await ctx.db
+    .query("overlaps")
+    .withIndex("by_active", (q) => q.eq("active", true))
+    .collect();
+  const byId = new Map(intents.map((i) => [i.intentId, i]));
+  // An overlap only counts while both sides are still active intents.
+  const live = overlaps.filter((o) => byId.has(o.a) && byId.has(o.b));
+  return buildIntentViews(intents, live, byId);
+}
+
+/** GitHub logins a person also uses (bots, second accounts) -> their login. */
+async function loadAliases(ctx: QueryCtx): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  for (const p of await ctx.db.query("people").collect()) {
+    for (const a of p.aliases) map.set(normalizeLogin(a), p.login);
+  }
+  return map;
+}
+
+async function unannouncedRows(
+  ctx: QueryCtx,
+  now: number,
+  viewerLogin: string,
+  aliases?: Map<string, string>,
+): Promise<UnannouncedView[]> {
+  const al = aliases ?? (await loadAliases(ctx));
+  const rows = await ctx.db
+    .query("gh_activity")
+    .withIndex("by_matchedIntentId", (q) => q.eq("matchedIntentId", undefined))
+    .collect();
+  return rows
+    .filter((r) => !r.ignored && now - r.firstSeenAt >= UNANNOUNCED_GRACE_MS)
+    .sort((a, b) => a.firstSeenAt - b.firstSeenAt)
+    .map((r) => ({
+      id: r._id,
+      repo: r.repo,
+      branch: r.branch,
+      pr: r.pr,
+      author: r.author,
+      firstSeenAt: r.firstSeenAt,
+      owner: al.get(normalizeLogin(r.author)) ?? normalizeLogin(r.author),
+      mine: (al.get(normalizeLogin(r.author)) ?? normalizeLogin(r.author)) === viewerLogin,
+    }));
+}
+
+type MutationResult<T> =
+  | ({ ok: true } & T)
+  | { ok: false; error: string };
+
+const NOT_SIGNED_IN = { ok: false as const, error: "unauthorized" as const };
+
+// ---------------------------------------------------------------------------
+// Queries
+// ---------------------------------------------------------------------------
+
+export const session = query({
+  args: { session: v.optional(v.string()) },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    return { ...s, org: org() };
+  },
+});
+
+/** Sidebar: counts, people and repos. */
+export const shell = query({
+  args: { session: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const now = Date.now();
+    const intents = await loadActiveIntents(ctx);
+    const live = intents.filter((i) => i.state === "live");
+    const asks = await visibleAsks(ctx, s.login);
+    const forYou = asks.filter(
+      (a) =>
+        (a.state === "open" &&
+          a.fromLogin !== s.login &&
+          (a.to === s.login || a.to === "@all")) ||
+        (a.state === "counter" && a.fromLogin === s.login),
+    );
+    const unannounced = await unannouncedRows(ctx, now, s.login);
+    const people = await ctx.db.query("people").collect();
+    const landings = await ctx.db
+      .query("landings")
+      .withIndex("by_landedAt", (q) => q.gte("landedAt", now - 7 * DAY_MS))
+      .collect();
+
+    const liveByLogin = new Map<string, number>();
+    for (const i of live) {
+      liveByLogin.set(i.login, (liveByLogin.get(i.login) ?? 0) + 1);
+    }
+    const repos = new Map<string, number>();
+    for (const i of live) repos.set(i.repo, (repos.get(i.repo) ?? 0) + 1);
+    for (const l of landings) if (!repos.has(l.repo)) repos.set(l.repo, 0);
+    for (const i of intents) if (!repos.has(i.repo)) repos.set(i.repo, 0);
+
+    return {
+      ok: true as const,
+      org: org(),
+      viewer: { login: s.login, name: s.name, expiresAt: s.expiresAt },
+      liveCount: live.length,
+      asksForYou: forYou.length,
+      unannounced: unannounced.length,
+      people: people
+        .map((p) => ({
+          login: p.login,
+          name: p.name,
+          live: liveByLogin.get(p.login) ?? 0,
+          isYou: p.login === s.login,
+        }))
+        .sort(
+          (a, b) =>
+            Number(b.isYou) - Number(a.isYou) ||
+            b.live - a.live ||
+            a.login.localeCompare(b.login),
+        ),
+      repos: [...repos.entries()]
+        .map(([name, count]) => ({ name, live: count }))
+        .sort((a, b) => b.live - a.live || a.name.localeCompare(b.name)),
+    };
+  },
+});
+
+/** The first screen: who is doing what, per person. */
+export const now = query({
+  args: { session: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const at = Date.now();
+
+    const intents = await loadIntentViews(ctx);
+    const people = await ctx.db.query("people").collect();
+    const actors = await ctx.db.query("actors").collect();
+    const landings = (
+      await ctx.db
+        .query("landings")
+        .withIndex("by_landedAt", (q) => q.gte("landedAt", at - DAY_MS))
+        .order("desc")
+        .collect()
+    ).map(toLandingView);
+    const aliases = await loadAliases(ctx);
+    const ownerOf = (author: string) =>
+      aliases.get(normalizeLogin(author)) ?? normalizeLogin(author);
+    const unannounced = await unannouncedRows(ctx, at, s.login, aliases);
+    const asks = await visibleAsks(ctx, s.login);
+
+    // Landings by other people in the repo since an intent began: "pull it in".
+    const recentAll = await ctx.db
+      .query("landings")
+      .withIndex("by_landedAt", (q) => q.gte("landedAt", at - 7 * DAY_MS))
+      .collect();
+    const pulls: Record<string, LandingView> = {};
+    for (const i of intents.filter((x) => x.login === s.login)) {
+      const hit = recentAll
+        .filter(
+          (l) =>
+            l.repo === i.repo && l.login !== s.login && l.landedAt >= i.createdAt,
+        )
+        .sort((a, b) => b.landedAt - a.landedAt)[0];
+      if (hit) pulls[i.intentId] = toLandingView(hit);
+    }
+
+    const logins = new Set<string>([
+      ...people.map((p) => p.login),
+      ...intents.map((i) => i.login),
+      ...landings.map((l) => l.login),
+      ...unannounced.map((u) => ownerOf(u.author)),
+    ]);
+    const nameOf = new Map(people.map((p) => [p.login, p.name]));
+    const rows = [...logins].map((login) => {
+      const mine = intents.filter((i) => i.login === login);
+      const agents = new Map<
+        string,
+        { agent: string; running: boolean; lastSeenAt: number }
+      >();
+      for (const a of actors.filter((x) => x.login === login)) {
+        if (a.agent === "web") continue;
+        agents.set(a.agent, {
+          agent: a.agent,
+          running: false,
+          lastSeenAt: a.lastSeenAt,
+        });
+      }
+      for (const i of mine.filter((x) => x.state === "live")) {
+        const a = agents.get(i.agent);
+        if (a) a.running = true;
+        else agents.set(i.agent, { agent: i.agent, running: true, lastSeenAt: i.touchedAt });
+      }
+      return {
+        login,
+        name: nameOf.get(login) ?? login,
+        isYou: login === s.login,
+        agents: [...agents.values()].sort(
+          (a, b) => Number(b.running) - Number(a.running) || a.agent.localeCompare(b.agent),
+        ),
+        live: mine
+          .filter((i) => i.state === "live")
+          .sort((a, b) => b.touchedAt - a.touchedAt),
+        quiet: mine
+          .filter((i) => i.state === "quiet")
+          .sort((a, b) => b.touchedAt - a.touchedAt),
+        landed: landings.filter((l) => l.login === login),
+        unannounced: unannounced.filter((u) => ownerOf(u.author) === login),
+      };
+    });
+    const active = rows
+      .filter(
+        (r) =>
+          r.live.length + r.quiet.length + r.landed.length + r.unannounced.length > 0,
+      )
+      .sort(
+        (a, b) =>
+          Number(b.isYou) - Number(a.isYou) ||
+          b.live.length - a.live.length ||
+          a.login.localeCompare(b.login),
+      );
+
+    const overlapPairs = new Set<string>();
+    for (const i of intents) {
+      for (const o of i.overlaps) {
+        overlapPairs.add([i.intentId, o.otherIntentId].sort().join("::"));
+      }
+    }
+    const forYou = asks.filter(
+      (a) =>
+        (a.state === "open" &&
+          a.fromLogin !== s.login &&
+          (a.to === s.login || a.to === "@all")) ||
+        (a.state === "counter" && a.fromLogin === s.login),
+    );
+    const waiting = asks.filter(
+      (a) =>
+        (a.state === "open" && a.fromLogin === s.login) ||
+        (a.state === "counter" && a.fromLogin !== s.login),
+    );
+    const events = await ctx.db
+      .query("events")
+      .withIndex("by_at")
+      .order("desc")
+      .first();
+
+    return {
+      ok: true as const,
+      org: org(),
+      at,
+      viewer: s.login,
+      lastEventAt: events?.at ?? null,
+      counts: {
+        live: intents.filter((i) => i.state === "live").length,
+        quiet: intents.filter((i) => i.state === "quiet").length,
+        landed: landings.length,
+        overlaps: overlapPairs.size,
+        asksForYou: forYou.length,
+        unannounced: unannounced.length,
+      },
+      people: active,
+      pulls,
+      asksForYou: forYou.map((a) => toAskView(a, s.login)),
+      asksWaiting: waiting.map((a) => toAskView(a, s.login)),
+      empty: intents.length === 0 && landings.length === 0,
+    };
+  },
+});
+
+export const intent = query({
+  args: { session: v.string(), intentId: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const row = await ctx.db
+      .query("intents")
+      .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
+      .first();
+    if (!row) return { ok: false as const, error: "not_found" as const };
+
+    const all = await loadActiveIntents(ctx);
+    const byId = new Map(all.map((i) => [i.intentId, i]));
+    byId.set(row.intentId, row);
+    const ovRows = [
+      ...(await ctx.db
+        .query("overlaps")
+        .withIndex("by_a", (q) => q.eq("a", row.intentId))
+        .collect()),
+      ...(await ctx.db
+        .query("overlaps")
+        .withIndex("by_b", (q) => q.eq("b", row.intentId))
+        .collect()),
+    ].filter((o) => o.active);
+    // Other sides may no longer be active; fetch any missing.
+    for (const o of ovRows) {
+      for (const id of [o.a, o.b]) {
+        if (!byId.has(id)) {
+          const other = await ctx.db
+            .query("intents")
+            .withIndex("by_intentId", (q) => q.eq("intentId", id))
+            .first();
+          if (other) byId.set(id, other);
+        }
+      }
+    }
+    const [view] = buildIntentViews([row], ovRows, byId);
+
+    const others = await ctx.db
+      .query("landings")
+      .withIndex("by_repo_landedAt", (q) =>
+        q.eq("repo", row.repo).gte("landedAt", row.createdAt),
+      )
+      .order("desc")
+      .collect();
+    const landedSince = others
+      .filter((l) => l.login !== row.login && l.intentId !== row.intentId)
+      .map(toLandingView);
+    const ownLanding = others.find((l) => l.intentId === row.intentId);
+
+    // History from the append-only log: events by this actor that name the
+    // intent, plus overlap events that name it on either side.
+    const recent = await ctx.db
+      .query("events")
+      .withIndex("by_actor_at", (q) => q.eq("actor", row.actor))
+      .order("desc")
+      .take(300);
+    const overlapEvents: Doc<"events">[] = [];
+    for (const o of ovRows) {
+      const other = byId.get(o.a === row.intentId ? o.b : o.a);
+      if (!other) continue;
+      for (const e of await ctx.db
+        .query("events")
+        .withIndex("by_actor_at", (q) => q.eq("actor", other.actor))
+        .order("desc")
+        .take(100)) {
+        if (e.type === "overlap.seen") overlapEvents.push(e);
+      }
+    }
+    const history: Array<{ at: number; kind: string; text: string }> = [];
+    for (const e of [...recent, ...overlapEvents]) {
+      let p: Record<string, unknown> = {};
+      try {
+        p = JSON.parse(e.payloadJson) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+      if (e.type === "overlap.seen") {
+        if (p.a !== row.intentId && p.b !== row.intentId) continue;
+        const other = p.a === row.intentId ? p.b : p.a;
+        history.push({
+          at: e.at,
+          kind: "overlap",
+          text: `Overlap seen with ${String(other)} on ${String(p.detail)}`,
+        });
+        continue;
+      }
+      if (p.intentId !== row.intentId) continue;
+      if (e.type === "intent.posted") {
+        history.push({
+          at: e.at,
+          kind: "posted",
+          text: `Posted by ${parseActor(e.actor).agent}${row.task ? ` · task ${row.task}` : ""}`,
+        });
+      } else if (e.type === "intent.touched") {
+        history.push({ at: e.at, kind: "touched", text: "Touched" });
+      } else if (e.type === "intent.dropped") {
+        history.push({ at: e.at, kind: "dropped", text: "Dropped" });
+      } else if (e.type === "intent.quieted") {
+        history.push({ at: e.at, kind: "quiet", text: "Went quiet" });
+      } else if (e.type === "intent.expired") {
+        history.push({ at: e.at, kind: "expired", text: "Expired" });
+      } else if (e.type === "landing") {
+        history.push({ at: e.at, kind: "landed", text: "Landed" });
+      }
+    }
+    history.sort((a, b) => a.at - b.at);
+
+    return {
+      ok: true as const,
+      org: org(),
+      at: Date.now(),
+      viewer: s.login,
+      intent: view!,
+      landedSince: landedSince.slice(0, 5),
+      landing: ownLanding ? toLandingView(ownLanding) : null,
+      history,
+    };
+  },
+});
+
+export const person = query({
+  args: { session: v.string(), login: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const login = normalizeLogin(args.login);
+    const at = Date.now();
+    const p = await ctx.db
+      .query("people")
+      .withIndex("by_login", (q) => q.eq("login", login))
+      .first();
+    if (!p) return { ok: false as const, error: "not_found" as const };
+
+    const intents = (await loadIntentViews(ctx)).filter((i) => i.login === login);
+    const actors = (
+      await ctx.db
+        .query("actors")
+        .withIndex("by_login", (q) => q.eq("login", login))
+        .collect()
+    ).filter((a) => a.agent !== "web");
+    const landings = (
+      await ctx.db
+        .query("landings")
+        .withIndex("by_landedAt", (q) => q.gte("landedAt", at - 7 * DAY_MS))
+        .order("desc")
+        .collect()
+    )
+      .filter((l) => l.login === login)
+      .map(toLandingView);
+
+    const agents = new Map<
+      string,
+      { agent: string; running: boolean; lastSeenAt: number; live: number; quiet: number }
+    >();
+    for (const a of actors) {
+      agents.set(a.agent, {
+        agent: a.agent,
+        running: false,
+        lastSeenAt: a.lastSeenAt,
+        live: 0,
+        quiet: 0,
+      });
+    }
+    for (const i of intents) {
+      const a = agents.get(i.agent) ?? {
+        agent: i.agent,
+        running: false,
+        lastSeenAt: i.touchedAt,
+        live: 0,
+        quiet: 0,
+      };
+      if (i.state === "live") {
+        a.live += 1;
+        a.running = true;
+      } else a.quiet += 1;
+      a.lastSeenAt = Math.max(a.lastSeenAt, i.touchedAt);
+      agents.set(i.agent, a);
+    }
+    const repos = new Set<string>([
+      ...intents.map((i) => i.repo),
+      ...landings.map((l) => l.repo),
+    ]);
+    return {
+      ok: true as const,
+      org: org(),
+      at,
+      viewer: s.login,
+      person: { login: p.login, name: p.name, isYou: p.login === s.login },
+      agents: [...agents.values()].sort(
+        (a, b) => Number(b.running) - Number(a.running) || a.agent.localeCompare(b.agent),
+      ),
+      repoCount: repos.size,
+      live: intents
+        .filter((i) => i.state === "live")
+        .sort((a, b) => b.touchedAt - a.touchedAt),
+      quiet: intents
+        .filter((i) => i.state === "quiet")
+        .sort((a, b) => b.touchedAt - a.touchedAt),
+      landed: landings,
+    };
+  },
+});
+
+export const repo = query({
+  args: { session: v.string(), repo: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const repo = normalizeRepo(args.repo);
+    const at = Date.now();
+    const intents = (await loadIntentViews(ctx)).filter((i) => i.repo === repo);
+    const landings = (
+      await ctx.db
+        .query("landings")
+        .withIndex("by_repo_landedAt", (q) => q.eq("repo", repo))
+        .order("desc")
+        .take(12)
+    ).map(toLandingView);
+    const asks = (await visibleAsks(ctx, s.login))
+      .filter((a) => a.ref && a.ref.toLowerCase().includes(repo))
+      .map((a) => toAskView(a, s.login));
+    const overlapPairs = new Set<string>();
+    for (const i of intents) {
+      for (const o of i.overlaps) {
+        overlapPairs.add([i.intentId, o.otherIntentId].sort().join("::"));
+      }
+    }
+    const known =
+      intents.length > 0 ||
+      landings.length > 0 ||
+      (await ctx.db
+        .query("gh_activity")
+        .withIndex("by_repo", (q) => q.eq("repo", repo))
+        .first()) !== null;
+    if (!known) return { ok: false as const, error: "not_found" as const };
+    return {
+      ok: true as const,
+      org: org(),
+      at,
+      viewer: s.login,
+      repo,
+      live: intents
+        .filter((i) => i.state === "live")
+        .sort((a, b) => b.touchedAt - a.touchedAt),
+      quiet: intents.filter((i) => i.state === "quiet"),
+      people: new Set(intents.map((i) => i.login)).size,
+      overlaps: overlapPairs.size,
+      landings,
+      asks,
+    };
+  },
+});
+
+export const asks = query({
+  args: { session: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const at = Date.now();
+    const active = (await visibleAsks(ctx, s.login)).map((a) =>
+      toAskView(a, s.login),
+    );
+    // Closed asks from the last 14 days that involve the viewer.
+    const closed: AskView[] = [];
+    for (const state of ["yes", "no", "done", "withdrawn"] as const) {
+      for (const a of await ctx.db
+        .query("asks")
+        .withIndex("by_state", (q) => q.eq("state", state))
+        .collect()) {
+        if (
+          at - a.updatedAt < 14 * DAY_MS &&
+          (a.to === s.login || a.to === "@all" || a.fromLogin === s.login)
+        ) {
+          closed.push(toAskView(a, s.login));
+        }
+      }
+    }
+    closed.sort((a, b) => b.updatedAt - a.updatedAt);
+    const people = await ctx.db.query("people").collect();
+    const intents = await loadActiveIntents(ctx);
+    return {
+      ok: true as const,
+      org: org(),
+      at,
+      viewer: s.login,
+      active,
+      closed,
+      people: people.map((p) => ({ login: p.login, name: p.name })),
+      myIntents: intents
+        .filter((i) => i.login === s.login)
+        .map((i) => ({ intentId: i.intentId, what: i.what, repo: i.repo })),
+    };
+  },
+});
+
+export const unannounced = query({
+  args: { session: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const at = Date.now();
+    const rows = await unannouncedRows(ctx, at, s.login);
+    const people = await ctx.db.query("people").collect();
+    const all = await ctx.db.query("gh_activity").collect();
+    const ignoredThisWeek = all.filter(
+      (r) => r.ignored && r.matchedIntentId === undefined && at - r.firstSeenAt < 7 * DAY_MS,
+    ).length;
+    return {
+      ok: true as const,
+      org: org(),
+      at,
+      viewer: s.login,
+      rows,
+      ignoredThisWeek,
+      names: Object.fromEntries(people.map((p) => [p.login, p.name])),
+    };
+  },
+});
+
+const KNOWLEDGE_Q_MAX = 120;
+
+/**
+ * Search over what Lattice itself knows: landings, intents, asks and the
+ * indexed knowledge pages (same ranking as `lattice know search`).
+ */
+export const search = query({
+  args: { session: v.string(), q: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const q = args.q.trim().toLowerCase().slice(0, 80);
+    if (q.length < 2) {
+      return { ok: true as const, q, landings: [], intents: [], asks: [], knowledge: [] };
+    }
+    const hit = (text: string) => text.toLowerCase().includes(q);
+    const landings = (
+      await ctx.db.query("landings").withIndex("by_landedAt").order("desc").take(400)
+    )
+      .filter((l) => hit(l.whatExists) || hit(l.repo) || l.files.some(hit))
+      .slice(0, 8)
+      .map(toLandingView);
+    const intents = (await loadIntentViews(ctx))
+      .filter((i) => hit(i.what) || hit(i.repo) || i.areas.some(hit) || i.files.some(hit))
+      .slice(0, 8);
+    const asks = (await visibleAsks(ctx, s.login))
+      .filter((a) => hit(a.text))
+      .slice(0, 6)
+      .map((a) => toAskView(a, s.login));
+    const kn = await searchCore(ctx, { q, limit: 8 });
+    return {
+      ok: true as const,
+      q,
+      landings,
+      intents,
+      asks,
+      knowledge: kn.hits,
+    };
+  },
+});
+
+/** Knowledge search for the Knowledge screen: ranked hits with snippets, or a plain note. */
+export const knowledgeSearch = query({
+  args: { session: v.string(), q: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const q = args.q.trim().slice(0, KNOWLEDGE_Q_MAX);
+    const res = await searchCore(ctx, { q, limit: 20 });
+    return { ok: true as const, q, hits: res.hits, note: res.note };
+  },
+});
+
+/** Every indexed page (title, kind, path; no bodies) and what the index reflects. */
+export const knowledgeList = query({
+  args: { session: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const list = await listCore(ctx);
+    return { ok: true as const, ...list };
+  },
+});
+
+/** One page to read: the Markdown text, where it came from, and its GitHub source link. */
+export const knowledgePage = query({
+  args: { session: v.string(), path: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const res = await getPageCore(ctx, { path: args.path.slice(0, 200) });
+    if ("ambiguous" in res) return { ok: true as const, state: "ambiguous" as const, matches: res.ambiguous };
+    if ("notFound" in res) return { ok: true as const, state: "notFound" as const };
+    const p = res.page;
+    return {
+      ok: true as const,
+      state: "found" as const,
+      page: {
+        path: p.path,
+        title: p.title,
+        kind: p.kind,
+        sha: p.sha,
+        body: p.body,
+        fromRefs: p.fromRefs,
+        updatedAt: p.updatedAt,
+        sourceUrl: sourceUrl(p.path),
+      },
+    };
+  },
+});
+
+/** The same data as `lattice look`, for the "As text" view. */
+export const lookText = query({
+  args: { session: v.string(), repo: v.optional(v.string()), me: v.optional(v.boolean()) },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const data = await buildLook(ctx, {
+      viewerActor: `${s.login}/web`,
+      viewerLogin: s.login,
+      repo: args.repo,
+      all: !args.repo && !args.me,
+      me: args.me,
+      org: org(),
+    });
+    return { ok: true as const, text: renderLookText(data) };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Mutations
+// ---------------------------------------------------------------------------
+
+async function requireViewer(
+  ctx: MutationCtx,
+  secret: string,
+): Promise<Viewer | null> {
+  const s = await resolveSession(ctx, secret);
+  return s.state === "ok" ? s : null;
+}
+
+const fail = (error: string) => ({ ok: false as const, error });
+
+export const replyAsk = mutation({
+  args: {
+    session: v.string(),
+    askId: v.string(),
+    decision: v.union(v.literal("yes"), v.literal("no"), v.literal("counter"), v.literal("withdrawn")),
+    text: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    const ask = await ctx.db
+      .query("asks")
+      .withIndex("by_askId", (q) => q.eq("askId", args.askId))
+      .first();
+    if (!ask) return fail("not_found");
+    const can = viewerCanAct(ask, me.login);
+    if (args.decision === "withdrawn") {
+      if (can !== "withdraw") return fail("forbidden");
+    } else if (can === "answer") {
+      // yes / no / counter
+    } else if (can === "settle") {
+      // The asker answers a counter with yes or no.
+      if (args.decision === "counter") return fail("forbidden");
+    } else {
+      return fail("forbidden");
+    }
+    if (args.decision === "counter" && !args.text?.trim()) {
+      return fail("counter_needs_text");
+    }
+    await ctx.runMutation(internal.asks.replyAsk, {
+      actor: `${me.login}/web`,
+      login: me.login,
+      askId: args.askId,
+      decision: args.decision,
+      text: args.text,
+    });
+    return { ok: true as const };
+  },
+});
+
+export const createAsk = mutation({
+  args: {
+    session: v.string(),
+    to: v.string(),
+    text: v.string(),
+    ref: v.optional(v.string()),
+  },
+  handler: async (ctx, args): Promise<MutationResult<{ askId: string }>> => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    const text = sanitizeOneLine(args.text, 280);
+    if (!text) return fail("text_required");
+    const toRaw = sanitizeOneLine(args.to, 64);
+    if (!toRaw) return fail("to_required");
+    const ask: Doc<"asks"> = await ctx.runMutation(internal.asks.createAsk, {
+      actor: `${me.login}/web`,
+      login: me.login,
+      to: toRaw,
+      text,
+      ref: args.ref,
+    });
+    return { ok: true as const, askId: ask.askId };
+  },
+});
+
+export const postIntent = mutation({
+  args: {
+    session: v.string(),
+    repo: v.string(),
+    what: v.string(),
+    size: v.optional(intentSizeValidator),
+    branch: v.optional(v.string()),
+    intentId: v.optional(v.string()),
+    activityId: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    args,
+  ): Promise<MutationResult<{ intentId: string | undefined }>> => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    if (args.intentId) {
+      // Refine: only your own live or quiet intent.
+      const own = await ctx.db
+        .query("intents")
+        .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
+        .first();
+      if (!own) return fail("not_found");
+      if (own.login !== me.login) return fail("forbidden");
+      if (own.state !== "live" && own.state !== "quiet") return fail("not_active");
+    }
+    const posted: { intent: Doc<"intents"> } = await ctx.runMutation(
+      internal.intents.postIntent,
+      {
+      actor: `${me.login}/web`,
+      login: me.login,
+      repo: args.repo,
+      what: args.what,
+      size: args.size,
+      branch: args.branch,
+      intentId: args.intentId,
+      source: "cli",
+      },
+    );
+    // Posting for an unannounced branch takes it off that list at once
+    // (the cron would adopt it within minutes).
+    if (args.activityId) {
+      const id = ctx.db.normalizeId("gh_activity", args.activityId);
+      const row = id ? await ctx.db.get(id) : null;
+      const aliases = await loadAliases(ctx);
+      const owner = aliases.get(normalizeLogin(row?.author ?? "")) ?? normalizeLogin(row?.author ?? "");
+      if (row && owner === me.login) {
+        const intentId = posted.intent.intentId;
+        if (intentId) await ctx.db.patch(row._id, { matchedIntentId: intentId });
+      }
+    }
+    const intentId = posted.intent.intentId;
+    return { ok: true as const, intentId };
+  },
+});
+
+export const dropIntent = mutation({
+  args: { session: v.string(), intentId: v.string() },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    const row = await ctx.db
+      .query("intents")
+      .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
+      .first();
+    if (!row) return fail("not_found");
+    if (row.login !== me.login) return fail("forbidden");
+    await ctx.runMutation(internal.intents.dropIntent, {
+      actor: `${me.login}/web`,
+      login: me.login,
+      intentId: args.intentId,
+    });
+    return { ok: true as const };
+  },
+});
+
+export const ignoreActivity = mutation({
+  args: { session: v.string(), id: v.string() },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    const id = ctx.db.normalizeId("gh_activity", args.id);
+    const row = id ? await ctx.db.get(id) : null;
+    if (!row) return fail("not_found");
+    // Hidden until its next push: github.processEvent clears `ignored` then.
+    await ctx.db.patch(row._id, { ignored: true });
+    return { ok: true as const };
+  },
+});
+
+/** "We talked, carry on": both sides stop being nagged about this overlap. */
+export const ackOverlap = mutation({
+  args: { session: v.string(), overlapKey: v.string() },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    const ov = await ctx.db
+      .query("overlaps")
+      .withIndex("by_overlapKey", (q) => q.eq("overlapKey", args.overlapKey))
+      .first();
+    if (!ov) return fail("not_found");
+    const sides = await Promise.all(
+      [ov.a, ov.b].map((id) =>
+        ctx.db
+          .query("intents")
+          .withIndex("by_intentId", (q) => q.eq("intentId", id))
+          .first(),
+      ),
+    );
+    if (!sides.some((i) => i?.login === me.login)) return fail("forbidden");
+    const at = Date.now();
+    await ctx.db.patch(ov._id, { ackedAt: at, ackedBy: me.login });
+    await appendEvent(ctx, {
+      at,
+      actor: `${me.login}/web`,
+      type: "overlap.seen",
+      payload: { a: ov.a, b: ov.b, repo: ov.repo, reason: ov.reason, detail: ov.detail, acked: true },
+    });
+    return { ok: true as const };
+  },
+});
+
+/** "Write the line" for an auto landing made from a merged PR. */
+export const writeLanding = mutation({
+  args: { session: v.string(), landingId: v.string(), whatExists: v.string() },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    const row = await ctx.db
+      .query("landings")
+      .withIndex("by_landingId", (q) => q.eq("landingId", args.landingId))
+      .first();
+    if (!row) return fail("not_found");
+    if (row.login !== me.login) return fail("forbidden");
+    const line = sanitizeOneLine(args.whatExists, 120);
+    if (!line) return fail("text_required");
+    await ctx.db.patch(row._id, { whatExists: line, auto: false });
+    await appendEvent(ctx, {
+      at: Date.now(),
+      actor: `${me.login}/web`,
+      type: "landing",
+      payload: { landingId: row.landingId, repo: row.repo, edited: true },
+    });
+    return { ok: true as const };
+  },
+});

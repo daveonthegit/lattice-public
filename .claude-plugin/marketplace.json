@@ -1,0 +1,7 @@
+{
+  "name": "lattice",
+  "owner": { "name": "Lattice" },
+  "plugins": [
+    { "name": "lattice", "source": "./plugins/lattice", "description": "Lattice work awareness hooks and skill" }
+  ]
+}

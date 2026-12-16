@@ -1,0 +1,5 @@
+# Decision template
+
+## Context
+
+## Decision

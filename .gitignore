@@ -1,0 +1,7 @@
+node_modules/
+.env
+.env.local
+.convex/
+dist/
+coverage/
+*.log

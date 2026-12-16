@@ -1,0 +1,48 @@
+name = "lattice-proxy"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+workers_dev = false
+
+# Serves the built React SPA (web/dist) on Cloudflare Workers Free tier.
+# Build first with the intended VITE_CONVEX_URL and run `npm run web:verify`.
+[assets]
+directory = "../../web/dist"
+binding = "ASSETS"
+html_handling = "none"
+not_found_handling = "none"
+run_worker_first = true
+
+# Production Convex deployment URLs (not secrets).
+# CONVEX_SITE_URL receives proxied /api/* and /github/* HTTP actions.
+# CONVEX_CLOUD_URL scopes the web CSP connect-src and must match VITE_CONVEX_URL.
+[vars]
+CONVEX_SITE_URL = "https://happy-otter-123.convex.site"
+CONVEX_CLOUD_URL = "https://happy-otter-123.convex.cloud"
+
+# Production custom domains:
+# - board.example.com   (Lattice web UI, replacing the previous tool; also serves /api/* and /github/*)
+# - lattice.example.com (kept compatible for existing CLI configs, hooks, and GitHub App webhooks)
+[[routes]]
+pattern = "board.example.com"
+custom_domain = true
+
+[[routes]]
+pattern = "lattice.example.com"
+custom_domain = true
+
+# Staging environment (`npx wrangler deploy --env staging`).
+# Uses workers.dev by default and explicitly clears `routes` so a staging deploy
+# can never inherit or steal production custom domains.
+[env.staging]
+name = "lattice-proxy-staging"
+workers_dev = true
+routes = []
+
+# Optional custom staging hostname (replace `routes = []` above if desired):
+# [[env.staging.routes]]
+# pattern = "board-staging.example.com"
+# custom_domain = true
+
+[env.staging.vars]
+CONVEX_SITE_URL = "https://happy-otter-123.convex.site"
+CONVEX_CLOUD_URL = "https://happy-otter-123.convex.cloud"

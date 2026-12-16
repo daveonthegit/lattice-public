@@ -1,0 +1,39 @@
+{
+  "name": "lattice",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lightweight org work awareness for people and their agents: see, pull in, steer clear.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "convex dev",
+    "codegen": "convex codegen --typecheck=disable",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:cli": "bash tests/cli/run.sh",
+    "web:dev": "vite --config web/vite.config.ts",
+    "web:build": "vite build --config web/vite.config.ts",
+    "web:verify": "node deploy/cloudflare-worker/verify-web-build.mjs",
+    "web:icons": "node web/scripts/gen-icons.mjs"
+  },
+  "dependencies": {
+    "convex": "^1.23.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^6.28.0"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@iconify-json/solar": "^1.2.18",
+    "@types/node": "^22.0.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.7.0",
+    "convex-test": "^0.0.35",
+    "playwright-core": "^1.66.0",
+    "typescript": "^5.8.2",
+    "vite": "^7.3.8",
+    "vitest": "^3.1.1"
+  }
+}

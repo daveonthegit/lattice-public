@@ -1,0 +1,39 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'command -v lattice >/dev/null 2>&1 || exit 0; exec lattice hook session-start --json'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'command -v lattice >/dev/null 2>&1 || exit 0; exec lattice hook prompt --json'",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh -c 'command -v lattice >/dev/null 2>&1 || exit 0; exec lattice hook git --json'",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
