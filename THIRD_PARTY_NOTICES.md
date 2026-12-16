@@ -115,7 +115,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 Attribution: "Solar icon set by 480 Design, licensed under CC BY 4.0."
 
-The full CC BY 4.0 legal code is published at https://creativecommons.org/licenses/by/4.0/legalcode. It is not reproduced in this repository. Attribution and a link satisfy CC BY 4.0 for this project; no bundled copy is required.
+The full CC BY 4.0 legal code is bundled at `licenses/CC-BY-4.0-legalcode.txt` (copied from https://creativecommons.org/licenses/by/4.0/legalcode.txt) and is also published at https://creativecommons.org/licenses/by/4.0/legalcode.
 
 ## 3. Project license
 
