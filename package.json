@@ -14,7 +14,6 @@
     "test:cli": "bash tests/cli/run.sh",
     "web:dev": "vite --config web/vite.config.ts",
     "web:build": "vite build --config web/vite.config.ts",
-    "web:verify": "node deploy/cloudflare-worker/verify-web-build.mjs",
     "web:icons": "node web/scripts/gen-icons.mjs"
   },
   "dependencies": {

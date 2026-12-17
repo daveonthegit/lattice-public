@@ -335,17 +335,6 @@ Answers an ask. A `counter` reply requires `text` and reopens the ask to the ori
 
 ---
 
-### Knowledge (`lattice know`)
-
-Index of the instance repo's `knowledge/` Markdown. Git holds the text; the index is rebuilt on push webhooks (see [knowledge.md](knowledge.md)). All four need a token.
-
-- `GET /api/know/search?q=<words>[&limit=N][&format=json]`: every word must match (title, path or text); `kind:<kind>` and `in:<folder>` narrow the search. Text is fenced; `format=json` returns `{ok, q, hits:[{path,title,kind,snippet}], note?}`.
-- `GET /api/know/show?path=<page>[&format=json]`: `path` is relative to `knowledge/` (a leading `knowledge/`, a missing `.md`, or a unique short name are accepted). `404 not_found`; `409 ambiguous` with `matches`.
-- `POST /api/know/add` `{path, body, title?, kind?, from?[], overwrite?}`: the server commits the page to the instance repo as the GitHub App; the commit message is `knowledge: add knowledge/<path> (by <actor>)` (`update` with `overwrite`). `201`/`200` `{ok, path, commit, message}`. Errors: `400` (`bad_path`, `bad_kind`, `body_required`), `409 exists` (without `overwrite`) or `conflict`, `413 too_large` (100 KB), `502` (GitHub), `503` (`instance_not_configured`, `app_not_configured`).
-- `GET /api/know/lint[?format=json]`: `{report:{pages,links,broken[],orphans[],staleIndex[],outside}, indexedSha}`. The CLI exits 1 only when `broken` is not empty.
-
----
-
 ## Example `curl` + `jq` Calls
 
 ```bash

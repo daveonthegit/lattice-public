@@ -73,7 +73,7 @@ export function Callback({ cfg, onSession }: { cfg: Cfg | undefined; onSession: 
     const p = new URLSearchParams(location.search);
     // Dev builds only: render a result state without talking to GitHub.
     const preview = import.meta.env.DEV ? p.get("preview") : null;
-    if (preview === "not_member") { setOut({ kind: "not_member", login: "octo-guest", org: "acme" }); return; }
+    if (preview === "not_member") { setOut({ kind: "not_member", login: "example-user", org: "example-org" }); return; }
     if (preview === "error") { setOut({ kind: "error", reason: "state" }); return; }
     const code = p.get("code");
     let expected: string | null = null;

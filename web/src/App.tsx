@@ -9,7 +9,6 @@ import { AsksPage } from "./pages/Asks";
 import { AsText } from "./pages/AsText";
 import { IntentPage } from "./pages/Intent";
 import { KnowledgePage } from "./pages/Knowledge";
-import { KnowledgeDocPage } from "./pages/KnowledgeDoc";
 import { NowPage } from "./pages/Now";
 import { PersonPage } from "./pages/Person";
 import { RepoPage } from "./pages/Repo";
@@ -41,7 +40,6 @@ export function App() {
                 <Route path="repos/:repo" element={<RepoPage />} />
                 <Route path="unannounced" element={<UnannouncedPage />} />
                 <Route path="knowledge" element={<KnowledgePage />} />
-                <Route path="knowledge/*" element={<KnowledgeDocPage />} />
                 <Route path="text" element={<AsText />} />
                 <Route path="*" element={<div className="loading">Nothing here. <a className="lnk" href="/">Back to Now</a></div>} />
               </Routes>

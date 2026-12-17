@@ -25,10 +25,7 @@ usage: lattice <command> [args]
   ask <login|@all> "<text>" [--ref ID]
   reply <ask> yes|no|counter "<text>"
   drop <intent>
-  know search <words> [--limit N] [--json]   (kind:decision, in:runbooks filters)
-  know show <path> [--json]
-  know add <path> [--title T] [--kind K] [--from REF]... [--force] (--file F | - | <text>)
-  know lint [--json]              broken links, orphan pages, stale index pages
+  know search <words> | know show <path>
   wait --asks [--timeout SEC]     wait for an ask addressed to you (never blocks work)
   init [--force]                  write LATTICE.md, AGENTS.md stanza and repo hook config
   hooks install                   git pre-push hook (chains to an existing one)
@@ -270,119 +267,10 @@ cmd_drop() {
 }
 
 cmd_know() {
-  local sub="${1:-}"; [ $# -gt 0 ] && shift
-  case "$sub" in
-    search) know_search "$@";;
-    show) know_show "$@";;
-    add) know_add "$@";;
-    lint) know_lint "$@";;
-    *) die "know: usage: lattice know search <words> | show <path> | add <path> ... | lint";;
+  case "${1:-}" in
+    search|show|add|lint) echo "lattice: know $1 is not yet available (planned for a later phase)";;
+    *) die "know: usage: lattice know search <words> | show <path>";;
   esac
-}
-
-know_search() {
-  local q="" limit="" json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --limit) [ $# -ge 2 ] || die "$1 requires a value"; limit="$2"; shift 2;;
-      --json) json=1; shift;;
-      --) shift; q="${q:+$q }$*"; break;;
-      *) q="${q:+$q }$1"; shift;;
-    esac
-  done
-  [ -n "$q" ] || die "know search: usage: lattice know search <words> [--limit N] [--json]"
-  [ -z "$limit" ] || [[ "$limit" =~ ^[0-9]+$ ]] || die "know search: --limit must be a number"
-  load_config
-  local p="/api/know/search?q=$(enc "$q")"
-  [ -z "$limit" ] || p="$p&limit=$limit"
-  [ "$json" = 1 ] && p="$p&format=json"
-  api GET "$p"
-  http_ok || fail_resp
-  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
-  return 0
-}
-
-know_show() {
-  local path="" json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift;;
-      -*) die "know show: unknown option $1";;
-      *) path="$1"; shift;;
-    esac
-  done
-  [ -n "$path" ] || die "know show: usage: lattice know show <path> [--json]"
-  load_config
-  local p="/api/know/show?path=$(enc "$path")"
-  [ "$json" = 1 ] && p="$p&format=json"
-  api GET "$p"
-  if [ "$HTTP_CODE" = 409 ] && jq -e '.error=="ambiguous"' "$BODY_FILE" >/dev/null 2>&1; then
-    echo "lattice: $path matches more than one page:" >&2
-    jq -r '.matches[]|"  "+.' "$BODY_FILE" >&2
-    exit 1
-  fi
-  http_ok || fail_resp
-  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
-  return 0
-}
-
-know_add() {
-  local path="" title="" kind="" force=0 file="" body="" have_body=0 froms=()
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --title) [ $# -ge 2 ] || die "$1 requires a value"; title="$2"; shift 2;;
-      --kind) [ $# -ge 2 ] || die "$1 requires a value"; kind="$2"; shift 2;;
-      --from) [ $# -ge 2 ] || die "$1 requires a value"; froms+=("$2"); shift 2;;
-      --file) [ $# -ge 2 ] || die "$1 requires a value"; file="$2"; shift 2;;
-      --force) force=1; shift;;
-      -) file="-"; shift;;
-      -*) die "know add: unknown option $1";;
-      *) if [ -z "$path" ]; then path="$1"; else body="${body:+$body }$1"; have_body=1; fi; shift;;
-    esac
-  done
-  [ -n "$path" ] || die 'know add: usage: lattice know add <path.md> [--title T] [--kind K] [--from REF]... [--force] (--file F | - | "<text>")'
-  if [ -n "$file" ]; then
-    if [ "$file" = "-" ]; then body="$(cat)"; else [ -r "$file" ] || die "know add: cannot read $file"; body="$(cat "$file")"; fi
-    have_body=1
-  fi
-  [ "$have_body" = 1 ] && [ -n "$body" ] || die "know add: no text (give --file F, - for stdin, or the text)"
-  load_config
-  local from_json; from_json="$(printf '%s\n' "${froms[@]+"${froms[@]}"}" | jq -R -s -c 'split("\n")|map(select(length>0))')"
-  local req; req="$(jq -n --arg path "$path" --arg body "$body" --arg title "$title" --arg kind "$kind" \
-    --argjson from "$from_json" --argjson force "$([ "$force" = 1 ] && echo true || echo false)" \
-    '{path:$path,body:$body}
-     + (if $title!="" then {title:$title} else {} end)
-     + (if $kind!="" then {kind:$kind} else {} end)
-     + (if ($from|length)>0 then {from:$from} else {} end)
-     + (if $force then {overwrite:true} else {} end)')"
-  api POST /api/know/add "$req"
-  if [ "$HTTP_CODE" = 409 ] && jq -e '.error=="exists"' "$BODY_FILE" >/dev/null 2>&1; then
-    echo "lattice: error: $path already exists (use --force to replace it)" >&2
-    exit 1
-  fi
-  http_ok || fail_resp
-  jq -r '.message // "ok"' "$BODY_FILE"
-}
-
-know_lint() {
-  local json=0
-  while [ $# -gt 0 ]; do
-    case "$1" in
-      --json) json=1; shift;;
-      *) die "know lint: unknown argument $1";;
-    esac
-  done
-  load_config
-  local p=/api/know/lint; [ "$json" = 1 ] && p="$p?format=json"
-  api GET "$p"
-  http_ok || fail_resp
-  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
-  # Exit 1 when there are broken links (so CI can gate on it); orphans and stale index pages only warn.
-  local n
-  if [ "$json" = 1 ]; then n="$(jq -r '.report.broken|length' "$BODY_FILE" 2>/dev/null)"
-  else n="$(head -1 "$BODY_FILE" | sed -n 's/.*broken \([0-9][0-9]*\).*/\1/p')"; fi
-  [ -z "$n" ] || [ "$n" = 0 ] || exit 1
-  return 0
 }
 
 # Hook config shared by init (repo-local settings) and the shipped plugin/codex files.

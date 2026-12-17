@@ -90,14 +90,3 @@ export function parseActor(actor: string): { login: string; agent: string } {
     agent: sanitizeOneLine(actor.slice(idx + 1), 32) || "cli",
   };
 }
-
-/**
- * Multi-line variant for document bodies shown to agents: keeps newlines and
- * tabs, strips control and bidi characters, neutralizes forged fences.
- */
-export function sanitizeMultiLine(input: string): string {
-  return input
-    .replace(/\r\n|\r/g, "\n")
-    .replace(CONTROL_AND_BIDI_RE, "")
-    .replace(FENCE_ESCAPE_RE, "(fence-removed)");
-}

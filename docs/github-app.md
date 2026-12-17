@@ -23,7 +23,7 @@ Set by the manifest (`buildAppManifest` in `convex/lib/github.ts`):
 
 Events: `create`, `push`, `pull_request`.
 
-## Setup (done by a person; see [deploy.md](deploy.md))
+## Setup (done by a person, in phase 8)
 
 1. Deploy Lattice to Convex. In the Convex environment set `LATTICE_SETUP_TOKEN` to a long random value, and optionally `LATTICE_GITHUB_ORG` (registers the App under that org) and `LATTICE_PUBLIC_URL` (defaults to the request origin, your `https://<deployment>.convex.site`).
 2. Open `https://<deployment>.convex.site/github/setup?token=<LATTICE_SETUP_TOKEN>` and click the button, then **Create GitHub App** on GitHub. This must finish within one hour (GitHub's manifest-code lifetime).
@@ -44,10 +44,6 @@ Without the webhook secret the receiver answers 503; without the App id and key 
 
 `POST /github/webhook` verifies `X-Hub-Signature-256` (HMAC-SHA256 of the raw body, constant-time compare) before parsing. Bad or missing signature: `401`. Unsupported events and actions: `200`/`202`, ignored. GitHub API failures when posting the check never fail the webhook.
 
-## Knowledge indexing
-
-A push to the instance repo's default branch also re-indexes `knowledge/` (see [knowledge.md](knowledge.md)). `know add` commits as this App, which needs **Contents: write**; the manifest still asks for read only, so raise it on the App's permissions page before using `know add`.
-
 ## Web sign-in (phase 5)
 
-The web UI signs people in with this App's user access token. The manifest registers `callback_urls: [<web>/auth/github/callback]` (`LATTICE_WEB_URL`, defaulting to the Convex site URL). For an App you already created, add `https://board.example.com/auth/github/callback` (and any staging callback URL) in the App's settings; see [deploy.md](deploy.md). The web page calls `webAuth.completeSignIn`, which exchanges the `code`, checks org membership (Members permission) and mints an 8-hour session. The manifest setup page now also prints `LATTICE_GITHUB_CLIENT_ID` and `LATTICE_GITHUB_CLIENT_SECRET`; set them with `LATTICE_GITHUB_ORG`. See [web-ui.md](web-ui.md).
+The web UI signs people in with this App's user access token. The manifest registers `callback_urls: [<web>/auth/github/callback]` (`LATTICE_WEB_URL`, defaulting to the Convex site URL). The web page calls `webAuth.completeSignIn`, which exchanges the `code`, checks org membership (Members permission) and mints an 8-hour session. The manifest setup page now also prints `LATTICE_GITHUB_CLIENT_ID` and `LATTICE_GITHUB_CLIENT_SECRET`; set them with `LATTICE_GITHUB_ORG`. See [web-ui.md](web-ui.md).

@@ -13,7 +13,6 @@ import {
 import { DAY_MS, UNANNOUNCED_GRACE_MS } from "./lib/constants";
 import { appendEvent } from "./lib/dbHelpers";
 import { renderLookText } from "./lib/lookRenderer";
-import { getPageCore, listCore, searchCore, sourceUrl } from "./knowledge";
 import { buildLook } from "./look";
 import {
   normalizeLogin,
@@ -837,11 +836,10 @@ export const unannounced = query({
   },
 });
 
-const KNOWLEDGE_Q_MAX = 120;
-
 /**
- * Search over what Lattice itself knows: landings, intents, asks and the
- * indexed knowledge pages (same ranking as `lattice know search`).
+ * Search over what Lattice itself knows: landings, intents and asks.
+ * Knowledge-page indexing arrives in a later phase; `knowledge` stays empty
+ * until then so the UI can say so honestly.
  */
 export const search = query({
   args: { session: v.string(), q: v.string() },
@@ -866,65 +864,7 @@ export const search = query({
       .filter((a) => hit(a.text))
       .slice(0, 6)
       .map((a) => toAskView(a, s.login));
-    const kn = await searchCore(ctx, { q, limit: 8 });
-    return {
-      ok: true as const,
-      q,
-      landings,
-      intents,
-      asks,
-      knowledge: kn.hits,
-    };
-  },
-});
-
-/** Knowledge search for the Knowledge screen: ranked hits with snippets, or a plain note. */
-export const knowledgeSearch = query({
-  args: { session: v.string(), q: v.string() },
-  handler: async (ctx, args) => {
-    const s = await resolveSession(ctx, args.session);
-    if (s.state !== "ok") return NOT_SIGNED_IN;
-    const q = args.q.trim().slice(0, KNOWLEDGE_Q_MAX);
-    const res = await searchCore(ctx, { q, limit: 20 });
-    return { ok: true as const, q, hits: res.hits, note: res.note };
-  },
-});
-
-/** Every indexed page (title, kind, path; no bodies) and what the index reflects. */
-export const knowledgeList = query({
-  args: { session: v.string() },
-  handler: async (ctx, args) => {
-    const s = await resolveSession(ctx, args.session);
-    if (s.state !== "ok") return NOT_SIGNED_IN;
-    const list = await listCore(ctx);
-    return { ok: true as const, ...list };
-  },
-});
-
-/** One page to read: the Markdown text, where it came from, and its GitHub source link. */
-export const knowledgePage = query({
-  args: { session: v.string(), path: v.string() },
-  handler: async (ctx, args) => {
-    const s = await resolveSession(ctx, args.session);
-    if (s.state !== "ok") return NOT_SIGNED_IN;
-    const res = await getPageCore(ctx, { path: args.path.slice(0, 200) });
-    if ("ambiguous" in res) return { ok: true as const, state: "ambiguous" as const, matches: res.ambiguous };
-    if ("notFound" in res) return { ok: true as const, state: "notFound" as const };
-    const p = res.page;
-    return {
-      ok: true as const,
-      state: "found" as const,
-      page: {
-        path: p.path,
-        title: p.title,
-        kind: p.kind,
-        sha: p.sha,
-        body: p.body,
-        fromRefs: p.fromRefs,
-        updatedAt: p.updatedAt,
-        sourceUrl: sourceUrl(p.path),
-      },
-    };
+    return { ok: true as const, q, landings, intents, asks, knowledge: [] };
   },
 });
 

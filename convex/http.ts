@@ -11,11 +11,6 @@ import {
 } from "./lib/github";
 import { renderLookText } from "./lib/lookRenderer";
 import { isOrgMember } from "./lib/membership";
-import {
-  renderLintText,
-  renderSearchText,
-  renderShowText,
-} from "./lib/knowledge";
 
 const http = httpRouter();
 
@@ -413,102 +408,6 @@ http.route({
   }),
 });
 
-// GET /api/know/search?q=<words>[&limit=N][&format=json] — lattice know search
-http.route({
-  path: "/api/know/search",
-  method: "GET",
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
-    if (auth instanceof Response) return auth;
-    const url = new URL(request.url);
-    const q = url.searchParams.get("q") ?? "";
-    if (!q.trim()) return jsonResponse({ ok: false, error: "q_required" }, 400);
-    const limit = Number(url.searchParams.get("limit") ?? "") || undefined;
-    const res = await ctx.runQuery(internal.knowledge.search, { q, limit });
-    if ((url.searchParams.get("format") ?? "text").toLowerCase() === "json") {
-      return jsonResponse({ ok: true, q, ...res });
-    }
-    return textResponse(renderSearchText(q, res.hits, res.note));
-  }),
-});
-
-// GET /api/know/show?path=<page>[&format=json] — lattice know show
-http.route({
-  path: "/api/know/show",
-  method: "GET",
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
-    if (auth instanceof Response) return auth;
-    const url = new URL(request.url);
-    const path = url.searchParams.get("path") ?? "";
-    if (!path.trim()) return jsonResponse({ ok: false, error: "path_required" }, 400);
-    const res = await ctx.runQuery(internal.knowledge.getPage, { path });
-    if ("ambiguous" in res) {
-      return jsonResponse({ ok: false, error: "ambiguous", matches: res.ambiguous }, 409);
-    }
-    if ("notFound" in res) return jsonResponse({ ok: false, error: "not_found" }, 404);
-    const page = res.page;
-    if ((url.searchParams.get("format") ?? "text").toLowerCase() === "json") {
-      return jsonResponse({
-        ok: true,
-        page: {
-          path: page.path,
-          title: page.title,
-          kind: page.kind,
-          sha: page.sha,
-          fromRefs: page.fromRefs,
-          body: page.body,
-        },
-      });
-    }
-    return textResponse(renderShowText(page));
-  }),
-});
-
-// POST /api/know/add — lattice know add. The server commits the page to the
-// instance repo as the GitHub App; the commit message names the actor.
-http.route({
-  path: "/api/know/add",
-  method: "POST",
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
-    if (auth instanceof Response) return auth;
-    const body = await parseJsonBody(request);
-    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
-    const path = asOptionalString(body.path);
-    const text = typeof body.body === "string" ? body.body : undefined;
-    if (!path) return jsonResponse({ ok: false, error: "path_required" }, 400);
-    if (!text) return jsonResponse({ ok: false, error: "body_required" }, 400);
-    const result = await ctx.runAction(internal.knowledge.addPage, {
-      actor: auth.actor,
-      path,
-      body: text,
-      title: asOptionalString(body.title),
-      kind: asOptionalString(body.kind),
-      from: asOptionalStringArray(body.from),
-      overwrite: body.overwrite === true,
-    });
-    const { status, ...rest } = result;
-    return jsonResponse(rest, status);
-  }),
-});
-
-// GET /api/know/lint[?format=json] — broken links, orphan pages, stale index pages
-http.route({
-  path: "/api/know/lint",
-  method: "GET",
-  handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
-    if (auth instanceof Response) return auth;
-    const url = new URL(request.url);
-    const res = await ctx.runQuery(internal.knowledge.lint, {});
-    if ((url.searchParams.get("format") ?? "text").toLowerCase() === "json") {
-      return jsonResponse({ ok: true, ...res });
-    }
-    return textResponse(renderLintText(res.report, { sha: res.indexedSha }));
-  }),
-});
-
 // POST /api/landings — lattice land
 http.route({
   path: "/api/landings",
@@ -709,23 +608,6 @@ http.route({
       return jsonResponse({ ok: true, handled: "ignored" }, 202);
     }
 
-    let knowledge: { ok: boolean; reason?: string; changed?: number } | undefined;
-    if (event.kind === "push" && event.isDefaultBranch && !event.deleted) {
-      // Re-index the instance repo's knowledge/ when it changed. Never throws.
-      try {
-        knowledge = await ctx.runAction(internal.knowledge.onPush, {
-          owner: event.owner,
-          repo: event.repo,
-          author: event.author,
-          after: event.after,
-          installationId: event.installationId,
-          files: event.files,
-          commitCount: event.commitCount,
-        });
-      } catch {
-        knowledge = { ok: false, reason: "error" };
-      }
-    }
     const result = await ctx.runMutation(internal.github.processEvent, {
       event,
     });
@@ -733,7 +615,7 @@ http.route({
     if (result.check) {
       check = await ctx.runAction(internal.github.postCheck, result.check);
     }
-    return jsonResponse({ ok: true, handled: result.handled, check, knowledge });
+    return jsonResponse({ ok: true, handled: result.handled, check });
   }),
 });
 

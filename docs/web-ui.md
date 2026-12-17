@@ -8,11 +8,10 @@ A React single-page app in `web/`, built from the v2 mocks (Linear-style, Public
 npm install
 npx convex dev                 # backend; writes .env.local with VITE_CONVEX_URL
 npm run web:dev                # http://localhost:5173
-npm run web:build              # static files in web/dist (hosted via deploy/cloudflare-worker; see docs/deploy.md)
-npm run web:verify             # verify web/dist points to the intended Convex backend and matches wrangler.toml
+npm run web:build              # static files in web/dist (hosting is phase 8)
 ```
 
-`web/` reads `VITE_CONVEX_URL` from the repo-root `.env.local`/`.env`. For production or staging builds, pass `VITE_CONVEX_URL` explicitly and verify with `npm run web:verify` (see [deploy.md](deploy.md)). For a demo without GitHub:
+`web/` reads `VITE_CONVEX_URL` from the repo-root `.env.local`/`.env`. For a demo without GitHub:
 
 ```bash
 npx convex env set LATTICE_ALLOW_DEMO_SEED 1   # dev deployments only
@@ -37,13 +36,10 @@ Convex environment, added to the phase 4 list: `LATTICE_GITHUB_CLIENT_ID` and `L
 
 ## Screens
 
-Now (who's doing what, overlap chips, open asks, search), Knowledge (search, browse and read indexed pages, see below), Asks (yes / no / counter, new ask), Intent (overlap heads-up, "We talked, carry on", pull it in, refine, drop), Person, Repo, Unannounced (post an intent, ask, ignore), Search, "As text" (the `lattice look` output), sign-in states, and empty states. Keys: `J`/`K` move, `↵` open, `P` post, `A` ask, `/` search, `⌘K` jump, `Y`/`N`/`C` answer.
-
-## Knowledge
-
-`/knowledge` lists every indexed page grouped by kind and searches them with the same ranking and `kind:` / `in:` filters as `lattice know search`. `/knowledge/<path>` reads one page (Markdown rendered without injecting HTML; links between pages stay in the app) with a "View source on GitHub" link to the instance repo. Global search (Now, `/`) also returns knowledge pages. The queries `web.knowledgeList`, `web.knowledgeSearch` and `web.knowledgePage` need a live member session like every other web query, return text only (no credentials), and read the same index the CLI does. Loading, empty index, no match, page not found and a failed subscription each have their own state.
+Now (who's doing what, overlap chips, open asks, search), Asks (yes / no / counter, new ask), Intent (overlap heads-up, "We talked, carry on", pull it in, refine, drop), Person, Repo, Unannounced (post an intent, ask, ignore), Search, "As text" (the `lattice look` output), sign-in states, and empty states. Keys: `J`/`K` move, `↵` open, `P` post, `A` ask, `/` search, `⌘K` jump, `Y`/`N`/`C` answer.
 
 ## What it does not do yet
 
-- **Digest** is not yet implemented. Free Cloudflare hosting, staging, and cutover are documented in [deploy.md](deploy.md).
+- **Knowledge pages** are not indexed (phase 6). Search covers landings, intents and asks and says so.
+- **Digest** and deployment are out of scope (phase 8).
 - Who can answer: the addressee (or anyone for `@all`) answers an open ask; only the asker settles a counter with yes or no or withdraws. Only the owner drops or refines an intent or writes a landing line.

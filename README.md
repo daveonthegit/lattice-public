@@ -20,15 +20,9 @@ Signed webhook receiver (`/github/webhook`), manifest-flow setup (`/github/setup
 
 ## Phase 5: Web UI
 
-A live React UI (`web/`) with GitHub App sign-in, org-member-only access, asks, intents, people, repos, unannounced work and the knowledge pages. See [docs/web-ui.md](docs/web-ui.md).
+A live React UI (`web/`) with GitHub App sign-in, org-member-only access, asks, intents, people, repos and unannounced work. See [docs/web-ui.md](docs/web-ui.md).
 
-## Phase 6: Knowledge
-
-The instance repo's `knowledge/` Markdown is indexed in Convex on push webhooks, and `lattice know search|show|add|lint` use it. See [docs/knowledge.md](docs/knowledge.md).
-
-## Deployment
-
-See [docs/deploy.md](docs/deploy.md).
+Out of scope so far: knowledge indexing and cloud deployment.
 
 ## CLI: `lattice` (Phase 2)
 
@@ -52,7 +46,7 @@ lattice land <pr-url> "<what now exists>" [--intent ID]
 lattice ask <login|@all> "<text>" [--ref ID]
 lattice reply <ask> yes|no|counter "<text>"
 lattice drop <intent>
-lattice know search <words> | show <path> | add <path.md> ... | lint   # org knowledge, see docs/knowledge.md
+lattice know search|show ...      # not yet available (later phase)
 lattice init [--force]            # LATTICE.md, AGENTS.md stanza, .claude/settings.json + .codex/hooks.json hooks
 lattice hooks install             # git pre-push hook; chains an existing one; refuses when core.hooksPath is set
 lattice wait --asks [--timeout S] # wait for an ask addressed to you
@@ -116,10 +110,9 @@ Each org can run its own Convex project on Convex's Free plan ($0/month, per tea
 
 For a small org (~10 people and their agents), Lattice's live-state traffic fits comfortably inside the Free plan (the 15-minute expiry cron alone is ~2,880 function calls/month).
 
-
 ## License
 
-MIT — see [LICENSE](LICENSE). Bundled fonts and icons keep their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+MIT — see [LICENSE](LICENSE).
 
 ## Agent wiring (Phase 3)
 

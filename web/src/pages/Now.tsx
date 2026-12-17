@@ -209,7 +209,7 @@ export function NowPage() {
       </section>
 
       <section className="section" aria-labelledby="h-know">
-        <SectionHead sub={`${org} · knowledge, landings, intents and asks`}><span id="h-know">Search</span></SectionHead>
+        <SectionHead sub={`${org} · landings, intents and asks`}><span id="h-know">Search</span></SectionHead>
         <SearchPanel />
       </section>
 

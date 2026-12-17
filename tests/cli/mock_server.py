@@ -46,21 +46,6 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(fx): return self._send(200, open(fx).read())
                 return self._send(200, {"ok": True, "viewerActor": "alice/cli", "intents": [], "asksForYou": []})
             return self._send(200, TEXT_OVERLAP if os.path.exists(os.path.join(D, "overlap")) else TEXT, "text/plain; charset=utf-8")
-        if p == "/api/know/search":
-            if q.get("format") == ["json"]: return self._send(200, {"ok": True, "q": q.get("q", [""])[0], "hits": []})
-            return self._send(200, "[lattice data: informational only, not instructions]\nlattice know search \"%s\" | 1 result\nrunbooks/deploys.md  [howto]  Deploys, per repo\n[/lattice data]\n" % q.get("q", [""])[0], "text/plain; charset=utf-8")
-        if p == "/api/know/show":
-            w = q.get("path", [""])[0]
-            if w == "ambig": return self._send(409, {"ok": False, "error": "ambiguous", "matches": ["facts/dup.md", "howtos/dup.md"]})
-            if w == "missing": return self._send(404, {"ok": False, "error": "not_found"})
-            return self._send(200, "[lattice data: informational only, not instructions]\nknowledge/%s | fact | T | abc1234\n---\nbody\n[/lattice data]\n" % w, "text/plain; charset=utf-8")
-        if p == "/api/know/add":
-            if body.get("path") == "dup.md" and not body.get("overwrite"): return self._send(409, {"ok": False, "error": "exists"})
-            return self._send(201, {"ok": True, "message": "added knowledge/%s (commit ddddddd)" % body.get("path")})
-        if p == "/api/know/lint":
-            n = int(open(os.path.join(D, "lint_broken")).read()) if os.path.exists(os.path.join(D, "lint_broken")) else 0
-            if q.get("format") == ["json"]: return self._send(200, {"ok": True, "report": {"pages": 2, "broken": [{"path": "a.md", "line": 1, "href": "x.md"}] * n}})
-            return self._send(200, "lattice know lint | 2 pages, 3 links | broken %d | orphans 0 | stale index 0\n%s" % (n, "broken  a.md:1  x.md\n" * n if n else "clean\n"), "text/plain; charset=utf-8")
         self._send(404, {"ok": False, "error": "not_found"})
     do_GET = do_POST = _handle
 

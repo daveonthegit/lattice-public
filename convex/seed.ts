@@ -1,5 +1,5 @@
 // Development-only seed data, so the web UI can be run and screenshotted
-// without a real org. All names are synthetic. Internal functions: run with `npx convex run seed:demo`.
+// without a real org. Internal functions: run with `npx convex run seed:demo`.
 // Both refuse unless LATTICE_ALLOW_DEMO_SEED=1 is set on the deployment, and
 // they wipe every table first. Never set that flag on a real instance.
 import { v } from "convex/values";
@@ -67,18 +67,18 @@ export const demo = internalMutation({
     const t0 = Date.now();
     const ago = (ms: number) => t0 - ms;
 
-    const me = "alex-demo";
-    const them = "jordan-demo";
+    const me = "demo-owner";
+    const them = "itamarseg";
     await ctx.db.insert("people", {
       login: me,
-      name: "alex",
+      name: "david",
       aliases: [],
       kind: "human",
     });
     await ctx.db.insert("people", {
       login: them,
-      name: "jordan",
-      aliases: ["jo-sample", "pages-bot"],
+      name: "itamar",
+      aliases: ["bg-itamar", "reagan-pages"],
       kind: "human",
     });
 
@@ -98,17 +98,17 @@ export const demo = internalMutation({
         repo,
         prUrl: `https://github.com/example-org/${repo}/pull/${n}`,
         whatExists: what,
-        files: repo === "core-api" ? ["src/feeds/chapter.ts"] : [],
+        files: repo === "example-repo-c" ? ["src/horoscope/chapter.ts"] : [],
         auto,
         now: ago(ageMs),
       });
-    await land(me, "steward", "knowledge-base", 16, "Pilot guide", 2 * HOUR_MS + 30 * MIN);
-    await land(them, "claude", "core-api", 58, "Chapter page never sends past peak dates", 12 * MIN);
-    await land(them, "codex", "mobile-app", 52, "Paywall reads entitlement before first render", 3 * DAY_MS);
-    await land(them, "claude", "core-api", 56, "Chapter endpoint returns peak windows", 4 * DAY_MS);
-    await land(them, "pages-bot", "landing-pages", 39, "Brand config on the landing kit", 5 * DAY_MS, true);
-    await land(them, "codex", "mobile-app", 50, "Push opt-in prompt after first reading", 6 * DAY_MS);
-    await land(them, "claude", "core-api", 55, "Reading cache keyed by account", 6 * DAY_MS + 20 * HOUR_MS, true);
+    await land(me, "steward", "example-repo-a", 16, "Pilot guide", 2 * HOUR_MS + 30 * MIN);
+    await land(them, "claude", "example-repo-c", 58, "Chapter page never sends past peak dates", 12 * MIN);
+    await land(them, "codex", "example-repo-d", 52, "Paywall reads entitlement before first render", 3 * DAY_MS);
+    await land(them, "claude", "example-repo-c", 56, "Chapter endpoint returns peak windows", 4 * DAY_MS);
+    await land(them, "reagan-pages", "gold-pages", 39, "Novara brand config on the gold kit", 5 * DAY_MS, true);
+    await land(them, "codex", "example-repo-d", 50, "Push opt-in prompt after first reading", 6 * DAY_MS);
+    await land(them, "claude", "example-repo-c", 55, "Reading cache keyed by account", 6 * DAY_MS + 20 * HOUR_MS, true);
 
     const post = (
       login: string,
@@ -130,32 +130,32 @@ export const demo = internalMutation({
         ...extra,
       });
 
-    await post(them, "codex", "mobile-app", "Pro screens flash free at launch", "S", 14 * HOUR_MS, {
+    await post(them, "codex", "example-repo-d", "Pro screens flash free at launch", "S", 14 * HOUR_MS, {
       branch: "codex/pro-flash",
     });
     const quiet = await post(
       them,
       "codex",
-      "mobile-app",
+      "example-repo-d",
       "Widget refresh after time-zone change",
       "M",
       40 * HOUR_MS,
       { branch: "codex/widget-tz" },
     );
     await ctx.db.patch(quiet.intent._id, { state: "quiet" });
-    await post(them, "claude", "core-api", "Chapter peaks follow-up", "S", 3 * HOUR_MS, {
+    await post(them, "claude", "example-repo-c", "Chapter peaks follow-up", "S", 3 * HOUR_MS, {
       branch: "claude/chapter-peaks",
-      files: ["src/feeds/chapter.ts"],
+      files: ["src/horoscope/chapter.ts"],
     });
-    await post(me, "steward", "knowledge-base", "Lattice plan", "M", HOUR_MS, {
+    await post(me, "steward", "example-repo-a", "Lattice plan", "M", HOUR_MS, {
       branch: "steward/lattice-plan",
       task: "lattice-plan",
     });
-    await post(me, "steward", "core-api", "Rate-limit chapter endpoint", "S", 20 * MIN, {
+    await post(me, "steward", "example-repo-c", "Rate-limit chapter endpoint", "S", 20 * MIN, {
       branch: "steward/rate-limit-chapter",
-      task: "feeds-rate-limit",
+      task: "astro-rate-limit",
       files: [
-        "src/feeds/chapter.ts",
+        "src/horoscope/chapter.ts",
         "src/plugins/rate-limit.ts",
         "test/chapter.rate-limit.test.ts",
       ],
@@ -177,9 +177,9 @@ export const demo = internalMutation({
         ref,
         now: ago(ageMs),
       });
-    await ask(them, "claude", me, "Can you review core-api#58 before 6pm?", HOUR_MS, "core-api#58");
-    await ask(me, "steward", them, "OK to rename knowledge-base to lattice after the parallel run?", 3 * HOUR_MS);
-    const a9 = await ask(them, "codex", "@all", "Anyone changing mobile-app paywall copy before Friday?", DAY_MS, "mobile-app");
+    await ask(them, "claude", me, "Can Steward review example-repo-c#58 before 6pm?", HOUR_MS, "example-repo-c#58");
+    await ask(me, "steward", them, "OK to rename example-repo-a to lattice after the parallel run?", 3 * HOUR_MS);
+    const a9 = await ask(them, "codex", "@all", "Anyone changing example-repo-d paywall copy before Friday?", DAY_MS, "example-repo-d");
     await ctx.runMutation(internal.asks.replyAsk, {
       actor: `${me}/steward`,
       login: me,
@@ -190,32 +190,32 @@ export const demo = internalMutation({
     });
 
     await ctx.db.insert("gh_activity", {
-      repo: "offer-bridge",
+      repo: "example-repo-b",
       branch: "fix/cap-watch-timezone",
       author: me,
       firstSeenAt: ago(40 * MIN),
     });
     await ctx.db.insert("gh_activity", {
-      repo: "landing-pages",
-      branch: "feat/landing-hero",
-      author: "jordan-sample",
+      repo: "gold-pages",
+      branch: "feat/novara-hero",
+      author: "bg-itamar",
       firstSeenAt: ago(2 * HOUR_MS),
     });
     await ctx.db.insert("gh_activity", {
-      repo: "landing-pages",
-      branch: "codex/hero-copy",
+      repo: "gold-pages",
+      branch: "grokbot/reagan-hero-copy",
       pr: "#41",
-      author: "pages-bot",
+      author: "reagan-pages",
       firstSeenAt: ago(5 * HOUR_MS),
     });
     await ctx.db.insert("gh_activity", {
-      repo: "mobile-app",
+      repo: "example-repo-d",
       branch: "spike/old-onboarding",
       author: them,
       firstSeenAt: ago(2 * DAY_MS),
       ignored: true,
     });
 
-    return { session: await issueSession(ctx, me, "alex") };
+    return { session: await issueSession(ctx, me, "david") };
   },
 });

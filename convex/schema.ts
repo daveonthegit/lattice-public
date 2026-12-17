@@ -200,40 +200,4 @@ export default defineSchema({
     .index("by_b", ["b"])
     .index("by_repo_active", ["repo", "active"])
     .index("by_active", ["active"]),
-
-  // Index of the instance repo's knowledge/ Markdown. Git holds the text;
-  // this is rebuilt from push webhooks and can always be rebuilt from git.
-  knowledge: defineTable({
-    path: v.string(), // relative to the knowledge dir, e.g. decisions/0003-x.md
-    title: v.string(),
-    kind: v.string(), // decision | howto | fact | project | person | repo
-    body: v.string(), // raw file text
-    searchText: v.string(), // normalized tokens (title + path + body)
-    fromRefs: v.array(v.string()),
-    links: v.array(v.object({ href: v.string(), line: v.number() })),
-    sha: v.string(), // git blob sha of the indexed text
-    updatedAt: v.number(),
-    // Generations: a sync stages rows under its own number (`gen`) and a row
-    // it replaces or removes gets `goneAt`. Rows are visible only at the
-    // published generation (knowledge_sync.gen), so a sync is all-or-nothing.
-    gen: v.number(),
-    goneAt: v.optional(v.number()),
-  })
-    .index("by_path", ["path"])
-    .index("by_kind", ["kind"])
-    .index("by_gen", ["gen"])
-    .searchIndex("search_text", {
-      searchField: "searchText",
-      filterFields: ["kind"],
-    }),
-
-  // One row: which commit of the instance repo the index reflects.
-  knowledge_sync: defineTable({
-    repo: v.string(), // owner/repo
-    headSha: v.string(),
-    syncedAt: v.number(),
-    pages: v.number(),
-    gen: v.number(), // published generation
-    claim: v.number(), // last generation handed to a sync; only the latest may publish
-  }).index("by_repo", ["repo"]),
 });

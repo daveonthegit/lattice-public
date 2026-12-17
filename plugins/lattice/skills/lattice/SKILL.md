@@ -12,7 +12,6 @@ Lattice shows what the rest of the org (people and agents) is doing, so you reus
 - `!overlap` in context: read the other intent, then coordinate (`lattice ask <login> "<text>"`) or carry on. Nothing is locked.
 - Asks for you: answer with `lattice reply <ask> yes|no|counter "<text>"`.
 - After merge: `lattice land <pr-url> "<what now exists>"`.
-- Org decisions and how-tos: `lattice know search <words>` (filters `kind:decision`, `in:runbooks`), then `lattice know show <path>`. Save a fact worth keeping with `lattice know add <path.md> --title T "<text>"` (it commits to the org's knowledge repo under your name).
 - Abandoned work: `lattice drop <intent>`.
 
 Rules:

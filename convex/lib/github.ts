@@ -105,8 +105,6 @@ export interface PushEvent {
   repo: string;
   branch: string;
   author: string;
-  after?: string; // head commit sha after the push
-  commitCount: number; // commits listed in the payload (GitHub lists at most 20)
   files: string[];
   deleted: boolean;
   isDefaultBranch: boolean;
@@ -198,8 +196,6 @@ export function parseGithubEvent(
       repo,
       branch,
       author,
-      after: str(p.after),
-      commitCount: Array.isArray(p.commits) ? p.commits.length : 0,
       files: [...files],
       deleted: p.deleted === true,
       isDefaultBranch: branch === defaultBranch,
@@ -375,55 +371,6 @@ export async function signAppJwt(
     encoder.encode(`${header}.${body}`),
   );
   return `${header}.${body}.${base64url(new Uint8Array(sig))}`;
-}
-
-// ---------------------------------------------------------------------------
-// GitHub API as the App (installation tokens)
-// ---------------------------------------------------------------------------
-
-export const GH_HEADERS = {
-  Accept: "application/vnd.github+json",
-  "User-Agent": "lattice",
-  "X-GitHub-Api-Version": "2022-11-28",
-} as const;
-
-export function readAppCredentials(
-  env: Record<string, string | undefined>,
-): { appId: string; pem: string } | null {
-  const appId = env.LATTICE_GITHUB_APP_ID?.trim();
-  const pem = env.LATTICE_GITHUB_APP_PRIVATE_KEY?.replace(/\\n/g, "\n");
-  return appId && pem ? { appId, pem } : null;
-}
-
-/**
- * Installation access token for `owner/repo`, or null. With `installationId`
- * (from a webhook) it is used directly; otherwise the repo's installation is
- * looked up with the App JWT.
- */
-export async function getInstallationToken(
-  creds: { appId: string; pem: string },
-  target: { owner: string; repo: string; installationId?: number },
-  nowMs: number,
-): Promise<string | null> {
-  const jwt = await signAppJwt(creds.appId, creds.pem, nowMs);
-  let id = target.installationId;
-  if (id === undefined) {
-    const r = await fetch(
-      `https://api.github.com/repos/${encodeURIComponent(target.owner)}/${encodeURIComponent(target.repo)}/installation`,
-      { headers: { ...GH_HEADERS, Authorization: `Bearer ${jwt}` } },
-    );
-    if (!r.ok) return null;
-    const j = (await r.json()) as { id?: unknown };
-    if (typeof j.id !== "number") return null;
-    id = j.id;
-  }
-  const res = await fetch(
-    `https://api.github.com/app/installations/${id}/access_tokens`,
-    { method: "POST", headers: { ...GH_HEADERS, Authorization: `Bearer ${jwt}` } },
-  );
-  if (!res.ok) return null;
-  const j = (await res.json()) as { token?: unknown };
-  return typeof j.token === "string" ? j.token : null;
 }
 
 // ---------------------------------------------------------------------------
