@@ -57,7 +57,15 @@ function extractBearerToken(request: Request): string | null {
 async function authenticate(
   ctx: ActionCtx,
   request: Request,
-): Promise<{ login: string; actor: string; tokenHash: string } | Response> {
+): Promise<
+  | {
+      login: string;
+      actor: string;
+      tokenHash: string;
+      tenant: string | undefined;
+    }
+  | Response
+> {
   const token = extractBearerToken(request);
   if (!token) {
     return jsonResponse({ ok: false, error: "unauthorized" }, 401);
@@ -70,6 +78,13 @@ async function authenticate(
   });
   if (!verified) {
     return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+  }
+  // Contract steward-intent/1: a caller that names its tenant must match the
+  // token's tenant. Tokens issued before tenant scoping carry none; they
+  // skip this check but are refused for steward intents (tenant_required).
+  const claimed = request.headers.get("x-lattice-tenant")?.trim().toLowerCase();
+  if (claimed && verified.tenant && claimed !== verified.tenant) {
+    return jsonResponse({ ok: false, error: "tenant_mismatch" }, 403);
   }
   return { ...verified, tokenHash };
 }
@@ -171,6 +186,7 @@ http.route({
       name,
       agent,
       label,
+      tenant: requiredOrg,
     });
 
     return jsonResponse({
@@ -245,9 +261,23 @@ http.route({
       return jsonResponse({ ok: false, error: "invalid_source" }, 400);
     }
 
+    const task = asOptionalString(body.task);
+    if (source === "steward") {
+      if (!auth.tenant) {
+        return jsonResponse({ ok: false, error: "tenant_required" }, 403);
+      }
+      if (!task) {
+        return jsonResponse({ ok: false, error: "task_required" }, 400);
+      }
+      if (asOptionalString(body.intentId)) {
+        return jsonResponse({ ok: false, error: "intent_id_not_allowed" }, 400);
+      }
+    }
+
     const result = await ctx.runMutation(internal.intents.postIntent, {
       actor: auth.actor,
       login: auth.login,
+      tenant: auth.tenant,
       repo,
       what,
       size,
@@ -255,7 +285,7 @@ http.route({
       branch: asOptionalString(body.branch),
       files: asOptionalStringArray(body.files),
       prUrl: asOptionalString(body.prUrl),
-      task: asOptionalString(body.task),
+      task,
       source,
       intentId: asOptionalString(body.intentId),
     });
@@ -273,7 +303,9 @@ http.route({
       created: result.created,
       intent: result.intent,
       overlaps: result.overlaps,
-      message,
+      message: source === "steward" && !result.created
+        ? `${result.intent.intentId} already posted`
+        : message,
     });
   }),
 });

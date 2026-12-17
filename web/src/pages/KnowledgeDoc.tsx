@@ -7,6 +7,19 @@ import { Markdown } from "../Markdown";
 import { Guard, kindLabel } from "../Search";
 import { Crumbs, Icon, Loading } from "../ui";
 
+function ProjectContext({ path }: { path: string }) {
+  const { session } = useApp();
+  const shell = useQuery(api.web.shell, { session });
+  const repo = shell?.ok && shell.repos.find(r => path === `projects/${r.name}.md`);
+  return (
+    <nav className="guide-links" aria-label="First task">
+      {repo && <Link to={`/repos/${repo.name}`}><Icon name="folder-code" size="sm" />Work in {repo.name}</Link>}
+      <Link to="/knowledge?q=setup"><Icon name="notebook" size="sm" />Find setup instructions</Link>
+      <Link to="/asks?new=1" state={repo ? { guideRepo: repo.name } : null}><Icon name="chat-round-dots" size="sm" />Ask about a first task</Link>
+    </nav>
+  );
+}
+
 function Doc({ path }: { path: string }) {
   const { session } = useApp();
   const res = useQuery(api.web.knowledgePage, { session, path });
@@ -39,6 +52,7 @@ function Doc({ path }: { path: string }) {
         <span>{p.sha.slice(0, 7)} · indexed {agoLong(p.updatedAt, Date.now())}</span>
         {p.sourceUrl ? <a className="lnk" href={p.sourceUrl} target="_blank" rel="noreferrer noopener"><Icon name="square-share-line" size="sm" /> View source on GitHub</a> : null}
       </div>
+      {p.kind === "project" && <ProjectContext path={p.path} />}
       <Markdown text={p.body} path={p.path} />
       {p.fromRefs.length ? (
         <p className="note kfrom">From: {refs.map((r) => <a key={r} className="lnk" href={r} target="_blank" rel="noreferrer noopener">{r.replace(/^https:\/\/github\.com\//, "")}</a>)}{plain.length ? <span className="mono"> {plain.join(", ")}</span> : null}</p>

@@ -13,6 +13,7 @@ export async function createAuthedUser(
   t: ReturnType<typeof createTestBackend>,
   login: string,
   agent = "cli",
+  tenant?: string,
 ): Promise<{ token: string; login: string; actor: string; headers: Headers }> {
   const token = generateToken();
   const tokenHash = await sha256Hex(token);
@@ -20,6 +21,7 @@ export async function createAuthedUser(
     tokenHash,
     login,
     agent,
+    tenant,
   });
   const headers = new Headers({
     Authorization: `Bearer ${token}`,

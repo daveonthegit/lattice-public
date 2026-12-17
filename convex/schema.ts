@@ -89,6 +89,10 @@ export default defineSchema({
     lastUsedAt: v.number(),
     revokedAt: v.optional(v.number()),
     label: v.optional(v.string()),
+    // Org the token was issued for (LATTICE_GITHUB_ORG at login, lowercased).
+    // Absent on tokens issued before tenant scoping: those cannot post
+    // steward intents.
+    tenant: v.optional(v.string()),
   })
     .index("by_tokenHash", ["tokenHash"])
     .index("by_login", ["login"]),
@@ -117,6 +121,9 @@ export default defineSchema({
     files: v.array(v.string()),
     prUrl: v.optional(v.string()),
     task: v.optional(v.string()),
+    // Tenant (org) of the poster. With source "steward" and a task, the pair
+    // (tenant, task) is the idempotency key: one intent per steward task.
+    tenant: v.optional(v.string()),
     source: intentSourceValidator,
     state: intentStateValidator,
     createdAt: v.number(),
@@ -128,7 +135,8 @@ export default defineSchema({
     .index("by_state", ["state"])
     .index("by_repo_state", ["repo", "state"])
     .index("by_actor_repo_branch", ["actor", "repo", "branch"])
-    .index("by_login_state", ["login", "state"]),
+    .index("by_login_state", ["login", "state"])
+    .index("by_tenant_task", ["tenant", "task"]),
 
   landings: defineTable({
     landingId: v.string(), // 4-char id, e.g. l3k9

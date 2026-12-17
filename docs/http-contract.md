@@ -116,6 +116,14 @@ Creates a live intent, or refreshes an existing active (`live`/`quiet`) intent f
 - `source` (`"cli" | "hook" | "steward" | "github"`, optional; defaults to `"cli"`)
 - `intentId` (string, optional; explicitly updates an existing active intent)
 
+**Steward intents (`steward-intent/1`).** With `source: "steward"`:
+- `task` is required and is the stable task id; `intentId` is not allowed (`400`).
+- The token must carry a tenant (the org it was issued for, `LATTICE_GITHUB_ORG` lowercased at login); tokens issued before tenant scoping get `403 tenant_required`.
+- Callers send `X-Lattice-Tenant: <org>`; any authenticated request whose header differs from the token's tenant gets `403 tenant_mismatch`.
+- `(tenant, task)` is an idempotency key. The first call creates the intent (`created: true`); retries, duplicate or concurrent deliveries, and detached scouts (no branch) return the stored intent unchanged with `created: false`, whatever state it has reached.
+
+The CLI routes strictly: it uses only the config for `LATTICE_ORG` or the git origin owner (case-insensitive), and refuses when the origin is missing, unparseable, owned by another org than `LATTICE_ORG`, or has no config. It never falls back to a sole config.
+
 **Response (`200`):**
 ```json
 {

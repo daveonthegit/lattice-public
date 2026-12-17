@@ -35,7 +35,8 @@ export function UnannouncedPage() {
 
   return (
     <main>
-      <div className="sec-head"><h1>Unannounced work</h1><span className="sub">{dayHeading(now)} · branches and PRs with no intent 15 minutes after GitHub saw them, by author</span></div>
+      <div className="sec-head"><h1>Coverage</h1><span className="sub">{dayHeading(now)} · Unmatched GitHub activity at least 15 minutes old, grouped by author</span></div>
+      <p className="note">These are activity records, separate from landings. Work without a reported intent or GitHub event may be missing.</p>
       <p className="status">
         <span><b>{rows.length}</b> open</span>
         <span><b>{mineCount}</b> of yours</span>
@@ -44,8 +45,8 @@ export function UnannouncedPage() {
 
       {rows.length === 0 ? (
         <div className="empty">
-          <h3>Nothing unannounced</h3>
-          <p>Every branch and PR GitHub has seen is covered by an intent. New ones appear here 15 minutes after they show up without one.</p>
+          <h3>No unmatched activity reported</h3>
+          <p>Ignored records and recent pushes may be absent. Lattice cannot verify that every branch has been reported.</p>
         </div>
       ) : (
         <div className="lat">

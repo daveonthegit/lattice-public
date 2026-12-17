@@ -53,15 +53,10 @@ function Skeleton() {
   );
 }
 
-/**
- * Search. On Now it covers knowledge pages, landings, intents and asks; with
- * `knowledgeOnly` (the Knowledge screen) it ranks knowledge pages exactly as
- * `lattice know search` does, including `kind:` and `in:` filters.
- */
-export function SearchPanel({ initial = "", autoFocus, knowledgeOnly, onQuery }: {
-  initial?: string; autoFocus?: boolean; knowledgeOnly?: boolean; onQuery?: (q: string) => void;
+/** Ranked Knowledge search, including the CLI's kind: and in: filters. */
+export function SearchPanel({ initial = "", autoFocus, onQuery }: {
+  initial?: string; autoFocus?: boolean; onQuery?: (q: string) => void;
 }) {
-  const { session } = useApp();
   const [q, setQ] = useState(initial);
   const [dq, setDq] = useState(initial);
   const input = useRef<HTMLInputElement>(null);
@@ -73,18 +68,17 @@ export function SearchPanel({ initial = "", autoFocus, knowledgeOnly, onQuery }:
     <div className="kn">
       <label className="search">
         <Icon name="magnifer" size="lg" />
-        <input ref={input} type="search" enterKeyHint="search" autoComplete="off" spellCheck={false}
-          placeholder={knowledgeOnly ? "Search knowledge pages" : "Search knowledge, landings, intents and asks"}
+        <input ref={input} name="knowledge-search" type="search" enterKeyHint="search" autoComplete="off" spellCheck={false}
+          placeholder="Search knowledge pages"
           aria-label="Search" value={q} onChange={(e) => setQ(e.target.value)} />
-        <kbd>/</kbd>
       </label>
       {active ? (
         <Guard label="search results" key={dq}>
-          {knowledgeOnly ? <KnowledgeResults q={dq} /> : <AllResults q={dq} />}
+          <KnowledgeResults q={dq} />
         </Guard>
       ) : (
         <p className="note" style={{ margin: "10px 0 0" }}>
-          Type two letters or more.{knowledgeOnly ? <> Narrow with <span className="mono">kind:decision</span> or <span className="mono">in:runbooks</span>.</> : null}
+          Type two letters or more. Narrow with <span className="mono">kind:decision</span> or <span className="mono">in:runbooks</span>.
         </p>
       )}
     </div>
@@ -113,7 +107,7 @@ function KnowledgeResults({ q }: { q: string }) {
   );
 }
 
-function AllResults({ q }: { q: string }) {
+export function AllResults({ q }: { q: string }) {
   const { session } = useApp();
   const res = useQuery(api.web.search, { session, q });
   const now = Date.now();
@@ -138,7 +132,7 @@ function AllResults({ q }: { q: string }) {
         </Link>
       ))}
       {res.asks.map((a) => (
-        <Link key={a.askId} className="kitem" to="/asks">
+        <Link key={a.askId} className="kitem" to={`/asks?id=${a.askId}`}>
           <Icon name="chat-round-dots" />
           <div><div className="t">{a.text}</div><div className="p">{a.askId}</div>
             <div className="from"><span className="kind">Ask, {a.state}</span>· {a.fromLogin}</div></div>

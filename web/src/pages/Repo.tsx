@@ -2,6 +2,7 @@ import { useQuery } from "convex/react";
 import { useMemo } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
+import { ProjectGuide } from "../ProjectGuide";
 import { useApp } from "../ctx";
 import { agoLong, plural } from "../format";
 import { Crumbs, Icon, IntentRow, LandingRow, Loading, SectionHead } from "../ui";
@@ -16,6 +17,7 @@ export function RepoPage() {
     return (
       <main>
         <Crumbs items={[{ label: "Repos" }, { label: repo }]} />
+        <ProjectGuide repo={repo} />
         <div className="empty"><h3>Nothing seen in {repo} yet</h3><p>A repo shows up after its first intent, landing or branch.</p><Link className="btn sm" to="/">Back to Now</Link></div>
       </main>
     );
@@ -30,16 +32,17 @@ export function RepoPage() {
         <div style={{ flex: 1, minWidth: 0 }}>
           <h1>{data.repo}</h1>
           <div className="meta-line">
-            <span>{plural(data.people, "person", "people")} in it now</span>
+            <span>{plural(data.people, "person", "people")} with reported work</span>
             {data.overlaps ? <span className="ov" style={{ height: 20 }}>{plural(data.overlaps, "overlap")}</span> : null}
           </div>
         </div>
         <div className="acts"><a className="btn" href={`https://github.com/${org}/${data.repo}`} target="_blank" rel="noreferrer"><Icon name="square-share-line" size="sm" />GitHub</a></div>
       </div>
 
+      <ProjectGuide repo={data.repo} />
       <section className="repo-view section" aria-labelledby="h-now">
-        <SectionHead><span id="h-now">In it now</span></SectionHead>
-        {intents.length === 0 ? <div className="empty"><h3>Nobody is in {data.repo} right now</h3><p>Live and quiet intents for this repo show here.</p></div> : (
+        <SectionHead><span id="h-now">Reported work</span></SectionHead>
+        {intents.length === 0 ? <div className="empty"><h3>No live or quiet intents reported for {data.repo}</h3><p>Live and quiet intents for this repo show here.</p></div> : (
           <div className="lat"><div className="person"><div className="rows">
             {intents.map((i) => <IntentRow key={i.intentId} i={i} now={now} viewer={viewer} names={names} />)}
           </div></div></div>
@@ -59,7 +62,7 @@ export function RepoPage() {
           <section className="card">
             <h3><Icon name="chat-round-dots" />Open asks about it</h3>
             {data.asks.length === 0 ? <p className="note" style={{ margin: 0 }}>No open asks mention {data.repo}.</p> : data.asks.map((a) => (
-              <Link className="mini" to="/asks" key={a.askId}>
+              <Link className="mini" to={`/asks?id=${a.askId}`} key={a.askId}>
                 <Icon name="chat-round-dots" size="sm" style={{ color: "var(--ask)" }} />
                 <span><span className="w">{a.text}</span><br /><span className="m nowrap">{a.askId} · {a.state} · from {a.fromLogin}/{a.fromAgent} · {agoLong(a.createdAt, now)}</span></span>
                 <Icon name="alt-arrow-right" />

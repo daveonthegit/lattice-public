@@ -20,7 +20,7 @@ Signed webhook receiver (`/github/webhook`), manifest-flow setup (`/github/setup
 
 ## Phase 5: Web UI
 
-A live React UI (`web/`) with GitHub App sign-in, org-member-only access, asks, intents, people, repos, unannounced work and the knowledge pages. See [docs/web-ui.md](docs/web-ui.md).
+A live React UI (`web/`) with GitHub App sign-in, org-member-only access, paired active work and personal requests, coverage (unannounced work), asks, intents, people, repos, and indexed project guides/knowledge pages. See [docs/web-ui.md](docs/web-ui.md).
 
 ## Phase 6: Knowledge
 
@@ -41,7 +41,7 @@ install -m 0755 bin/lattice /usr/local/bin/lattice   # or symlink it onto your P
 lattice login --url https://<deployment>.convex.site --org <github-org>
 ```
 
-`login` sends `gh auth token` to the server once and stores the returned revocable Lattice token in `~/.config/lattice/<org>.json` (mode 0600; the GitHub token is never stored). The org is picked for later commands from `LATTICE_ORG`, else the owner of the `origin` remote, else the only config file present.
+`login` sends `gh auth token` to the server once and stores the returned revocable Lattice token in `~/.config/lattice/<org>.json` (mode 0600; the GitHub token is never stored). The org is picked for later commands from `LATTICE_ORG`, or the owner of the `origin` remote, never a fallback: a missing, unparseable or other-org origin (or an `LATTICE_ORG` that disagrees with the origin owner) is refused instead of using whatever config exists.
 
 ### Use
 
@@ -59,7 +59,7 @@ lattice wait --asks [--timeout S] # wait for an ask addressed to you
 lattice hook session-start|prompt|git|stop [--json]   # internal, for hooks (Phase 3)
 ```
 
-The repo name comes from the `origin` remote (falling back to the directory name). Environment: `LATTICE_AGENT` (actor suffix, default `cli`), `LATTICE_TASK` (task id on posts), `LATTICE_QUIET=1` (session-start hook prints only when an overlap exists; no waiter), `LATTICE_WAIT=1` (opt in: the Stop hook waits up to `LATTICE_WAIT_TIMEOUT` seconds, default 20, for an ask), `LATTICE_CONFIG_DIR`, `LATTICE_CACHE_DIR`.
+The repo name comes from the `origin` remote (falling back to the directory name). Environment: `LATTICE_AGENT` (actor suffix, default `cli`), `LATTICE_TASK` (task id on posts), `LATTICE_STEWARD_MANAGED=1` (Steward-managed session: Steward posts the intent at dispatch, so the git hook never posts or touches one), `LATTICE_QUIET=1` (session-start hook prints only when an overlap exists; no waiter), `LATTICE_WAIT=1` (opt in: the Stop hook waits up to `LATTICE_WAIT_TIMEOUT` seconds, default 20, for an ask), `LATTICE_CONFIG_DIR`, `LATTICE_CACHE_DIR`.
 
 **Failure rule:** if the server cannot be reached, every command prints `lattice: offline, nothing posted` and exits 0; `hook` subcommands always exit 0, print at most a few lines, and stay silent on any error. Lattice never stops work.
 
@@ -116,6 +116,19 @@ Each org can run its own Convex project on Convex's Free plan ($0/month, per tea
 
 For a small org (~10 people and their agents), Lattice's live-state traffic fits comfortably inside the Free plan (the 15-minute expiry cron alone is ~2,880 function calls/month).
 
+
+## Pre-Publication Safety
+
+`daveonthegit/lattice-public` is the canonical public application source; private tenant deployments stay separate. Before pushing any branch or opening a PR, run the full check suite including the pre-publication privacy scan:
+
+```bash
+npm run typecheck
+npm test
+npm run test:cli
+npm run prepub:check -- --all-commits
+```
+
+See [AGENTS.md](AGENTS.md) and [docs/publishing.md](docs/publishing.md) for contributor/worker requirements, PR/asset scanning, and optional local private blocklists.
 
 ## License
 

@@ -30,6 +30,7 @@ bad() { FAIL=$((FAIL+1)); echo "FAIL $1${2:+: $2}"; }
 check() { # name, condition-result
   if [ "$2" = 0 ]; then ok "$1"; else bad "$1" "${3:-}"; fi
 }
+nreq0() { reqs | wc -l | tr -d " "; }
 reqs() { cat "$MOCK/requests.jsonl" 2>/dev/null; }
 last() { tail -1 "$MOCK/requests.jsonl"; }
 reset() { rm -f "$MOCK/requests.jsonl" "$MOCK/force_status" "$MOCK/look.json" "$MOCK/overlap"; rm -rf "$W/cache"; }
@@ -72,8 +73,12 @@ git -C "$REPO" remote set-url origin ssh://git@host.example:2222/acme/api-server
 check "repo from ssh:// origin without .git" "$(jqlast '.body.repo=="api-server"' && echo 0 || echo 1)"
 git -C "$REPO" remote set-url origin git@github.com:acme/api-server.git
 mkdir -p "$W/work/noorigin" && git -C "$W/work/noorigin" init -q
-( cd "$W/work/noorigin" && "$LATTICE" post "A thing" >/dev/null )
+( cd "$W/work/noorigin" && LATTICE_ORG=acme "$LATTICE" post "A thing" >/dev/null )
 check "repo falls back to dir name without origin" "$(jqlast '.body.repo=="noorigin"' && echo 0 || echo 1)"
+# strict routing: the implicit lone-config scenario must not select a tenant or hit the network
+reset
+out="$(cd "$W/work/noorigin" && "$LATTICE" post "A thing" 2>&1)"; rc=$?
+check "no origin + lone config: refused, no request" "$([ $rc = 1 ] && [[ "$out" == *"refusing"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
 
 # --- post
 reset
@@ -349,6 +354,45 @@ done
 # quiet mode through the plugin command
 write_cfg "$URL"; reset
 out="$(LATTICE_QUIET=1 PATH="$W/bin:$PATH" sh -c "$cmd")"; check "quiet via plugin command: silent without overlap" "$([ -z "$out" ] && echo 0 || echo 1)" "$out"
+
+# Steward-managed sessions: git hook never posts or touches an intent
+reset; write_cfg "$URL"
+out="$(payload 'git commit -m x' | LATTICE_STEWARD_MANAGED=1 "$LATTICE" hook git 2>&1)"; rc=$?
+check "managed session: hook git silent, no request (no live intent)" "$([ $rc = 0 ] && [ -z "$out" ] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out $(reqs)"
+printf 'refs/heads/x abc refs/heads/x def\n' | LATTICE_STEWARD_MANAGED=1 "$LATTICE" hook git >/dev/null
+check "managed session: pre-push path also writes nothing" "$([ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "$(reqs)"
+printf '{"x":1}' >/dev/null; mkdir -p "$MOCK"; echo '{"viewerActor":"alice/cli","intents":[{"intentId":"i7f3","repo":"api-server","branch":"feat/pagination","actor":"alice/cli","overlaps":[]}],"asksForYou":[]}' >"$MOCK/look.json"
+payload 'git push' | LATTICE_STEWARD_MANAGED=1 "$LATTICE" hook git >/dev/null
+check "managed session: no touch of an existing intent" "$([ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "$(reqs)"
+reset; payload 'git commit -m x' | "$LATTICE" hook git >/dev/null
+check "standalone session unchanged: still posts or touches" "$([ "$(nreq0)" -gt 0 ] && echo 0 || echo 1)" "$(reqs)"
+reset
+
+# =================== strict owner routing ===================
+reset; write_cfg "$URL"
+for o in git@github.com:other-user/tool.git git@github.com:beta-labs/app.git https://github.com/Gamma-Org/web.git ssh://git@host/odd; do
+  mkdir -p "$W/work/neg"; rm -rf "$W/work/neg/.git"; git -C "$W/work/neg" init -q; git -C "$W/work/neg" remote add origin "$o"
+  for cmd in 'post x' 'look' 'look --me' 'ask bob hi' 'drop i1' 'land u w'; do
+    reset
+    out="$(cd "$W/work/neg" && $LATTICE $cmd 2>&1)"; rc=$?
+    check "origin $o: '$cmd' refused without network" "$([ $rc = 1 ] && [[ "$out" == *"not logged in"* || "$out" == *"refusing"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+  done
+  reset
+  out="$(cd "$W/work/neg" && LATTICE_ORG=acme "$LATTICE" post x 2>&1)"; rc=$?
+  check "origin $o: explicit LATTICE_ORG=acme cannot override" "$([ $rc = 1 ] && [[ "$out" == *"does not match"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+  reset
+  out="$(cd "$W/work/neg" && "$LATTICE" hook session-start 2>&1)"; rc=$?
+  check "origin $o: hook silent, no network" "$([ $rc = 0 ] && [ -z "$out" ] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+done
+# explicit config for an unrelated org keeps working with a matching origin
+jq -n --arg u "$URL" '{url:$u,token:("lat_"+("b"*64)),org:"Gamma-Org",login:"alice"}' >"$LATTICE_CONFIG_DIR/Gamma-Org.json"
+git -C "$W/work/neg" remote set-url origin https://github.com/Gamma-Org/web.git
+reset; out="$(cd "$W/work/neg" && "$LATTICE" post x 2>&1)"; rc=$?
+check "matching origin routes to its own config (case-insensitive)" "$([ $rc = 0 ] && jqlast '.auth=="Bearer lat_'$(printf 'b%.0s' $(seq 64))'"' && echo 0 || echo 1)" "rc=$rc $out $(last)"
+check "tenant header sent" "$(jqlast '.tenant=="Gamma-Org"' && echo 0 || echo 1)" "$(last)"
+# acme repo never uses the Gamma-Org config
+reset; ( cd "$REPO" && "$LATTICE" post x >/dev/null )
+check "acme repo uses acme token" "$(jqlast '.auth=="Bearer lat_'$(printf 'a%.0s' $(seq 64))'"' && echo 0 || echo 1)" "$(last)"
 
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

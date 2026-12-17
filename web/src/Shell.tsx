@@ -1,9 +1,11 @@
 import { useMutation, useQuery } from "convex/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
+import { AllResults, Guard } from "./Search";
 import { Ctx } from "./ctx";
 import { avClass, initial } from "./format";
+import { ignoreShortcut } from "./keyboard";
 import { Icon, Kbd, Mark } from "./ui";
 
 const TITLES: Array<[RegExp, string]> = [
@@ -12,15 +14,10 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/i\//, "Intent"],
   [/^\/people\//, "Person"],
   [/^\/repos\//, "Repo"],
-  [/^\/unannounced/, "Unannounced"],
+  [/^\/unannounced/, "Coverage"],
   [/^\/knowledge/, "Knowledge"],
   [/^\/text/, "As text"],
 ];
-
-function isTyping(el: EventTarget | null) {
-  const n = el as HTMLElement | null;
-  return !!n && (n.tagName === "INPUT" || n.tagName === "TEXTAREA" || n.tagName === "SELECT" || n.isContentEditable);
-}
 
 export function Shell({
   session,
@@ -41,6 +38,7 @@ export function Shell({
   const loc = useLocation();
   const [toastMsg, setToast] = useState<string | null>(null);
   const [post, setPost] = useState<{ repo?: string; what?: string; branch?: string } | null>(null);
+  const [account, setAccount] = useState(false);
   const [palette, setPalette] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
 
@@ -58,19 +56,24 @@ export function Shell({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (ignoreShortcut(e, { allowTyping: e.metaKey || e.ctrlKey })) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setPalette(true);
         return;
       }
-      if (e.metaKey || e.ctrlKey || e.altKey || isTyping(e.target)) return;
+      if (e.metaKey || e.ctrlKey) return;
       if (e.key === "p") { e.preventDefault(); setPost({}); }
       else if (e.key === "a") { e.preventDefault(); nav("/asks?new=1"); }
-      else if (e.key === "/") { e.preventDefault(); nav("/knowledge?focus=1"); }
+      else if (e.key === "/") { e.preventDefault(); setPalette(true); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [nav]);
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, 0);
+  }, [loc.pathname]);
 
   const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1] ?? "Lattice";
   const s = shell && shell.ok ? shell : null;
@@ -90,7 +93,7 @@ export function Shell({
           </button>
           <NavLink className="it" to="/" end><Icon name="widget-4" />Now<span className="n">{s ? `${s.liveCount} live` : ""}</span></NavLink>
           <NavLink className="it" to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="n hot">{s.asksForYou}</span> : null}</NavLink>
-          <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Unannounced{s ? <span className="n">{s.unannounced}</span> : null}</NavLink>
+          <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Coverage{s ? <span className="n">{s.unannounced}</span> : null}</NavLink>
           <NavLink className="it" to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
           <div className="lbl">People</div>
           {s?.people.map((p) => (
@@ -112,6 +115,12 @@ export function Shell({
           <header className="bar">
             <span className="crumb"><span className="m-only"><Mark /></span><b>{title}</b></span>
             <span className="spacer" />
+            {loc.pathname === "/" && <Link className="btn ghost d-only" to="/knowledge">
+              <Icon name="notebook" size="sm" />Project guides
+            </Link>}
+            <button className="btn ghost icon m-only" aria-label={`Account for ${viewer}`} onClick={() => setAccount(true)}>
+              <span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span>
+            </button>
             <button className="btn ghost icon m-only" aria-label="Search or jump to" onClick={() => setPalette(true)}><Icon name="magnifer" /></button>
             <button className="btn barcta" aria-label="Post intent" onClick={() => setPost({})}>
               <Icon name="add-circle" size="sm" /><span className="d-only">Post intent</span><kbd>P</kbd>
@@ -124,8 +133,19 @@ export function Shell({
         <NavLink to="/" end><Icon name="widget-4" />Now</NavLink>
         <NavLink to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="count ask">{s.asksForYou}</span> : null}</NavLink>
         <NavLink to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
-        <NavLink to="/unannounced"><Icon name="git-branch" />Unannounced{s && s.unannounced > 0 ? <span className="count">{s.unannounced}</span> : null}</NavLink>
+        <NavLink to="/unannounced"><Icon name="git-branch" />Coverage{s && s.unannounced > 0 ? <span className="count">{s.unannounced}</span> : null}</NavLink>
       </nav>
+      {account && (
+        <Dialog label="Account" onClose={() => setAccount(false)}>
+          <div className="modal">
+            <h2>{viewer} · {org}</h2>
+            <div className="btnrow">
+              <button className="btn" onClick={() => setAccount(false)}>Close</button>
+              <button className="btn" onClick={doSignOut}>Sign out</button>
+            </div>
+          </div>
+        </Dialog>
+      )}
       {post ? <PostDialog defaults={post} onClose={() => setPost(null)} session={session} toast={toast} repos={s?.repos.map((r) => r.name) ?? []} /> : null}
       {palette ? <Palette onClose={() => setPalette(false)} shell={s} onPost={() => { setPalette(false); setPost({}); }} /> : null}
       {toastMsg ? <div className="toast" role="status">{toastMsg}</div> : null}
@@ -133,12 +153,34 @@ export function Shell({
   );
 }
 
-function useDialog(onClose: () => void) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+function Dialog({ label, onClose, children }: {
+  label: string; onClose: () => void; children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-initial]")?.focus();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog ref={ref} aria-label={label} className="modal-bg"
+      onCancel={onClose}
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onKeyDown={(e) => {
+        if (e.key !== "Tab") return;
+        // Keep Tab in the form even in browsers that cycle through browser chrome.
+        const stops = e.currentTarget.querySelectorAll<HTMLElement>("input:enabled, button:enabled, a[href]");
+        const first = stops[0], last = stops[stops.length - 1];
+        if (document.activeElement === (e.shiftKey ? first : last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
+      }}>
+      {children}
+    </dialog>
+  );
 }
 
 function PostDialog({
@@ -150,7 +192,6 @@ function PostDialog({
   toast: (m: string) => void;
   repos: string[];
 }) {
-  useDialog(onClose);
   const post = useMutation(api.web.postIntent);
   const nav = useNavigate();
   const [repo, setRepo] = useState(defaults.repo ?? "");
@@ -159,25 +200,27 @@ function PostDialog({
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
+    if (busy) return;
     if (!repo.trim() || !what.trim()) { setErr("Add a repo and one line."); return; }
     setBusy(true);
-    const r = await post({ session, repo: repo.trim(), what, size, branch: defaults.branch });
+    const r = await post({ session, repo: repo.trim(), what, size, branch: defaults.branch })
+      .catch(() => null);
     setBusy(false);
-    if (!r.ok) { setErr("Could not post that intent."); return; }
+    if (!r?.ok) { setErr("Could not post that intent."); return; }
     toast(`Posted ${r.intentId ?? "intent"}`);
     onClose();
     if (r.intentId) nav(`/i/${r.intentId}`);
   };
   return (
-    <div className="modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="post-h">
+    <Dialog label="Post an intent" onClose={onClose}>
+      <div className="modal">
         <h2 id="post-h">Post an intent</h2>
         <label className="label" htmlFor="p-repo">Repo</label>
-        <input id="p-repo" className="field" list="p-repos" value={repo} onChange={(e) => setRepo(e.target.value)} autoFocus={!defaults.repo} />
+        <input id="p-repo" className="field" list="p-repos" value={repo} onChange={(e) => setRepo(e.target.value)} data-initial={!defaults.repo || undefined} />
         <datalist id="p-repos">{repos.map((r) => <option key={r} value={r} />)}</datalist>
         <label className="label" htmlFor="p-what" style={{ marginTop: 12 }}>One line: what you're doing</label>
         <input id="p-what" className="field" maxLength={120} value={what} onChange={(e) => setWhat(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(); }} autoFocus={!!defaults.repo} />
+          onKeyDown={(e) => { if (!e.repeat && !e.nativeEvent.isComposing && e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(); }} data-initial={!!defaults.repo || undefined} />
         <div className="counter-n">{what.length} / 120</div>
         <span className="label" style={{ marginTop: 8 }}>Size: S hours · M a day or two · L longer</span>
         <div className="sizepick" role="group" aria-label="Size">
@@ -191,7 +234,7 @@ function PostDialog({
           <button className="btn ghost" onClick={onClose}>Cancel<kbd>Esc</kbd></button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -202,17 +245,22 @@ function Palette({
   shell: ({ people: Array<{ login: string; name: string }>; repos: Array<{ name: string }> }) | null;
   onPost: () => void;
 }) {
-  useDialog(onClose);
   const nav = useNavigate();
   const [q, setQ] = useState("");
-  const [sel, setSel] = useState(0);
+  const [query, setQuery] = useState("");
+  const term = q.trim();
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(term), 180);
+    return () => clearTimeout(timer);
+  }, [term]);
   const items = useMemo(() => {
     const base: Array<{ label: string; icon: string; go: () => void }> = [
       { label: "Now", icon: "widget-4", go: () => nav("/") },
       { label: "Asks", icon: "inbox", go: () => nav("/asks") },
       { label: "New ask", icon: "chat-round-dots", go: () => nav("/asks?new=1") },
       { label: "Post an intent", icon: "add-circle", go: onPost },
-      { label: "Unannounced work", icon: "git-branch", go: () => nav("/unannounced") },
+      { label: "Coverage · Unannounced work", icon: "git-branch", go: () => nav("/unannounced") },
+      { label: "Start here · Project guides", icon: "checklist-minimalistic", go: () => nav("/knowledge") },
       { label: "Knowledge", icon: "notebook", go: () => nav("/knowledge") },
       { label: "Now, as agent text", icon: "code-square", go: () => nav("/text") },
       ...(shell?.people.map((p) => ({ label: `Person: ${p.name}`, icon: "chat-round-line", go: () => nav(`/people/${p.login}`) })) ?? []),
@@ -222,24 +270,41 @@ function Palette({
     const hits = t ? base.filter((b) => b.label.toLowerCase().includes(t)) : base;
     return hits.slice(0, 12);
   }, [q, shell, nav, onPost]);
-  const run = (n: number) => { const it = items[n]; if (it) { onClose(); it.go(); } };
+  const searching = term.length >= 2;
   return (
-    <div className="modal-bg" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="modal palette" role="dialog" aria-modal="true" aria-label="Search or jump to">
-        <input autoFocus placeholder="Search or jump to" value={q} aria-label="Search or jump to"
-          onChange={(e) => { setQ(e.target.value); setSel(0); }}
-          onKeyDown={(e) => {
-            if (e.key === "ArrowDown") { e.preventDefault(); setSel((s) => Math.min(items.length - 1, s + 1)); }
-            else if (e.key === "ArrowUp") { e.preventDefault(); setSel((s) => Math.max(0, s - 1)); }
-            else if (e.key === "Enter") run(sel);
-          }} />
-        <ul>
-          {items.map((it, n) => (
-            <li key={it.label}><button aria-selected={n === sel} onClick={() => run(n)}><Icon name={it.icon} size="sm" />{it.label}</button></li>
-          ))}
-          {items.length === 0 ? <li className="loading">Nothing matches.</li> : null}
-        </ul>
+    <Dialog label="Search or jump to" onClose={onClose}>
+      <div className="modal palette" onKeyDown={e => {
+        if (e.nativeEvent.isComposing) return;
+        const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>("input, a[href], button:enabled"));
+        const index = controls.indexOf(document.activeElement as HTMLElement);
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          controls[Math.max(0, Math.min(controls.length - 1, index + (e.key === "ArrowDown" ? 1 : -1)))]?.focus();
+        } else if (e.key === "Enter" && index === 0 && !e.repeat) {
+          e.preventDefault();
+          if (!searching || (term === query && !e.currentTarget.querySelector(".sk"))) controls[1]?.click();
+        }
+      }}>
+        <input name="workspace-search" data-initial placeholder="Search work, guides and people" value={q} aria-label="Search or jump to"
+          onChange={e => setQ(e.target.value)} />
+        <div className="palette-scroll" key={term} onClick={e => {
+          if ((e.target as Element).closest("a[href]")) onClose();
+        }}>
+          {searching && (term === query
+            ? <Guard label="search results"><AllResults q={query} /></Guard>
+            : <p role="status" className="note">Searching…</p>)}
+          {items.length > 0 && (
+            <ul aria-label="Jump to">
+              {items.map(it => (
+                <li key={it.label}><button onClick={() => { onClose(); it.go(); }}>
+                  <Icon name={it.icon} size="sm" />{it.label}
+                </button></li>
+              ))}
+            </ul>
+          )}
+          {!searching && term && <p className="note">Type at least two letters to search work and guides.</p>}
+        </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

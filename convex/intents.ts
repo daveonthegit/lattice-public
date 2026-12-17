@@ -39,11 +39,13 @@ export const postIntent = internalMutation({
     task: v.optional(v.string()),
     source: v.optional(intentSourceValidator),
     intentId: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
     const login = normalizeLogin(args.login);
+    const tenant = args.tenant ? args.tenant.trim().toLowerCase() : undefined;
     const repo = normalizeRepo(args.repo);
     const what = sanitizeOneLine(args.what, MAX_WHAT_LENGTH);
     if (!repo) throw new Error("repo is required");
@@ -57,6 +59,35 @@ export const postIntent = internalMutation({
     const areas = dedupeStrings((args.areas ?? []).map(normalizeArea));
     const files = dedupeStrings((args.files ?? []).map(normalizeFilePath));
 
+    // Steward intents are idempotent per (tenant, task): a retry or a second
+    // delivery replays the stored intent and changes nothing, whatever state
+    // it has reached. Convex serializes mutations, so concurrent deliveries
+    // see one winner. Detached scouts (no branch) are covered the same way.
+    if (source === "steward") {
+      if (!tenant) throw new Error("tenant is required for steward intents");
+      if (!task) throw new Error("task is required for steward intents");
+      if (args.intentId) {
+        throw new Error("intentId is not allowed for steward intents");
+      }
+      const prior = (
+        await ctx.db
+          .query("intents")
+          .withIndex("by_tenant_task", (q) =>
+            q.eq("tenant", tenant).eq("task", task),
+          )
+          .collect()
+      ).find((c) => c.source === "steward");
+      if (prior) {
+        return {
+          intent: prior,
+          overlaps: [] as Awaited<
+            ReturnType<typeof recomputeOverlapsForIntent>
+          >,
+          created: false,
+        };
+      }
+    }
+
     await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
 
     // Upsert if updating an explicit intentId, or an active (live/quiet) intent
@@ -67,7 +98,14 @@ export const postIntent = internalMutation({
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
-    } else if (branch !== undefined) {
+      // Never update another tenant's intent through an explicit id.
+      if (existing && tenant && existing.tenant && existing.tenant !== tenant) {
+        throw new Error("intent belongs to another tenant");
+      }
+    } else if (branch !== undefined && source !== "steward") {
+      // Branch refresh is for ordinary posts. A steward key miss always creates
+      // a new row, and ordinary posts never refresh a steward row (its task key
+      // must stay), nor another tenant's.
       const candidates = await ctx.db
         .query("intents")
         .withIndex("by_actor_repo_branch", (q) =>
@@ -75,8 +113,12 @@ export const postIntent = internalMutation({
         )
         .collect();
       existing =
-        candidates.find((c) => c.state === "live" || c.state === "quiet") ??
-        null;
+        candidates.find(
+          (c) =>
+            (c.state === "live" || c.state === "quiet") &&
+            c.source !== "steward" &&
+            !(tenant && c.tenant && c.tenant !== tenant),
+        ) ?? null;
     }
 
     const quietAt = now + QUIET_AFTER_MS;
@@ -93,8 +135,9 @@ export const postIntent = internalMutation({
         branch: branch ?? existing.branch,
         files: mergedFiles,
         prUrl: prUrl ?? existing.prUrl,
-        task: task ?? existing.task,
-        source,
+        // A steward row keeps its task key and source through any refresh.
+        task: existing.source === "steward" ? existing.task : (task ?? existing.task),
+        source: existing.source === "steward" ? "steward" : source,
         state: "live",
         touchedAt: now,
         quietAt,
@@ -138,6 +181,7 @@ export const postIntent = internalMutation({
       files,
       prUrl,
       task,
+      tenant,
       source,
       state: "live",
       createdAt: now,
