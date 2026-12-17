@@ -30,6 +30,7 @@ Sign-in uses the Lattice GitHub App's **user access token**:
 2. GitHub redirects to `<web>/auth/github/callback?code=…`. The page checks `state` and calls the public action `webAuth.completeSignIn`.
 3. The action exchanges the code, reads `/user`, and requires **active membership of `LATTICE_GITHUB_ORG`** (same check as `/api/login`, in `convex/lib/membership.ts`). A non-member gets `not_member`, no session and no `people` row, and the page shows the refusal screen.
 4. A member gets an 8-hour session. Only its SHA-256 is stored (`sessions` table); the GitHub token is dropped.
+5. Sign-in callback failures show sanitized retry guidance without replaying the one-time OAuth code: GitHub unreachability is shown only for explicit `github_unreachable`, while known dropped connections to Lattice and other rejected sign-in requests each show distinct actionable messages.
 
 It fails closed: with no org, client id or client secret configured, nobody can sign in. Every query and mutation in `convex/web.ts` takes the session secret and returns `unauthorized` without a live one. A CLI token is not a web session.
 

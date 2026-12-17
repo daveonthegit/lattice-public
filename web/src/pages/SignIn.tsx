@@ -3,6 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { copyText } from "../format";
+import {
+  classifySignInRejection,
+  normalizeSignInErrorReason,
+  signInErrorMessage,
+  type SignInErrorReason,
+} from "../signInError";
 import { Icon, Mark } from "../ui";
 
 interface Cfg { org: string | null; clientId: string | null; configured: boolean }
@@ -59,7 +65,7 @@ export function SignIn({ cfg, org, expired }: { cfg: Cfg | undefined; org: strin
 type Outcome =
   | { kind: "working" }
   | { kind: "not_member"; login: string; org: string }
-  | { kind: "error"; reason: string };
+  | { kind: "error"; reason: SignInErrorReason };
 
 export function Callback({ cfg, onSession }: { cfg: Cfg | undefined; onSession: (s: string) => void }) {
   const complete = useAction(api.webAuth.completeSignIn);
@@ -75,6 +81,16 @@ export function Callback({ cfg, onSession }: { cfg: Cfg | undefined; onSession: 
     const preview = import.meta.env.DEV ? p.get("preview") : null;
     if (preview === "not_member") { setOut({ kind: "not_member", login: "octo-guest", org: "acme" }); return; }
     if (preview === "error") { setOut({ kind: "error", reason: "state" }); return; }
+    if (
+      preview === "not_configured" ||
+      preview === "github_unreachable" ||
+      preview === "bad_code" ||
+      preview === "connection_lost" ||
+      preview === "sign_in_failed"
+    ) {
+      setOut({ kind: "error", reason: preview });
+      return;
+    }
     const code = p.get("code");
     let expected: string | null = null;
     try { expected = sessionStorage.getItem(STATE_KEY); sessionStorage.removeItem(STATE_KEY); } catch { /* none */ }
@@ -86,9 +102,9 @@ export function Callback({ cfg, onSession }: { cfg: Cfg | undefined; onSession: 
       (r) => {
         if (r.status === "ok") { onSession(r.session); nav("/", { replace: true }); }
         else if (r.status === "not_member") setOut({ kind: "not_member", login: r.login, org: r.org });
-        else setOut({ kind: "error", reason: r.reason });
+        else setOut({ kind: "error", reason: normalizeSignInErrorReason(r.reason) });
       },
-      () => setOut({ kind: "error", reason: "network" }),
+      (err) => setOut({ kind: "error", reason: classifySignInRejection(err) }),
     );
   }, [complete, nav, onSession]);
 
@@ -117,10 +133,7 @@ export function Callback({ cfg, onSession }: { cfg: Cfg | undefined; onSession: 
     );
   }
 
-  const msg =
-    out.reason === "not_configured" ? "Sign-in is not set up on this instance yet."
-    : out.reason === "github_unreachable" || out.reason === "network" ? "Could not reach GitHub. Try again in a minute."
-    : "That sign-in link was not valid or has already been used.";
+  const msg = signInErrorMessage(out.reason);
   return (
     <Frame org={org}>
       <div className="card center-card">
