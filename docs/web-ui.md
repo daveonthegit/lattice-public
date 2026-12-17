@@ -37,11 +37,24 @@ Convex environment, added to the phase 4 list: `LATTICE_GITHUB_CLIENT_ID` and `L
 
 ## Screens
 
-Now (who's doing what, overlap chips, open asks, search), Knowledge (search, browse and read indexed pages, see below), Asks (yes / no / counter, new ask), Intent (overlap heads-up, "We talked, carry on", pull it in, refine, drop), Person, Repo, Unannounced (post an intent, ask, ignore), Search, "As text" (the `lattice look` output), sign-in states, and empty states. Keys: `J`/`K` move, `↵` open, `P` post, `A` ask, `/` search, `⌘K` jump, `Y`/`N`/`C` answer.
+Now shows active work beside up to three requests for the signed-in viewer. On a narrow screen requests come first. Open All asks for the full list, including eligible team broadcasts and counters. The owner filter changes the work list, quiet intents and landings. Requests and coverage keep their original scope.
+
+- Open an intent to inspect its source, history and possible overlaps. J and K move focus between intents. Enter opens the focused link.
+- P opens the post dialog. A starts a new ask. Press / or Control/Command + K to search work and guides or jump to a person or repo. Use the arrow keys and Enter to open a result. Escape closes the dialog.
+- Y, N and C apply only while a reply button for that ask has focus. Only the asker settles a counter. Replies never authorize a merge.
+- Coverage at `/unannounced` shows unmatched GitHub activity at least 15 minutes old, excluding ignored records. No reported work does not establish inactivity or complete source coverage. A person can post an intent for their own branch, ask about another branch or ignore a record.
+- Landed covers the last 24 hours. Three or more automatic landings with an identical agents, hooks or Lattice chore title, actor and login across distinct repos within three hours can collapse together. Expand the group to see each source. A visible ask referencing the intent, change URL or repo and pull request number keeps that landing separate. Grouping never modifies the records.
+- Person and Repo retain their detail views. As text shows the `lattice look` output. On phones, open the account initial to sign out.
+
+## First day
+
+Open Knowledge and start with the indexed onboarding, people and repository guides. Check repository access, confirm the setup instructions in the checkout and run the project's documented local check. Compare the result with the guide. Review active work and agree on a small first change and its verification with a teammate.
+
+For Lattice itself, use `npm ci` in a local checkout and run `npm test -- tests/web.test.ts`. The in-memory tests exercise session and reply permissions without a deployment. Trace a reply from `web/src/AskParts.tsx` to `convex/web.ts` and check which viewer can act. With Chrome or Chromium installed, `node tests/dialog.browser.mjs` exercises the dialog and focused reply shortcuts in an isolated browser with stubbed mutations (set `CHROME_PATH` if auto-detection does not find your browser binary).
 
 ## Knowledge
 
-`/knowledge` lists every indexed page grouped by kind and searches them with the same ranking and `kind:` / `in:` filters as `lattice know search`. `/knowledge/<path>` reads one page (Markdown rendered without injecting HTML; links between pages stay in the app) with a "View source on GitHub" link to the instance repo. Global search (Now, `/`) also returns knowledge pages. The queries `web.knowledgeList`, `web.knowledgeSearch` and `web.knowledgePage` need a live member session like every other web query, return text only (no credentials), and read the same index the CLI does. Loading, empty index, no match, page not found and a failed subscription each have their own state.
+`/knowledge` lists every indexed page grouped by kind and searches them with the same ranking and `kind:` / `in:` filters as `lattice know search`. `/knowledge/<path>` reads one page (Markdown rendered without injecting HTML; links between pages stay in the app) with a "View source on GitHub" link to the instance repo. Global search also returns knowledge pages. Intent and Repo link to an indexed project page at `projects/<repo>.md` or offer a search when there is no exact match. A project guide links back to work when the same repo is present in the sidebar. In that case, “Ask about a first task” opens an editable question with the repo name. Choose a recipient and send it explicitly. The project list is available even for projects with no recent work. The queries `web.knowledgeList`, `web.knowledgeSearch` and `web.knowledgePage` need a live member session like every other web query, return text only (no credentials), and read the same index the CLI does. Loading, empty index, no match, page not found and a failed subscription each have their own state.
 
 ## What it does not do yet
 

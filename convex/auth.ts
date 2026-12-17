@@ -10,6 +10,7 @@ export const issueToken = internalMutation({
     name: v.optional(v.string()),
     agent: v.optional(v.string()),
     label: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -30,6 +31,7 @@ export const issueToken = internalMutation({
       createdAt: now,
       lastUsedAt: now,
       label: args.label ? sanitizeOneLine(args.label, 64) : undefined,
+      tenant: args.tenant ? args.tenant.trim().toLowerCase() : undefined,
     });
 
     return { login, actor };
@@ -64,6 +66,7 @@ export const verifyToken = internalMutation({
     return {
       login: record.login,
       actor,
+      tenant: record.tenant,
     };
   },
 });

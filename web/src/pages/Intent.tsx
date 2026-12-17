@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "convex/react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
+import { ProjectGuide } from "../ProjectGuide";
 import { useApp } from "../ctx";
 import { age, clock, copyText, when } from "../format";
 import { Crumbs, Icon, Kbd, Loading, Node } from "../ui";
@@ -72,6 +73,7 @@ export function IntentPage() {
         </div>
       </div>
 
+      <ProjectGuide repo={i.repo} />
       <div className="grid2">
         <div className="stack">
           {open.map((o) => (
@@ -173,7 +175,7 @@ export function IntentPage() {
           ) : null}
           <section className="card">
             <h3><Icon name="code-square" />What agents see</h3>
-            <div className="textview scroll" style={{ fontSize: 12 }}>{agentText}</div>
+            <div className="textview scroll" tabIndex={0} style={{ fontSize: 12 }}>{agentText}</div>
             <p className="caption">Wrapped here for the panel; agents get it as one plain-text line.</p>
           </section>
         </aside>

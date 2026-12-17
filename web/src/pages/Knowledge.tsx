@@ -7,7 +7,7 @@ import { agoLong } from "../format";
 import { Guard, SearchPanel, kindLabel } from "../Search";
 import { Icon, Loading, SectionHead } from "../ui";
 
-const ORDER = ["decision", "howto", "project", "person", "repo", "fact"];
+const ORDER = ["project", "howto", "person", "repo", "decision", "fact"];
 
 function Pages() {
   const { session } = useApp();
@@ -28,14 +28,37 @@ function Pages() {
       </div>
     );
   }
+  const paths = new Set(list.pages.map(p => p.path));
+  const company = [
+    ["runbooks/onboarding.md", "Onboarding"], ["people.md", "People"], ["repos.md", "Repositories"],
+    ["runbooks/setup.md", "Local setup"], ["projects/README.md", "Project index"],
+  ].filter(([path]) => paths.has(path));
   return (
     <>
+      <section className="start-here" aria-labelledby="h-start">
+        <h2 id="h-start">Start here</h2>
+        <p>Check your access and find the people who maintain your project. Open its guide below for setup and dependencies.</p>
+        <nav className="guide-links" aria-label="Company guides">
+          {company.map(([path, title]) => (
+            <Link key={path} to={`/knowledge/${path}`}><Icon name="notebook" size="sm" />{title}</Link>
+          ))}
+          {!company.length && <Link to="/knowledge?q=onboarding">Search for onboarding</Link>}
+        </nav>
+        <details>
+          <summary>Plan your first task</summary>
+          <ol>
+            <li>Read the repository README and contributor instructions. Confirm any conflicting setup steps with a maintainer.</li>
+            <li>Run the documented local check with sample data. Record the expected result and what you observed.</li>
+            <li>Check <Link className="lnk" to="/">active work</Link> for overlap. <Link className="lnk" to="/asks?new=1">Ask a teammate</Link> to confirm a small change, its reviewer and how to verify it.</li>
+          </ol>
+        </details>
+      </section>
       <SectionHead sub={`${list.pages.length} pages${list.syncedAt ? ` · indexed ${agoLong(list.syncedAt, Date.now())}` : ""}${list.headSha ? ` · ${list.headSha.slice(0, 7)}` : ""}`}>
         <span id="h-pages">Pages</span>
       </SectionHead>
       {groups.map(([kind, pages]) => (
         <section key={kind} className="kgroup" aria-label={kindLabel(kind)}>
-          <h3>{kindLabel(kind)}<span className="n">{pages.length}</span></h3>
+          <h3>{kind === "project" ? "Project guides" : kindLabel(kind)}<span className="n">{pages.length}</span></h3>
           <ul className="kpages">
             {pages.map((p) => (
               <li key={p.path}>
@@ -63,8 +86,8 @@ export function KnowledgePage() {
   return (
     <main>
       <div className="sec-head"><h1>Knowledge</h1><span className="sub">{org}</span></div>
-      <SearchPanel initial={params.get("q") ?? ""} autoFocus knowledgeOnly onQuery={onQuery} />
-      <section className="section" style={{ marginTop: 28 }} aria-labelledby="h-pages">
+      <SearchPanel initial={params.get("q") ?? ""} autoFocus={params.has("focus")} onQuery={onQuery} />
+      <section className="section" style={{ marginTop: 28 }} aria-label="Knowledge index">
         <Guard label="knowledge pages"><Pages /></Guard>
       </section>
     </main>

@@ -127,6 +127,7 @@ export const demo = internalMutation({
         size,
         now: ago(ageMs),
         source: agent === "steward" ? "steward" : "hook",
+        tenant: "demo",
         ...extra,
       });
 

@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from "convex/react";
-import { useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { AnswerBar, AskRefs, stateLabel, whoLine } from "../AskParts";
 import { useApp } from "../ctx";
@@ -14,9 +14,20 @@ export function AsksPage() {
   const data = useQuery(api.web.asks, { session });
   const create = useMutation(api.web.createAsk);
   const [params, setParams] = useSearchParams();
-  const [tab, setTab] = useState<Tab>("open");
+  const filter = params.get("filter");
+  const tab: Tab = filter === "you" || filter === "all" || filter === "mine" || filter === "closed" ? filter : "open";
+  const setTab = (next: Tab) => setParams(prev => {
+    prev.delete("id");
+    prev.set("filter", next);
+    return prev;
+  });
   const [to, setTo] = useState(params.get("to") ?? "");
-  const [text, setText] = useState("");
+  const project = useLocation().state?.guideRepo;
+  const [text, setText] = useState(() =>
+    typeof project === "string" && /^[a-zA-Z0-9_.-]{1,100}$/.test(project)
+      ? `What would be a good first change in ${project}, and how should I verify it?`
+      : ""
+  );
   const [ref, setRef] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -26,6 +37,14 @@ export function AsksPage() {
     if (data && data.ok) for (const p of data.people) m[p.login] = p.name;
     return m;
   }, [data]);
+
+  const target = params.get("id");
+  const composing = params.get("new") === "1";
+  useEffect(() => {
+    if (!data?.ok) return;
+    if (composing) document.getElementById("q")?.focus();
+    else if (target) document.getElementById("current-ask")?.focus();
+  }, [target, composing, data?.ok]);
 
   if (!data || !data.ok) return <Loading />;
   const now = data.at;
@@ -38,7 +57,6 @@ export function AsksPage() {
     closed: data.closed,
   };
   const shown = lists[tab];
-  const firstAnswerable = shown.find(forYou)?.askId;
   const others = data.people.filter((p) => p.login !== viewer);
 
   const send = async () => {
@@ -69,6 +87,7 @@ export function AsksPage() {
 
       <div className="grid2">
         <div className="stack">
+          {target && !shown.some(a => a.askId === target) && <p role="status">This ask is no longer in this view.</p>}
           {shown.length === 0 ? (
             <div className="empty">
               <h3>{tab === "closed" ? "Nothing closed in the last 14 days" : "No open asks"}</h3>
@@ -76,7 +95,7 @@ export function AsksPage() {
             </div>
           ) : null}
           {shown.map((a) => (
-            <section className="card" key={a.askId} aria-label={`Ask ${a.askId}`}>
+            <section className="card" key={a.askId} id={target === a.askId ? "current-ask" : undefined} tabIndex={-1} aria-label={`Ask ${a.askId}`}>
               <h3>
                 <Icon name={a.to === "@all" ? "chat-round-line" : "chat-round-dots"} />
                 {a.to === "@all" ? "@all" : forYou(a) ? "For you" : "You asked"}
@@ -109,7 +128,7 @@ export function AsksPage() {
                   </li>
                 ) : null}
                 {a.viewerCan !== "none" ? (
-                  <li style={{ borderTop: 0, paddingTop: 4 }}><span /><div><AnswerBar a={a} active={a.askId === firstAnswerable} /></div></li>
+                  <li style={{ borderTop: 0, paddingTop: 4 }}><span /><div><AnswerBar a={a} /></div></li>
                 ) : a.state === "open" || a.state === "counter" ? (
                   <li style={{ borderTop: 0, paddingTop: 4 }}><span /><div><span className="state counter">waiting on {a.state === "counter" ? (names[a.fromLogin] ?? a.fromLogin) : a.to === "@all" ? "anyone" : names[a.to] ?? a.to}</span></div></li>
                 ) : null}
@@ -130,7 +149,7 @@ export function AsksPage() {
               <button aria-pressed={to === "@all"} onClick={() => setTo("@all")}>@all</button>
             </div>
             <label className="label" htmlFor="q" style={{ marginTop: 16 }}>Ask</label>
-            <textarea className="field" id="q" maxLength={280} value={text} autoFocus={params.get("new") === "1"}
+            <textarea className="field" id="q" maxLength={280} value={text}
               placeholder="Can your Claude hold chapter.ts changes until my PR is up?"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send(); }} />
@@ -148,7 +167,7 @@ export function AsksPage() {
           </section>
           <section className="card">
             <h3><Icon name="code-square" />Same thing from a terminal</h3>
-            <div className="textview scroll">{termLine}</div>
+            <div className="textview scroll" tabIndex={0}>{termLine}</div>
           </section>
         </aside>
       </div>

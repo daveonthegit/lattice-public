@@ -24,14 +24,18 @@ a.row, .row { color: inherit; }
 .row-static { cursor: default; }
 select.field { height: 32px; padding: 0 8px; }
 .field:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
-.modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 50; display: grid; place-items: start center; padding: 12vh 16px 16px; }
+.modal-bg { margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; color: inherit; background: transparent; border: 0; padding: 12vh 16px 16px; }
+.modal-bg::backdrop { background: rgba(0,0,0,.55); }
+body:has(.modal-bg[open]) { overflow: hidden; }
+.modal-bg .modal { margin: auto; overflow-wrap: anywhere; }
+.answer:not(:focus-within) kbd { color: var(--fg-3); background: transparent; }
 .modal { width: 100%; max-width: 480px; background: var(--raised); border: 1px solid var(--line-2); border-radius: 10px; padding: 18px; }
 .modal h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
 .palette { max-width: 520px; padding: 8px; }
-.palette input { width: 100%; background: transparent; border: 0; outline: none; color: var(--fg); font: 400 15px var(--font); padding: 10px; border-bottom: 1px solid var(--line); }
-.palette ul { list-style: none; margin: 6px 0 0; padding: 0; max-height: 50vh; overflow: auto; }
+.palette input { width: 100%; background: transparent; border: 0; color: var(--fg); font: 400 16px var(--font); padding: 10px; border-bottom: 1px solid var(--line); }
+.palette ul { list-style: none; margin: 6px 0 0; padding: 0; }
 .palette li button { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; background: none; border: 0; color: var(--fg-2); font: 500 13px var(--font); padding: 8px 10px; border-radius: var(--r-sm); cursor: pointer; }
-.palette li button[aria-selected="true"], .palette li button:hover { background: var(--sel); color: var(--fg); }
+.palette li button:focus-visible, .palette li button:hover { background: var(--sel); color: var(--fg); }
 .toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: 24px; background: var(--raised); border: 1px solid var(--line-2); border-radius: var(--r); padding: 8px 14px; font-size: 13px; z-index: 60; }
 .auth-wrap { min-height: calc(100vh - 48px); display: grid; align-items: center; padding: 32px var(--pad); }
 .thread .refs { margin-bottom: 0; }
@@ -90,3 +94,46 @@ select.field { height: 32px; padding: 0 8px; }
   .search kbd { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .bar-sk { animation: none; } }
+
+/* Use one tab order for jump commands and subscription results. */
+.palette-scroll { max-height: 60dvh; overflow: auto; padding: 3px; }
+.palette .kitem { padding: 10px; }
+.palette .kitem:hover, .palette .kitem:focus-visible { background: var(--sel); }
+.palette .note, .palette .errline { padding-inline: 10px; }
+.palette .note { margin-bottom: 10px; }
+.search:focus-within { border-color: var(--accent); }
+.side > * { flex-shrink: 0; }
+.side .ws, .side a.it { overflow-wrap: anywhere; height: auto; min-height: 30px; }
+.side .foot-s button { padding: 6px; }
+.page-h, .crumbs, .kitem, .card, .side, .request .ref { overflow-wrap: anywhere; }
+.kitem .mono, .card h3 .mono, .meta-line .mono, .request .ref { white-space: normal; height: auto; }
+.start-here { margin-bottom: 24px; padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.start-here h2 { font-size: 14px; margin: 0; font-weight: 600; }
+.start-here p, .start-here ol { color: var(--fg-2); max-width: 73ch; line-height: 1.6; margin: 6px 0; }
+.start-here ol { padding-left: 20px; }
+.start-here li { padding-block: 3px; }
+.start-here summary { cursor: pointer; padding-block: 5px; }
+.guide-links { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 20px; margin-bottom: 18px; }
+.start-here .guide-links { margin: 4px 0; }
+.guide-links a { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: #a7b9ff; overflow-wrap: anywhere; }
+.guide-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.guide-links + .section { margin-top: 20px; }
+@media (max-width: 760px) {
+  html { scroll-padding: 60px 0 90px; }
+  .bar { gap: 6px; }
+  .bar .crumb { min-width: 0; }
+  .bar .btn { flex-shrink: 0; }
+  .guide-links a, .start-here summary { min-height: 40px; }
+  .start-here summary { padding-block: 10px; }
+  .tabbar { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .toast { bottom: 86px; width: max-content; max-width: 90%; }
+  .palette li button { min-height: 44px; }
+}
+.kv dd.mono, .callout .mono { white-space: normal; overflow-wrap: anywhere; }
+.callout { overflow-wrap: anywhere; }
+#current-ask { border-color: var(--accent); }
+@media (min-width: 761px) and (max-width: 1100px) {
+  .row { grid-template-columns: 16px minmax(0,1fr) 108px 64px 42px 42px; grid-template-areas: "n what repo who id meta" ". flags flags flags flags flags"; gap: 0 8px; }
+  .row .flags { justify-content: flex-start; flex-wrap: wrap; }
+  .row .flags:not(:empty) { margin-bottom: 8px; }
+}

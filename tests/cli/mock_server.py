@@ -28,7 +28,7 @@ class H(BaseHTTPRequestHandler):
         except Exception: body = raw
         with open(os.path.join(D, "requests.jsonl"), "a") as f:
             f.write(json.dumps({"method": self.command, "path": u.path, "query": {k: v[0] for k, v in q.items()},
-                "auth": self.headers.get("Authorization"), "agent": self.headers.get("X-Lattice-Agent"), "body": body}) + "\n")
+                "auth": self.headers.get("Authorization"), "agent": self.headers.get("X-Lattice-Agent"), "tenant": self.headers.get("X-Lattice-Tenant"), "body": body}) + "\n")
         p = u.path
         if os.path.exists(os.path.join(D, "force_status")):
             code = int(open(os.path.join(D, "force_status")).read().strip())

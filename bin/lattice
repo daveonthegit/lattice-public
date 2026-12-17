@@ -32,7 +32,7 @@ usage: lattice <command> [args]
   wait --asks [--timeout SEC]     wait for an ask addressed to you (never blocks work)
   init [--force]                  write LATTICE.md, AGENTS.md stanza and repo hook config
   hooks install                   git pre-push hook (chains to an existing one)
-env: LATTICE_ORG LATTICE_URL LATTICE_AGENT LATTICE_TASK LATTICE_QUIET
+env: LATTICE_ORG LATTICE_URL LATTICE_AGENT LATTICE_TASK LATTICE_QUIET LATTICE_STEWARD_MANAGED
 USAGE
 }
 
@@ -59,25 +59,44 @@ current_branch() { git symbolic-ref --short -q HEAD 2>/dev/null; }
 
 # ---- config ---------------------------------------------------------------
 cfg_file_for() { echo "$CONFIG_DIR/$1.json"; }
-resolve_config() { # sets CFG (file path) or empty
-  CFG=""
-  if [ -n "${LATTICE_ORG:-}" ]; then
-    [ -f "$(cfg_file_for "$LATTICE_ORG")" ] && CFG="$(cfg_file_for "$LATTICE_ORG")"
-    return
-  fi
+# Find $CONFIG_DIR/<org>.json, matching the org case-insensitively (GitHub owners are).
+find_cfg_ci() { # $1=org -> echoes path or nothing
+  local want f base; want="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+  for f in "$CONFIG_DIR"/*.json; do
+    [ -f "$f" ] || continue
+    base="$(basename "$f" .json)"
+    [ "$(printf '%s' "$base" | tr 'A-Z' 'a-z')" = "$want" ] && { echo "$f"; return; }
+  done
+}
+# Strict owner routing: the org is LATTICE_ORG or the origin owner, and only that
+# org's config is ever used. No fallback to a lone config: a repo with a missing,
+# unparseable or different-owner origin must not reach another org's board.
+# Sets CFG (path) or empty, and CFG_WHY for the refusal reason.
+resolve_config() {
+  CFG=""; CFG_WHY=""
   detect_repo
-  if [ -n "$ORIGIN_OWNER" ] && [ -f "$(cfg_file_for "$ORIGIN_OWNER")" ]; then
-    CFG="$(cfg_file_for "$ORIGIN_OWNER")"; return
+  local want="${LATTICE_ORG:-}"
+  if [ -n "$want" ]; then
+    [[ "$want" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { CFG_WHY="bad LATTICE_ORG"; return; }
+    if [ -n "$ORIGIN_OWNER" ] && [ "$(printf '%s' "$ORIGIN_OWNER" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$want" | tr 'A-Z' 'a-z')" ]; then
+      CFG_WHY="origin owner '$ORIGIN_OWNER' does not match LATTICE_ORG '$want'"; return
+    fi
+  else
+    want="$ORIGIN_OWNER"
+    [[ "$want" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { CFG_WHY="no usable git origin owner; set LATTICE_ORG"; return; }
   fi
-  local files=() f
-  for f in "$CONFIG_DIR"/*.json; do [ -f "$f" ] && files+=("$f"); done
-  [ "${#files[@]}" = 1 ] && CFG="${files[0]}"
+  CFG="$(find_cfg_ci "$want")"
+  [ -n "$CFG" ] || CFG_WHY="not logged in to org '$want'"
+  RESOLVED_ORG="$want"
 }
 load_config() {
   resolve_config
   if [ -z "$CFG" ]; then
     [ "$IN_HOOK" = 1 ] && exit 0
-    die "not logged in (run: lattice login --url URL --org ORG)"
+    case "$CFG_WHY" in
+      "not logged in"*) die "$CFG_WHY (run: lattice login --url URL --org ${RESOLVED_ORG:-ORG})";;
+      *) die "refusing to pick a config: $CFG_WHY";;
+    esac
   fi
   URL="$(jq -r '.url // empty' "$CFG" 2>/dev/null)"
   TOKEN="$(jq -r '.token // empty' "$CFG" 2>/dev/null)"
@@ -85,6 +104,11 @@ load_config() {
   if [ -z "$URL" ] || [ -z "$TOKEN" ]; then
     [ "$IN_HOOK" = 1 ] && exit 0
     die "bad config $CFG (run: lattice login)"
+  fi
+  # The org recorded inside the file must be the org we routed to.
+  if [ -n "$ORG" ] && [ "$(printf '%s' "$ORG" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$RESOLVED_ORG" | tr 'A-Z' 'a-z')" ]; then
+    [ "$IN_HOOK" = 1 ] && exit 0
+    die "config $CFG is for org '$ORG', not '$RESOLVED_ORG' (run: lattice login)"
   fi
   [[ "$TOKEN" =~ ^[A-Za-z0-9._~+/-]+$ ]] || { [ "$IN_HOOK" = 1 ] && exit 0; die "bad token in $CFG (run: lattice login)"; }
   URL="${URL%/}"
@@ -105,6 +129,7 @@ api() {
       echo 'header = "Content-Type: application/json"'
       echo "header = \"X-Lattice-Agent: $agent\""
       [ "$auth" = 1 ] && echo "header = \"Authorization: Bearer $TOKEN\""
+      [ "$auth" = 1 ] && [ -n "${RESOLVED_ORG:-}" ] && echo "header = \"X-Lattice-Tenant: $RESOLVED_ORG\""
     } >"$cfg")
   local args=(-sS -K "$cfg" -o "$BODY_FILE" -w '%{http_code}' --connect-timeout 2 --max-time "$maxt" -X "$method")
   if [ -n "$body" ]; then printf '%s' "$body" >"$TMP/body"; args+=(--data-binary "@$TMP/body"); fi
@@ -535,6 +560,9 @@ hook_gate_git() {
 }
 
 hook_git() {
+  # Steward-managed sessions: Steward announced the work at dispatch, so Git
+  # events never post a second intent or refresh one. Standalone sessions are unchanged.
+  [ "${LATTICE_STEWARD_MANAGED:-}" = 1 ] && exit 0
   hook_gate_git
   load_config; detect_repo
   [ -n "$REPO" ] || exit 0
