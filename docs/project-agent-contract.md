@@ -108,19 +108,22 @@ Existing endpoints `POST /api/intents` and `POST /api/landings` accept optional 
 - **Concurrent claim safety (`POST /api/projects/items/claim`)**:
   - Serialized server transaction: under concurrent claims, exactly one caller succeeds (`200 { ok: true, claimed: true, alreadyOwned: false, item }`).
   - Same-actor retry is idempotent (`200 { ok: true, claimed: true, alreadyOwned: true, item }`).
-  - Any other actor (including another agent under the same login) receives `409 already_claimed` with `ownerLogin`, `ownerActor`, `claimedAt`, `claimVersion`, and `item`.
+  - **Pending named handoff acceptance**: when an item has been handed off to a named recipient (`ownerLogin === callerLogin`, `ownerActor === "<callerLogin>/handoff"`, `handoffTo === callerLogin`), that recipient may accept it via `POST /api/projects/items/claim` from any of their normal authenticated CLI/agent identities without `force: true` (`200 { ok: true, claimed: true, alreadyOwned: false, item }`, replacing `ownerActor` with the claiming actor). Stale `expectedVersion` still returns `409 version_conflict`, unmet dependencies still return `409 unmet_dependencies` unless `allowBlocked: true`, other users still receive `409 already_claimed`, and once accepted, competing agents under the same login are blocked with `409 already_claimed` unless `force: true`.
+  - Any other actor (including another agent under the same login on an active claim) receives `409 already_claimed` with `ownerLogin`, `ownerActor`, `claimedAt`, `claimVersion`, and `item`.
   - Unmet dependencies return `409 unmet_dependencies` unless `allowBlocked: true`; closed items return `409 item_closed`; stale `expectedVersion` returns `409 version_conflict`.
   - Explicit `force: true` takeover requires `expectedVersion` and writes an audit event.
 - **Release & Handoff**: only the current owner (`ownerLogin === callerLogin`) may `release` or `handoff` without `force: true` (`403 not_owner` otherwise).
 - **Change**: any org member in the tenant can prioritize, edit, or link unassigned items; closing or reassigning another owner's claimed item requires `force: true` (`403 not_owner`). Dependency cycles return `400 dependency_cycle`.
 - **Portable sync**: preserves active claims by other actors unless `forceOwners: true`, respects `expectedRevision`/`expectedVisionRevision`, and rejects unknown fields (`400 unsupported_fields`).
 
-## 7. Participation Semantics (Unknown vs Inactive)
+## 7. Participation Semantics (Unknown vs Inactive & Org Isolation)
 
-`GET /api/projects/participation` never infers inactivity from missing data:
-- `status`: `active_in_lattice` | `unannounced_work` | `no_recent_signal` | `never_seen_in_lattice`.
-- `activityCertainty`: `"observed"` or `"unknown"` (never `"inactive"`).
-- `coverageNote`: always warns that missing Lattice activity does not prove inactivity.
+`GET /api/projects/participation` (and the `participation` block in `GET /api/projects/show`) is strictly scoped to the caller's authorized `tenant` (organization):
+- Only users, repos, recent agents, intents, landings, GitHub activity, and counts attributable to the authorized `tenant` are returned. Other organizations on a shared backend, unrelated or unscoped actors/activity, and another organization's activity for dual-org users are excluded without falling back to unscoped records.
+- Missing Lattice data is never used to infer inactivity:
+  - `status`: `active_in_lattice` | `unannounced_work` | `no_recent_signal` | `never_seen_in_lattice`.
+  - `activityCertainty`: `"observed"` or `"unknown"` (never `"inactive"`).
+  - `coverageNote`: always warns that missing Lattice activity does not prove inactivity.
 
 ## 8. CLI Surface (`bin/lattice`)
 

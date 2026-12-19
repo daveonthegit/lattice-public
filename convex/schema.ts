@@ -120,6 +120,14 @@ export default defineSchema({
     login: v.string(),
     agent: v.string(),
     lastSeenAt: v.number(),
+    seenTenants: v.optional(
+      v.array(
+        v.object({
+          tenant: v.string(),
+          lastSeenAt: v.number(),
+        }),
+      ),
+    ),
   })
     .index("by_actorId", ["actorId"])
     .index("by_login", ["login"]),
@@ -138,7 +146,8 @@ export default defineSchema({
     tenant: v.optional(v.string()),
   })
     .index("by_tokenHash", ["tokenHash"])
-    .index("by_login", ["login"]),
+    .index("by_login", ["login"])
+    .index("by_tenant", ["tenant"]),
 
   // Web sessions (8 h, the GitHub App user-token lifetime). Only a SHA-256
   // hash of the session secret is stored; the GitHub user token is never kept.
@@ -148,9 +157,11 @@ export default defineSchema({
     createdAt: v.number(),
     expiresAt: v.number(),
     revokedAt: v.optional(v.number()),
+    tenant: v.optional(v.string()),
   })
     .index("by_tokenHash", ["tokenHash"])
-    .index("by_login", ["login"]),
+    .index("by_login", ["login"])
+    .index("by_tenant", ["tenant"]),
 
   intents: defineTable({
     intentId: v.string(), // 4-char id, e.g. i7f3
@@ -180,7 +191,8 @@ export default defineSchema({
     .index("by_repo_state", ["repo", "state"])
     .index("by_actor_repo_branch", ["actor", "repo", "branch"])
     .index("by_login_state", ["login", "state"])
-    .index("by_tenant_task", ["tenant", "task"]),
+    .index("by_tenant_task", ["tenant", "task"])
+    .index("by_tenant_state", ["tenant", "state"]),
 
   landings: defineTable({
     landingId: v.string(), // 4-char id, e.g. l3k9
@@ -192,6 +204,7 @@ export default defineSchema({
     whatExists: v.string(),
     intentId: v.optional(v.string()),
     workItemId: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     files: v.array(v.string()),
     auto: v.boolean(),
     landedAt: v.number(),
@@ -199,7 +212,8 @@ export default defineSchema({
     .index("by_landingId", ["landingId"])
     .index("by_landedAt", ["landedAt"])
     .index("by_repo_landedAt", ["repo", "landedAt"])
-    .index("by_intentId", ["intentId"]),
+    .index("by_intentId", ["intentId"])
+    .index("by_tenant_landedAt", ["tenant", "landedAt"]),
 
   asks: defineTable({
     askId: v.string(), // 4-char id, e.g. a12x
@@ -228,10 +242,12 @@ export default defineSchema({
     firstSeenAt: v.number(),
     matchedIntentId: v.optional(v.string()),
     ignored: v.optional(v.boolean()),
+    tenant: v.optional(v.string()),
   })
     .index("by_repo", ["repo"])
     .index("by_matchedIntentId", ["matchedIntentId"])
-    .index("by_repo_branch", ["repo", "branch"]),
+    .index("by_repo_branch", ["repo", "branch"])
+    .index("by_tenant", ["tenant"]),
 
   overlaps: defineTable({
     overlapKey: v.string(), // canonical: a::b::reason::detail (a < b)

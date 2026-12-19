@@ -393,6 +393,7 @@ http.route({
       const result = await ctx.runMutation(internal.intents.touchIntent, {
         actor: auth.actor,
         login: auth.login,
+        tenant: auth.tenant,
         intentId,
         repo,
         branch,
@@ -446,6 +447,7 @@ http.route({
     const intent = await ctx.runMutation(internal.intents.dropIntent, {
       actor: auth.actor,
       login: auth.login,
+      tenant: auth.tenant,
       intentId,
     });
     if (!intent) {
@@ -654,6 +656,7 @@ http.route({
     const ask = await ctx.runMutation(internal.asks.createAsk, {
       actor: auth.actor,
       login: auth.login,
+      tenant: auth.tenant,
       to,
       text,
       ref: asOptionalString(body.ref),
@@ -707,6 +710,7 @@ http.route({
     const ask = await ctx.runMutation(internal.asks.replyAsk, {
       actor: auth.actor,
       login: auth.login,
+      tenant: auth.tenant,
       askId,
       decision,
       text,

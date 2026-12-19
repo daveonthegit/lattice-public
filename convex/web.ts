@@ -1089,6 +1089,7 @@ export const replyAsk = mutation({
     await ctx.runMutation(internal.asks.replyAsk, {
       actor: `${me.login}/web`,
       login: me.login,
+      tenant: defaultWebTenant(),
       askId: args.askId,
       decision: args.decision,
       text: args.text,
@@ -1114,6 +1115,7 @@ export const createAsk = mutation({
     const ask: Doc<"asks"> = await ctx.runMutation(internal.asks.createAsk, {
       actor: `${me.login}/web`,
       login: me.login,
+      tenant: defaultWebTenant(),
       to: toRaw,
       text,
       ref: args.ref,
@@ -1153,6 +1155,7 @@ export const postIntent = mutation({
       {
       actor: `${me.login}/web`,
       login: me.login,
+      tenant: defaultWebTenant(),
       repo: args.repo,
       what: args.what,
       size: args.size,
@@ -1192,6 +1195,7 @@ export const dropIntent = mutation({
     await ctx.runMutation(internal.intents.dropIntent, {
       actor: `${me.login}/web`,
       login: me.login,
+      tenant: defaultWebTenant(),
       intentId: args.intentId,
     });
     return { ok: true as const };
@@ -1293,7 +1297,13 @@ export const projectsList = query({
       tenant,
       actor: `${s.login}/web`,
     });
-    const people = await ctx.db.query("people").collect();
+    const people = (participation?.people ?? []).map((p) => ({
+      login: p.login,
+      name: p.name,
+    }));
+    if (!people.some((p) => p.login === s.login)) {
+      people.push({ login: s.login, name: s.name });
+    }
     return {
       ok: true as const,
       org: org(),
@@ -1302,7 +1312,7 @@ export const projectsList = query({
       ...list,
       participation,
       onboarding,
-      people: people.map((p) => ({ login: p.login, name: p.name })),
+      people,
     };
   },
 });
@@ -1328,7 +1338,13 @@ export const projectDetail = query({
       tenant,
       projectId: detail.project.projectId,
     });
-    const people = await ctx.db.query("people").collect();
+    const people = detail.participation.people.map((p) => ({
+      login: p.login,
+      name: p.name,
+    }));
+    if (!people.some((p) => p.login === s.login)) {
+      people.push({ login: s.login, name: s.name });
+    }
     return {
       ok: true as const,
       org: org(),
@@ -1336,7 +1352,7 @@ export const projectDetail = query({
       ...detail,
       onboarding,
       exported,
-      people: people.map((p) => ({ login: p.login, name: p.name })),
+      people,
     };
   },
 });

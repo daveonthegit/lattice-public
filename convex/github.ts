@@ -42,8 +42,10 @@ async function findLiveIntent(
   repo: string,
   branch: string,
   prUrl?: string,
+  tenant?: string,
 ): Promise<Doc<"intents"> | null> {
   const wantLogin = normalizeLogin(login);
+  const wantTenant = tenant?.trim().toLowerCase() || undefined;
   const out: Doc<"intents">[] = [];
   for (const state of ["live", "quiet"] as const) {
     const rows = await ctx.db
@@ -52,7 +54,11 @@ async function findLiveIntent(
       .collect();
     out.push(...rows);
   }
-  const mine = out.filter((i) => i.login === wantLogin);
+  const mine = out.filter(
+    (i) =>
+      i.login === wantLogin &&
+      !(wantTenant && i.tenant && i.tenant !== wantTenant),
+  );
   return (
     mine.find((i) => i.branch === branch) ??
     (prUrl ? mine.find((i) => i.prUrl === prUrl) : undefined) ??
@@ -69,9 +75,11 @@ async function upsertActivity(
     pr?: string;
     matchedIntentId?: string;
     ignored?: boolean;
+    tenant?: string;
     now: number;
   },
 ): Promise<{ created: boolean }> {
+  const tenant = args.tenant?.trim().toLowerCase() || undefined;
   const rows = await ctx.db
     .query("gh_activity")
     .withIndex("by_repo_branch", (q) =>
@@ -79,7 +87,9 @@ async function upsertActivity(
     )
     .collect();
   const existing = rows.find(
-    (r) => normalizeLogin(r.author) === normalizeLogin(args.author),
+    (r) =>
+      normalizeLogin(r.author) === normalizeLogin(args.author) &&
+      (r.tenant ?? undefined) === tenant,
   );
   if (!existing) {
     await ctx.db.insert("gh_activity", {
@@ -90,6 +100,7 @@ async function upsertActivity(
       firstSeenAt: args.now,
       matchedIntentId: args.matchedIntentId,
       ignored: args.ignored,
+      tenant,
     });
     return { created: true };
   }
@@ -112,12 +123,19 @@ async function upsertActivity(
 }
 
 /** A deleted branch is gone whoever deleted it: ignore every row for it. */
-async function ignoreBranch(ctx: MutationCtx, repo: string, branch: string) {
+async function ignoreBranch(
+  ctx: MutationCtx,
+  repo: string,
+  branch: string,
+  tenant?: string,
+) {
+  const wantTenant = tenant?.trim().toLowerCase() || undefined;
   const rows = await ctx.db
     .query("gh_activity")
     .withIndex("by_repo_branch", (q) => q.eq("repo", repo).eq("branch", branch))
     .collect();
   for (const row of rows) {
+    if (wantTenant && row.tenant && row.tenant !== wantTenant) continue;
     if (!row.ignored) await ctx.db.patch(row._id, { ignored: true });
   }
 }
@@ -135,6 +153,7 @@ async function touchMatched(
     intentId: intent.intentId,
     files,
     prUrl,
+    tenant: intent.tenant,
     now,
   });
 }
@@ -148,17 +167,26 @@ export const processEvent = internalMutation({
     const now = args.now ?? Date.now();
     const ev = args.event as ParsedGithubEvent;
     const repo = normalizeRepo(ev.repo);
+    const tenant = ev.owner?.trim().toLowerCase() || undefined;
     const ghActor = `${normalizeLogin(ev.author)}/github`;
 
     if (ev.kind === "branch") {
       if (ev.isDefaultBranch) return { handled: "ignored_default_branch" };
-      const intent = await findLiveIntent(ctx, ev.author, repo, ev.branch);
+      const intent = await findLiveIntent(
+        ctx,
+        ev.author,
+        repo,
+        ev.branch,
+        undefined,
+        tenant,
+      );
       const { created } = await upsertActivity(ctx, {
         repo,
         branch: ev.branch,
         author: ev.author,
         matchedIntentId: intent?.intentId,
         ignored: false,
+        tenant,
         now,
       });
       if (created) {
@@ -176,16 +204,24 @@ export const processEvent = internalMutation({
     if (ev.kind === "push") {
       if (ev.isDefaultBranch) return { handled: "ignored_default_branch" };
       if (ev.deleted) {
-        await ignoreBranch(ctx, repo, ev.branch);
+        await ignoreBranch(ctx, repo, ev.branch, tenant);
         return { handled: "branch_deleted" };
       }
-      const intent = await findLiveIntent(ctx, ev.author, repo, ev.branch);
+      const intent = await findLiveIntent(
+        ctx,
+        ev.author,
+        repo,
+        ev.branch,
+        undefined,
+        tenant,
+      );
       const { created } = await upsertActivity(ctx, {
         repo,
         branch: ev.branch,
         author: ev.author,
         matchedIntentId: intent?.intentId,
         ignored: false,
+        tenant,
         now,
       });
       if (created) {
@@ -212,6 +248,7 @@ export const processEvent = internalMutation({
         repo,
         ev.branch,
         ev.url,
+        tenant,
       );
       await upsertActivity(ctx, {
         repo,
@@ -220,6 +257,7 @@ export const processEvent = internalMutation({
         pr,
         matchedIntentId: intent?.intentId,
         ignored: true,
+        tenant,
         now,
       });
       if (!ev.merged) return { handled: "pr_closed_unmerged" };
@@ -238,6 +276,7 @@ export const processEvent = internalMutation({
         prUrl: ev.url,
         whatExists: ev.title,
         intentId: intent?.intentId,
+        tenant: tenant ?? intent?.tenant,
         mergedSha: ev.mergeSha,
         files: intent?.files,
         auto: true,
@@ -254,7 +293,14 @@ export const processEvent = internalMutation({
 
     if (!PR_TOUCH_ACTIONS.has(ev.action)) return { handled: "ignored_action" };
 
-    const intent = await findLiveIntent(ctx, ev.author, repo, ev.branch, ev.url);
+    const intent = await findLiveIntent(
+      ctx,
+      ev.author,
+      repo,
+      ev.branch,
+      ev.url,
+      tenant,
+    );
     const { created } = await upsertActivity(ctx, {
       repo,
       branch: ev.branch,
@@ -262,6 +308,7 @@ export const processEvent = internalMutation({
       pr,
       matchedIntentId: intent?.intentId,
       ignored: false,
+      tenant,
       now,
     });
     if (created || ev.action === "opened") {
@@ -308,7 +355,14 @@ export const rematchUnannounced = internalMutation({
     let matched = 0;
     for (const row of rows) {
       if (row.ignored || !row.branch) continue;
-      const intent = await findLiveIntent(ctx, row.author, row.repo, row.branch);
+      const intent = await findLiveIntent(
+        ctx,
+        row.author,
+        row.repo,
+        row.branch,
+        undefined,
+        row.tenant,
+      );
       if (intent) {
         await ctx.db.patch(row._id, { matchedIntentId: intent.intentId });
         matched++;

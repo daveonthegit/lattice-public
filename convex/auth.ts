@@ -17,12 +17,14 @@ export const issueToken = internalMutation({
     const now = args.now ?? Date.now();
     const login = normalizeLogin(args.login);
     const actor = formatActor(login, args.agent);
+    const tenant = args.tenant ? args.tenant.trim().toLowerCase() : undefined;
 
     await ensurePersonAndActor(ctx, {
       login,
       name: args.name,
       actor,
       now,
+      tenant,
     });
 
     await ctx.db.insert("tokens", {
@@ -31,7 +33,7 @@ export const issueToken = internalMutation({
       createdAt: now,
       lastUsedAt: now,
       label: args.label ? sanitizeOneLine(args.label, 64) : undefined,
-      tenant: args.tenant ? args.tenant.trim().toLowerCase() : undefined,
+      tenant,
     });
 
     return { login, actor };
@@ -61,6 +63,7 @@ export const verifyToken = internalMutation({
       login: record.login,
       actor,
       now,
+      tenant: record.tenant,
     });
 
     return {

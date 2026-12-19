@@ -583,40 +583,40 @@ describe("portable sync/export, participation visibility & fenced text", () => {
     const alex = await createAuthedUser(t, "alex-demo", "steward", "acme-corp");
 
     await t.run(async (ctx) => {
-      // alex-demo: active in Lattice right now
-      await ctx.db.insert("people", {
-        login: "jordan-demo",
-        name: "jordan",
-        aliases: [],
-        kind: "human",
-      });
-      await ctx.db.insert("people", {
-        login: "sam-demo",
-        name: "sam",
-        aliases: [],
-        kind: "human",
-      });
-      await ctx.db.insert("people", {
-        login: "taylor-demo",
-        name: "taylor",
-        aliases: [],
-        kind: "human",
-      });
-      // taylor-demo was seen 72h ago (no recent signal -> unknown, NOT inactive)
-      await ctx.db.insert("actors", {
-        actorId: "taylor-demo/claude",
-        login: "taylor-demo",
-        agent: "claude",
-        lastSeenAt: now - 72 * HOUR_MS,
-      });
-      // jordan-demo pushed a GitHub branch 2h ago with NO Lattice intent
+      // jordan-demo pushed a GitHub branch 2h ago in acme-corp with NO Lattice intent
       await ctx.db.insert("gh_activity", {
         repo: "core-api",
         branch: "feat/unannounced-branch",
         author: "jordan-demo",
         firstSeenAt: now - 2 * HOUR_MS,
+        tenant: "acme-corp",
       });
-      // sam-demo has ZERO non-web actors and zero GitHub events -> never_seen_in_lattice (unknown)
+    });
+    // Explicit synthetic acme-corp org membership for jordan-demo, sam-demo, and taylor-demo:
+    // jordan-demo: org member with unannounced GitHub branch -> unannounced_work (observed)
+    await t.mutation(internal.sessions.createSession, {
+      tokenHash: await sha256Hex(generateToken().replace(/^lat_/, "lws_")),
+      login: "jordan-demo",
+      name: "jordan",
+      tenant: "acme-corp",
+      now,
+    });
+    // sam-demo: org member with ZERO non-web actors and zero GitHub events -> never_seen_in_lattice (unknown)
+    await t.mutation(internal.sessions.createSession, {
+      tokenHash: await sha256Hex(generateToken().replace(/^lat_/, "lws_")),
+      login: "sam-demo",
+      name: "sam",
+      tenant: "acme-corp",
+      now,
+    });
+    // taylor-demo: org member seen 72h ago -> no_recent_signal (unknown, NOT inactive)
+    await t.mutation(internal.auth.issueToken, {
+      tokenHash: await sha256Hex(generateToken()),
+      login: "taylor-demo",
+      name: "taylor",
+      agent: "claude",
+      tenant: "acme-corp",
+      now: now - 72 * HOUR_MS,
     });
 
     await req(t, "POST", "/api/projects", alex.headers, {
@@ -677,5 +677,709 @@ describe("portable sync/export, participation visibility & fenced text", () => {
     expect(onb.ok).toBe(true);
     expect(onb.contract).toBe(PROJECT_CONTRACT_VERSION);
     expect(onb.steps.length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe("named-recipient handoff acceptance & claim safety", () => {
+  it("lets a named recipient accept a pending handoff without force while preserving ownership, version, competing-claim, and unassigned handoff checks", async () => {
+    const t = createTestBackend();
+    const alexSteward = await createAuthedUser(t, "alex-demo", "steward", "acme-corp");
+    const jordanCli = await createAuthedUser(t, "jordan-demo", "cli", "acme-corp");
+    const jordanCodex = await createAuthedUser(t, "jordan-demo", "codex", "acme-corp");
+    const jordanHandoffSpoof = await createAuthedUser(t, "jordan-demo", "handoff", "acme-corp");
+    const samClaude = await createAuthedUser(t, "sam-demo", "claude", "acme-corp");
+
+    await req(t, "POST", "/api/projects", alexSteward.headers, {
+      projectId: "handoff-proj",
+      name: "Handoff Project",
+      repos: ["core-api"],
+    });
+
+    const itemA = ((await (
+      await req(t, "POST", "/api/projects/items", alexSteward.headers, {
+        projectId: "handoff-proj",
+        title: "Named handoff task",
+        state: "ready",
+        repo: "core-api",
+      })
+    ).json()) as any).item;
+
+    const depItem = ((await (
+      await req(t, "POST", "/api/projects/items", alexSteward.headers, {
+        projectId: "handoff-proj",
+        title: "Blocking dependency",
+        state: "ready",
+        repo: "core-api",
+      })
+    ).json()) as any).item;
+
+    const blockedItem = ((await (
+      await req(t, "POST", "/api/projects/items", alexSteward.headers, {
+        projectId: "handoff-proj",
+        title: "Blocked handoff task",
+        state: "ready",
+        repo: "core-api",
+        dependsOn: [depItem.itemId],
+      })
+    ).json()) as any).item;
+
+    const itemB = ((await (
+      await req(t, "POST", "/api/projects/items", alexSteward.headers, {
+        projectId: "handoff-proj",
+        title: "Unassigned handoff task",
+        state: "ready",
+        repo: "core-api",
+      })
+    ).json()) as any).item;
+
+    const spoofItem = ((await (
+      await req(t, "POST", "/api/projects/items", alexSteward.headers, {
+        projectId: "handoff-proj",
+        title: "Spoofed agent guard task",
+        state: "ready",
+        repo: "core-api",
+      })
+    ).json()) as any).item;
+
+    // 1. Alex claims itemA (v1 -> v2) and hands it off to jordan-demo (v2 -> v3)
+    const claimAlex = await req(t, "POST", "/api/projects/items/claim", alexSteward.headers, {
+      itemId: itemA.itemId,
+      expectedVersion: 1,
+    });
+    expect(claimAlex.status).toBe(200);
+
+    const handoffRes = await req(t, "POST", "/api/projects/items/handoff", alexSteward.headers, {
+      itemId: itemA.itemId,
+      expectedVersion: 2,
+      to: "jordan-demo",
+      nextState: "in_review",
+      note: "API finished; ready for jordan CLI pickup",
+    });
+    expect(handoffRes.status).toBe(200);
+    const handed = (await handoffRes.json()) as any;
+    expect(handed.item.ownerLogin).toBe("jordan-demo");
+    expect(handed.item.ownerActor).toBe("jordan-demo/handoff");
+    expect(handed.item.handoffTo).toBe("jordan-demo");
+    expect(handed.item.claimVersion).toBe(3);
+
+    // 2. Ownership checks preserved while pending handoff: unrelated user & previous owner blocked
+    const samClaim = await req(t, "POST", "/api/projects/items/claim", samClaude.headers, {
+      itemId: itemA.itemId,
+      expectedVersion: 3,
+    });
+    expect(samClaim.status).toBe(409);
+    const samClaimBody = (await samClaim.json()) as any;
+    expect(samClaimBody.error).toBe("already_claimed");
+    expect(samClaimBody.ownerLogin).toBe("jordan-demo");
+    expect(samClaimBody.ownerActor).toBe("jordan-demo/handoff");
+
+    const alexReclaim = await req(t, "POST", "/api/projects/items/claim", alexSteward.headers, {
+      itemId: itemA.itemId,
+      expectedVersion: 3,
+    });
+    expect(alexReclaim.status).toBe(409);
+    expect(((await alexReclaim.json()) as any).error).toBe("already_claimed");
+
+    const samBlindForce = await req(t, "POST", "/api/projects/items/claim", samClaude.headers, {
+      itemId: itemA.itemId,
+      force: true,
+    });
+    expect(samBlindForce.status).toBe(400);
+    expect(((await samBlindForce.json()) as any).error).toBe(
+      "expected_version_required_for_force",
+    );
+
+    const samRelease = await req(t, "POST", "/api/projects/items/release", samClaude.headers, {
+      itemId: itemA.itemId,
+    });
+    expect(samRelease.status).toBe(403);
+    expect(((await samRelease.json()) as any).error).toBe("not_owner");
+
+    // 3. Stale expectedVersion still rejected for the named recipient
+    const jordanStale = await req(t, "POST", "/api/projects/items/claim", jordanCli.headers, {
+      itemId: itemA.itemId,
+      expectedVersion: 2,
+    });
+    expect(jordanStale.status).toBe(409);
+    expect(((await jordanStale.json()) as any).error).toBe("version_conflict");
+
+    // 4. Named recipient accepts pending handoff from normal CLI without force
+    const jordanAccept = await req(t, "POST", "/api/projects/items/claim", jordanCli.headers, {
+      itemId: itemA.itemId,
+      expectedVersion: 3,
+      startIntent: true,
+      branch: "feat/jordan-pickup",
+    });
+    expect(jordanAccept.status).toBe(200);
+    const accepted = (await jordanAccept.json()) as any;
+    expect(accepted.claimed).toBe(true);
+    expect(accepted.alreadyOwned).toBe(false);
+    expect(accepted.item.ownerLogin).toBe("jordan-demo");
+    expect(accepted.item.ownerActor).toBe("jordan-demo/cli");
+    expect(accepted.item.state).toBe("in_review");
+    expect(accepted.item.claimVersion).toBe(4);
+    expect(accepted.item.handoffTo).toBe("jordan-demo");
+    expect(accepted.item.handoffNote).toBe("API finished; ready for jordan CLI pickup");
+    expect(accepted.intent.workItemId).toBe(itemA.itemId);
+
+    // Audit event records non-forced acceptance from the handoff placeholder
+    const claimEvents = await t.run(async (ctx) =>
+      (await ctx.db.query("events").collect())
+        .filter((e) => e.type === "project.item.claimed")
+        .map((e) => ({ actor: e.actor, payload: JSON.parse(e.payloadJson) })),
+    );
+    const acceptEvent = claimEvents.find(
+      (e) => e.actor === "jordan-demo/cli" && e.payload.itemId === itemA.itemId,
+    );
+    expect(acceptEvent?.payload.previousOwner).toBe("jordan-demo/handoff");
+    expect(acceptEvent?.payload.forced).toBe(false);
+
+    // 5. Same-actor retry is idempotent; another agent of the same recipient is blocked without force
+    const jordanRetry = await req(t, "POST", "/api/projects/items/claim", jordanCli.headers, {
+      itemId: itemA.itemId,
+    });
+    expect(jordanRetry.status).toBe(200);
+    const retryBody = (await jordanRetry.json()) as any;
+    expect(retryBody.alreadyOwned).toBe(true);
+    expect(retryBody.item.claimVersion).toBe(4);
+
+    const jordanOtherAgent = await req(t, "POST", "/api/projects/items/claim", jordanCodex.headers, {
+      itemId: itemA.itemId,
+    });
+    expect(jordanOtherAgent.status).toBe(409);
+    const otherAgentBody = (await jordanOtherAgent.json()) as any;
+    expect(otherAgentBody.error).toBe("already_claimed");
+    expect(otherAgentBody.ownerActor).toBe("jordan-demo/cli");
+
+    // 6. Competing claims between recipient's own agents racing on a pending handoff: exactly one wins
+    const reHandoff = await req(t, "POST", "/api/projects/items/handoff", jordanCli.headers, {
+      itemId: itemA.itemId,
+      expectedVersion: 4,
+      to: "jordan-demo",
+      nextState: "ready",
+      note: "Pass to next local agent",
+    });
+    expect(reHandoff.status).toBe(200);
+
+    const raceResponses = await Promise.all([
+      req(t, "POST", "/api/projects/items/claim", jordanCli.headers, { itemId: itemA.itemId }),
+      req(t, "POST", "/api/projects/items/claim", jordanCodex.headers, { itemId: itemA.itemId }),
+    ]);
+    const raceBodies = (await Promise.all(raceResponses.map((r) => r.json()))) as any[];
+    const winners = raceBodies.filter((b) => b.ok === true && b.alreadyOwned === false);
+    const losers = raceBodies.filter((b) => b.ok === false);
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+    expect(winners[0].item.state).toBe("in_progress");
+    expect(winners[0].item.claimVersion).toBe(6);
+    expect(losers[0].error).toBe("already_claimed");
+    expect(losers[0].ownerActor).toBe(winners[0].item.ownerActor);
+
+    // 7. Unmet dependencies still enforced on pending handoff acceptance unless allowBlocked
+    const handoffBlocked = await req(t, "POST", "/api/projects/items/handoff", alexSteward.headers, {
+      itemId: blockedItem.itemId,
+      to: "jordan-demo",
+      note: "Assigned ahead of dependency completion",
+    });
+    expect(handoffBlocked.status).toBe(200);
+    const acceptBlocked = await req(t, "POST", "/api/projects/items/claim", jordanCli.headers, {
+      itemId: blockedItem.itemId,
+    });
+    expect(acceptBlocked.status).toBe(409);
+    expect(((await acceptBlocked.json()) as any).error).toBe("unmet_dependencies");
+
+    const acceptBlockedAllowed = await req(
+      t,
+      "POST",
+      "/api/projects/items/claim",
+      jordanCli.headers,
+      { itemId: blockedItem.itemId, allowBlocked: true },
+    );
+    expect(acceptBlockedAllowed.status).toBe(200);
+    expect(((await acceptBlockedAllowed.json()) as any).item.ownerActor).toBe("jordan-demo/cli");
+
+    // 8. Unassigned handoff remains claimable by any teammate without force
+    await req(t, "POST", "/api/projects/items/claim", alexSteward.headers, {
+      itemId: itemB.itemId,
+    });
+    const unassignedHandoff = await req(
+      t,
+      "POST",
+      "/api/projects/items/handoff",
+      alexSteward.headers,
+      {
+        itemId: itemB.itemId,
+        to: null,
+        nextState: "ready",
+        note: "Open for anyone to pick up",
+      },
+    );
+    expect(unassignedHandoff.status).toBe(200);
+    const samAcceptUnassigned = await req(
+      t,
+      "POST",
+      "/api/projects/items/claim",
+      samClaude.headers,
+      { itemId: itemB.itemId },
+    );
+    expect(samAcceptUnassigned.status).toBe(200);
+    expect(((await samAcceptUnassigned.json()) as any).item.ownerActor).toBe("sam-demo/claude");
+
+    // 9. Claiming directly with agent="handoff" (no handoff record) does NOT bypass competing-claim checks
+    const spoofClaim = await req(
+      t,
+      "POST",
+      "/api/projects/items/claim",
+      jordanHandoffSpoof.headers,
+      { itemId: spoofItem.itemId },
+    );
+    expect(spoofClaim.status).toBe(200);
+    const spoofHijack = await req(t, "POST", "/api/projects/items/claim", jordanCli.headers, {
+      itemId: spoofItem.itemId,
+    });
+    expect(spoofHijack.status).toBe(409);
+    expect(((await spoofHijack.json()) as any).error).toBe("already_claimed");
+  });
+});
+
+describe("organization-scoped project participation isolation", () => {
+  it("isolates two organizations on one shared backend across users, repos, activity, counts, and web queries", async () => {
+    const t = createTestBackend();
+    const now = Date.UTC(2026, 6, 1, 15, 0, 0);
+
+    const acmeAlex = await createAuthedUser(t, "alex-demo", "steward", "acme-corp");
+    const betaCasey = await createAuthedUser(t, "casey-demo", "steward", "beta-org");
+    const betaRiley = await createAuthedUser(t, "riley-demo", "claude", "beta-org");
+
+    // Both orgs create a project referencing the same short repo name ("core-api") plus org-specific repos
+    await req(t, "POST", "/api/projects", acmeAlex.headers, {
+      projectId: "chapter-launch",
+      name: "Acme Chapter Launch",
+      repos: ["core-api", "mobile-app"],
+    });
+    await req(t, "POST", "/api/projects", betaCasey.headers, {
+      projectId: "beta-launch",
+      name: "Beta Launch",
+      repos: ["core-api", "beta-web"],
+    });
+
+    // Acme work: 1 landing, 1 claimed item with live intent, 1 unannounced GitHub branch (owner: acme-corp)
+    await req(t, "POST", "/api/landings", acmeAlex.headers, {
+      repo: "core-api",
+      prUrl: "https://github.com/acme-corp/core-api/pull/10",
+      whatExists: "Acme landing",
+    });
+    const acmeItem = ((await (
+      await req(t, "POST", "/api/projects/items", acmeAlex.headers, {
+        projectId: "chapter-launch",
+        title: "Acme API task",
+        repo: "core-api",
+        state: "ready",
+      })
+    ).json()) as any).item;
+    await req(t, "POST", "/api/projects/items/claim", acmeAlex.headers, {
+      itemId: acmeItem.itemId,
+      startIntent: true,
+      branch: "feat/acme-api",
+    });
+    await t.mutation(internal.github.processEvent, {
+      now: now - 2 * HOUR_MS,
+      event: {
+        kind: "branch",
+        owner: "acme-corp",
+        repo: "core-api",
+        branch: "feat/acme-unannounced",
+        author: "jordan-demo",
+        isDefaultBranch: false,
+      },
+    });
+
+    // Cross-org alias collision test: beta-org user claims alias "shared-bot", acme-corp sees "shared-bot" on acme-corp repo
+    await t.run(async (ctx) => {
+      const caseyPerson = await ctx.db
+        .query("people")
+        .withIndex("by_login", (q) => q.eq("login", "casey-demo"))
+        .first();
+      if (caseyPerson) {
+        await ctx.db.patch(caseyPerson._id, { aliases: ["shared-bot"] });
+      }
+    });
+    await t.mutation(internal.github.processEvent, {
+      now: now - 2 * HOUR_MS,
+      event: {
+        kind: "branch",
+        owner: "acme-corp",
+        repo: "mobile-app",
+        branch: "feat/bot-branch",
+        author: "shared-bot",
+        isDefaultBranch: false,
+      },
+    });
+
+    // Beta work: 2 claimed items, 2 live intents, 1 landing on beta-web, 2 unannounced branches (on core-api and beta-web)
+    for (const title of ["Beta task 1", "Beta task 2"]) {
+      const bi = ((await (
+        await req(t, "POST", "/api/projects/items", betaCasey.headers, {
+          projectId: "beta-launch",
+          title,
+          repo: "core-api",
+          state: "ready",
+        })
+      ).json()) as any).item;
+      await req(t, "POST", "/api/projects/items/claim", betaCasey.headers, {
+        itemId: bi.itemId,
+      });
+    }
+    await req(t, "POST", "/api/intents", betaCasey.headers, {
+      repo: "core-api",
+      what: "Beta work on core-api",
+    });
+    await req(t, "POST", "/api/intents", betaRiley.headers, {
+      repo: "beta-web",
+      what: "Beta web UI work",
+    });
+    await req(t, "POST", "/api/landings", betaCasey.headers, {
+      repo: "beta-web",
+      prUrl: "https://github.com/beta-org/beta-web/pull/1",
+      whatExists: "Beta web landing",
+    });
+    await t.mutation(internal.github.processEvent, {
+      now: now - 2 * HOUR_MS,
+      event: {
+        kind: "branch",
+        owner: "beta-org",
+        repo: "core-api",
+        branch: "feat/beta-unannounced-core",
+        author: "riley-demo",
+        isDefaultBranch: false,
+      },
+    });
+    await t.mutation(internal.github.processEvent, {
+      now: now - 2 * HOUR_MS,
+      event: {
+        kind: "branch",
+        owner: "beta-org",
+        repo: "beta-web",
+        branch: "feat/beta-unannounced-web",
+        author: "casey-demo",
+        isDefaultBranch: false,
+      },
+    });
+
+    // Verify acme-corp org-wide and project-scoped participation via internal query and HTTP show
+    const acmeOrg = await t.query(internal.projects.getParticipation, {
+      tenant: "acme-corp",
+      now,
+    });
+    expect(acmeOrg).not.toBeNull();
+    expect(acmeOrg!.people.map((p) => p.login).sort()).toEqual([
+      "alex-demo",
+      "jordan-demo",
+      "shared-bot",
+    ]);
+    expect(acmeOrg!.people.map((p) => p.login)).not.toContain("casey-demo");
+    expect(acmeOrg!.people.map((p) => p.login)).not.toContain("riley-demo");
+    expect(acmeOrg!.repos.map((r) => r.repo)).toEqual(["core-api", "mobile-app"]);
+    expect(acmeOrg!.unannouncedCount).toBe(2);
+    const acmeCoreRepo = acmeOrg!.repos.find((r) => r.repo === "core-api")!;
+    expect(acmeCoreRepo.unannouncedCount).toBe(1);
+    expect(acmeCoreRepo.hasIntents).toBe(true);
+    expect(acmeCoreRepo.hasLandings).toBe(true);
+
+    const acmeProjectShow = (await (
+      await req(t, "GET", "/api/projects/show?project=chapter-launch", acmeAlex.headers)
+    ).json()) as any;
+    expect(acmeProjectShow.participation.people.map((p: any) => p.login)).not.toContain(
+      "casey-demo",
+    );
+    expect(acmeProjectShow.participation.people.map((p: any) => p.login)).not.toContain(
+      "riley-demo",
+    );
+    expect(acmeProjectShow.participation.unannouncedCount).toBe(2);
+
+    // Verify beta-org org-wide and project-scoped participation sees ONLY beta-org
+    const betaOrg = await t.query(internal.projects.getParticipation, {
+      tenant: "beta-org",
+      now,
+    });
+    expect(betaOrg).not.toBeNull();
+    expect(betaOrg!.people.map((p) => p.login).sort()).toEqual(["casey-demo", "riley-demo"]);
+    expect(betaOrg!.repos.map((r) => r.repo)).toEqual(["beta-web", "core-api"]);
+    expect(betaOrg!.unannouncedCount).toBe(2);
+    const betaCoreRepo = betaOrg!.repos.find((r) => r.repo === "core-api")!;
+    expect(betaCoreRepo.unannouncedCount).toBe(1);
+    expect(betaCoreRepo.hasLandings).toBe(false);
+
+    const betaProjectHttp = (await (
+      await req(
+        t,
+        "GET",
+        "/api/projects/participation?project=beta-launch",
+        betaCasey.headers,
+      )
+    ).json()) as any;
+    expect(betaProjectHttp.people.map((p: any) => p.login).sort()).toEqual([
+      "casey-demo",
+      "riley-demo",
+    ]);
+
+    // Verify web.projectsList and web.projectDetail also isolate people & participation to LATTICE_GITHUB_ORG
+    vi.stubEnv("LATTICE_GITHUB_ORG", "acme-corp");
+    const webSession = await signInWeb(t, "alex-demo");
+    const webList = await t.query(api.web.projectsList, { session: webSession });
+    expect(webList.ok).toBe(true);
+    if (webList.ok) {
+      expect(webList.people.map((p) => p.login)).not.toContain("casey-demo");
+      expect(webList.people.map((p) => p.login)).not.toContain("riley-demo");
+      expect(webList.participation!.people.map((p) => p.login)).not.toContain("casey-demo");
+    }
+    const webDetail = await t.query(api.web.projectDetail, {
+      session: webSession,
+      projectId: "chapter-launch",
+    });
+    expect(webDetail.ok).toBe(true);
+    if (webDetail.ok) {
+      expect(webDetail.people.map((p) => p.login)).not.toContain("casey-demo");
+      expect(webDetail.participation.people.map((p) => p.login)).not.toContain("casey-demo");
+    }
+  });
+
+  it("excludes unrelated and unscoped actors and activity even on a single-organization backend", async () => {
+    const t = createTestBackend();
+    const now = Date.UTC(2026, 6, 1, 15, 0, 0);
+
+    // Only ONE organization ("acme-corp") exists in this backend — no fallback allowed
+    const alex = await createAuthedUser(t, "alex-demo", "steward", "acme-corp");
+    const legacy = await createAuthedUser(t, "legacy-demo", "cli"); // tenant: undefined
+    const revoked = await createAuthedUser(t, "revoked-demo", "cli", "acme-corp");
+    await req(t, "POST", "/api/tokens/revoke", revoked.headers);
+
+    await req(t, "POST", "/api/projects", alex.headers, {
+      projectId: "solo-proj",
+      name: "Solo Org Project",
+      repos: ["core-api"],
+    });
+
+    // Legacy untenant-scoped activity
+    await req(t, "POST", "/api/intents", legacy.headers, {
+      repo: "core-api",
+      what: "Unscoped legacy intent",
+    });
+    await req(t, "POST", "/api/landings", legacy.headers, {
+      repo: "legacy-repo",
+      prUrl: "https://github.com/example-org/legacy-repo/pull/99",
+      whatExists: "Unscoped legacy landing",
+    });
+
+    // Unrelated raw people/actors/gh_activity with no tenant
+    await t.run(async (ctx) => {
+      await ctx.db.insert("people", {
+        login: "orphan-demo",
+        name: "orphan",
+        aliases: [],
+        kind: "human",
+      });
+      await ctx.db.insert("actors", {
+        actorId: "orphan-demo/cli",
+        login: "orphan-demo",
+        agent: "cli",
+        lastSeenAt: now,
+      });
+      await ctx.db.insert("gh_activity", {
+        repo: "core-api",
+        branch: "feat/unscoped-branch",
+        author: "orphan-demo",
+        firstSeenAt: now - 2 * HOUR_MS,
+      });
+    });
+
+    for (const projectId of [undefined, "solo-proj"]) {
+      const part = await t.query(internal.projects.getParticipation, {
+        tenant: "acme-corp",
+        projectId,
+        now,
+      });
+      expect(part).not.toBeNull();
+      expect(part!.people.map((p) => p.login)).toEqual(["alex-demo"]);
+      expect(part!.unannouncedCount).toBe(0);
+      expect(part!.repos.map((r) => r.repo)).toEqual(["core-api"]);
+      expect(part!.repos[0]).toMatchObject({
+        repo: "core-api",
+        hasIntents: false,
+        hasLandings: false,
+        hasGhActivity: false,
+        unannouncedCount: 0,
+        webhookCoverage: "unknown",
+      });
+    }
+  });
+
+  it("isolates ambiguous multi-organization membership so cross-org and unscoped activity never leaks", async () => {
+    const t = createTestBackend();
+    const now = Date.UTC(2026, 6, 1, 15, 0, 0);
+
+    const acmeAlex = await createAuthedUser(t, "alex-demo", "steward", "acme-corp");
+
+    // shared-demo belongs to BOTH acme-corp (last seen 72h ago with claude) AND beta-org (active now with codex & claude)
+    const acmeSharedToken = generateToken();
+    await t.mutation(internal.auth.issueToken, {
+      tokenHash: await sha256Hex(acmeSharedToken),
+      login: "shared-demo",
+      name: "Shared Member",
+      agent: "claude",
+      tenant: "acme-corp",
+      now: now - 72 * HOUR_MS,
+    });
+
+    const betaSharedCodexToken = generateToken();
+    await t.mutation(internal.auth.issueToken, {
+      tokenHash: await sha256Hex(betaSharedCodexToken),
+      login: "shared-demo",
+      name: "Shared Member",
+      agent: "codex",
+      tenant: "beta-org",
+      now,
+    });
+    const betaSharedClaudeToken = generateToken();
+    await t.mutation(internal.auth.issueToken, {
+      tokenHash: await sha256Hex(betaSharedClaudeToken),
+      login: "shared-demo",
+      name: "Shared Member",
+      agent: "claude",
+      tenant: "beta-org",
+      now,
+    });
+    const betaHeaders = new Headers({
+      Authorization: `Bearer ${betaSharedCodexToken}`,
+      "Content-Type": "application/json",
+      "X-Lattice-Agent": "codex",
+      "X-Lattice-Tenant": "beta-org",
+    });
+
+    // Projects on both orgs sharing repo name "core-api"
+    await req(t, "POST", "/api/projects", acmeAlex.headers, {
+      projectId: "acme-proj",
+      name: "Acme Project",
+      repos: ["core-api"],
+    });
+    await req(t, "POST", "/api/projects", betaHeaders, {
+      projectId: "beta-proj",
+      name: "Beta Project",
+      repos: ["core-api"],
+    });
+
+    // Active beta-org work by shared-demo (land first so the claimed item's live intent stays live)
+    await req(t, "POST", "/api/landings", betaHeaders, {
+      repo: "core-api",
+      prUrl: "https://github.com/beta-org/core-api/pull/5",
+      whatExists: "Beta landing by shared-demo",
+    });
+    const betaItem = ((await (
+      await req(t, "POST", "/api/projects/items", betaHeaders, {
+        projectId: "beta-proj",
+        title: "Beta item",
+        repo: "core-api",
+        state: "ready",
+      })
+    ).json()) as any).item;
+    await req(t, "POST", "/api/projects/items/claim", betaHeaders, {
+      itemId: betaItem.itemId,
+      startIntent: true,
+      branch: "feat/beta-shared",
+    });
+    await t.mutation(internal.github.processEvent, {
+      now: now - 2 * HOUR_MS,
+      event: {
+        kind: "branch",
+        owner: "beta-org",
+        repo: "core-api",
+        branch: "feat/beta-unannounced",
+        author: "shared-demo",
+        isDefaultBranch: false,
+      },
+    });
+
+    // Ambiguous/unscoped records for shared-demo (no tenant)
+    await t.mutation(internal.intents.postIntent, {
+      actor: "shared-demo/mystery",
+      login: "shared-demo",
+      repo: "core-api",
+      what: "Unscoped ambiguous intent",
+      now,
+    });
+    await t.mutation(internal.landings.recordLanding, {
+      actor: "shared-demo/mystery",
+      login: "shared-demo",
+      repo: "core-api",
+      prUrl: "https://github.com/example-org/core-api/pull/50",
+      whatExists: "Unscoped ambiguous landing",
+      now,
+    });
+    await t.run(async (ctx) => {
+      await ctx.db.insert("gh_activity", {
+        repo: "core-api",
+        branch: "feat/ambiguous-unscoped",
+        author: "shared-demo",
+        firstSeenAt: now - 2 * HOUR_MS,
+      });
+    });
+
+    // Acme participation MUST see shared-demo as stale (72h ago claude only), zero beta/unscoped signals
+    for (const projectId of [undefined, "acme-proj"]) {
+      const acmePart = await t.query(internal.projects.getParticipation, {
+        tenant: "acme-corp",
+        projectId,
+        now,
+      });
+      expect(acmePart).not.toBeNull();
+      expect(acmePart!.unannouncedCount).toBe(0);
+      expect(acmePart!.repos).toEqual([
+        {
+          repo: "core-api",
+          hasIntents: false,
+          hasLandings: false,
+          hasGhActivity: false,
+          unannouncedCount: 0,
+          webhookCoverage: "unknown",
+        },
+      ]);
+
+      const sharedInAcme = acmePart!.people.find((p) => p.login === "shared-demo")!;
+      expect(sharedInAcme).toBeDefined();
+      expect(sharedInAcme.status).toBe("no_recent_signal");
+      expect(sharedInAcme.activityCertainty).toBe("unknown");
+      expect(sharedInAcme.liveIntents).toBe(0);
+      expect(sharedInAcme.quietIntents).toBe(0);
+      expect(sharedInAcme.claimedItems).toBe(0);
+      expect(sharedInAcme.unannouncedCount).toBe(0);
+      expect(sharedInAcme.unannouncedSample).toEqual([]);
+      expect(sharedInAcme.recentAgents).toEqual([
+        {
+          agent: "claude",
+          lastSeenAt: now - 72 * HOUR_MS,
+          recent: false,
+          liveIntents: 0,
+        },
+      ]);
+      expect(sharedInAcme.lastLatticeAt).toBe(now - 72 * HOUR_MS);
+      expect(sharedInAcme.lastGithubAt).toBeNull();
+    }
+
+    // Beta participation sees ONLY beta-org signals (no unscoped mystery agent or unscoped gh_activity)
+    const betaPart = await t.query(internal.projects.getParticipation, {
+      tenant: "beta-org",
+      projectId: "beta-proj",
+      now,
+    });
+    expect(betaPart).not.toBeNull();
+    expect(betaPart!.people.map((p) => p.login)).toEqual(["shared-demo"]);
+    expect(betaPart!.unannouncedCount).toBe(1);
+    const sharedInBeta = betaPart!.people[0]!;
+    expect(sharedInBeta.status).toBe("unannounced_work");
+    expect(sharedInBeta.liveIntents).toBe(1);
+    expect(sharedInBeta.claimedItems).toBe(1);
+    expect(sharedInBeta.unannouncedCount).toBe(1);
+    expect(sharedInBeta.recentAgents.map((a) => a.agent).sort()).toEqual(["claude", "codex"]);
+    expect(sharedInBeta.recentAgents.map((a) => a.agent)).not.toContain("mystery");
   });
 });

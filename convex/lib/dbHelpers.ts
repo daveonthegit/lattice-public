@@ -30,9 +30,11 @@ export async function ensurePersonAndActor(
     name?: string;
     actor: string;
     now: number;
+    tenant?: string;
   },
 ): Promise<void> {
   const login = normalizeLogin(args.login);
+  const tenant = args.tenant?.trim().toLowerCase() || undefined;
   const existingPerson = await ctx.db
     .query("people")
     .withIndex("by_login", (q) => q.eq("login", login))
@@ -63,9 +65,29 @@ export async function ensurePersonAndActor(
       login,
       agent,
       lastSeenAt: args.now,
+      seenTenants: tenant ? [{ tenant, lastSeenAt: args.now }] : undefined,
     });
   } else {
-    await ctx.db.patch(existingActor._id, { lastSeenAt: args.now });
+    const patch: {
+      lastSeenAt: number;
+      seenTenants?: Array<{ tenant: string; lastSeenAt: number }>;
+    } = {
+      lastSeenAt: Math.max(existingActor.lastSeenAt, args.now),
+    };
+    if (tenant) {
+      const prev = existingActor.seenTenants ?? [];
+      const idx = prev.findIndex((entry) => entry.tenant === tenant);
+      if (idx === -1) {
+        patch.seenTenants = [...prev, { tenant, lastSeenAt: args.now }];
+      } else {
+        patch.seenTenants = prev.map((entry, i) =>
+          i === idx
+            ? { tenant, lastSeenAt: Math.max(entry.lastSeenAt, args.now) }
+            : entry,
+        );
+      }
+    }
+    await ctx.db.patch(existingActor._id, patch);
   }
 }
 

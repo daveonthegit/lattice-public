@@ -567,46 +567,69 @@ export async function participationCore(
   const tenant = args.tenant.trim().toLowerCase();
   const now = args.now ?? Date.now();
 
+  const tenantProjects = await ctx.db
+    .query("projects")
+    .withIndex("by_tenant_projectId", (q) => q.eq("tenant", tenant))
+    .collect();
+
   let project: Doc<"projects"> | null = null;
   if (args.projectId) {
     const slug = normalizeSlug(args.projectId) ?? args.projectId.toLowerCase();
-    project = await ctx.db
-      .query("projects")
-      .withIndex("by_tenant_projectId", (q) =>
-        q.eq("tenant", tenant).eq("projectId", slug),
-      )
-      .first();
+    project = tenantProjects.find((p) => p.projectId === slug) ?? null;
     if (!project) return null;
   }
 
-  const people = await ctx.db.query("people").collect();
-  const actors = await ctx.db.query("actors").collect();
-  const aliases = new Map<string, string>();
-  for (const p of people) {
-    for (const a of p.aliases) aliases.set(normalizeLogin(a), p.login);
-  }
-  const ownerOf = (author: string) =>
-    aliases.get(normalizeLogin(author)) ?? normalizeLogin(author);
+  const allTenantItems = await ctx.db
+    .query("work_items")
+    .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
+    .collect();
+  const tenantItems = project
+    ? allTenantItems.filter((it) => it.projectId === project.projectId)
+    : allTenantItems;
+
+  const tenantMilestones = await ctx.db
+    .query("milestones")
+    .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
+    .collect();
+
+  const tenantTokens = (
+    await ctx.db
+      .query("tokens")
+      .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
+      .collect()
+  ).filter((tok) => tok.revokedAt === undefined);
+
+  const tenantSessions = (
+    await ctx.db
+      .query("sessions")
+      .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
+      .collect()
+  ).filter((sess) => sess.revokedAt === undefined);
 
   const liveIntents = await ctx.db
     .query("intents")
-    .withIndex("by_state", (q) => q.eq("state", "live"))
+    .withIndex("by_tenant_state", (q) =>
+      q.eq("tenant", tenant).eq("state", "live"),
+    )
     .collect();
   const quietIntents = await ctx.db
     .query("intents")
-    .withIndex("by_state", (q) => q.eq("state", "quiet"))
+    .withIndex("by_tenant_state", (q) =>
+      q.eq("tenant", tenant).eq("state", "quiet"),
+    )
     .collect();
-  const activeIntents = [...liveIntents, ...quietIntents].filter(
-    (i) => !i.tenant || i.tenant === tenant,
-  );
+  const activeIntents = [...liveIntents, ...quietIntents];
 
   const landings = await ctx.db
     .query("landings")
-    .withIndex("by_landedAt")
+    .withIndex("by_tenant_landedAt", (q) => q.eq("tenant", tenant))
     .order("desc")
     .take(200);
 
-  const ghRows = await ctx.db.query("gh_activity").collect();
+  const ghRows = await ctx.db
+    .query("gh_activity")
+    .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
+    .collect();
   const openUnannouncedAll = ghRows.filter(
     (r) =>
       r.matchedIntentId === undefined &&
@@ -614,20 +637,75 @@ export async function participationCore(
       now - r.firstSeenAt >= UNANNOUNCED_GRACE_MS,
   );
 
-  const tenantItems = await ctx.db
-    .query("work_items")
-    .withIndex("by_tenant_project", (q) =>
-      project
-        ? q.eq("tenant", tenant).eq("projectId", project.projectId)
-        : q.eq("tenant", tenant),
-    )
-    .collect();
+  // Build authorized membership strictly from tenant-scoped records.
+  // Never fall back to unscoped people/actors/activity regardless of tenant count.
+  const authorizedLogins = new Set<string>();
+  const addLogin = (raw?: string) => {
+    if (!raw) return;
+    const normalized = normalizeLogin(raw);
+    if (normalized) authorizedLogins.add(normalized);
+  };
+  const addActorLogin = (rawActor?: string) => {
+    if (!rawActor) return;
+    addLogin(parseActor(rawActor).login);
+  };
+
+  for (const tok of tenantTokens) addLogin(tok.login);
+  for (const sess of tenantSessions) addLogin(sess.login);
+  for (const p of tenantProjects) {
+    addLogin(p.lead);
+    addActorLogin(p.createdBy);
+    addActorLogin(p.updatedBy);
+    addActorLogin(p.visionUpdatedBy);
+  }
+  for (const m of tenantMilestones) {
+    addActorLogin(m.createdBy);
+    addActorLogin(m.updatedBy);
+  }
+  for (const it of allTenantItems) {
+    addLogin(it.ownerLogin);
+    if (it.handoffTo && it.handoffTo !== "unassigned") addLogin(it.handoffTo);
+    addActorLogin(it.createdBy);
+    addActorLogin(it.updatedBy);
+    addActorLogin(it.completedBy);
+    addActorLogin(it.handoffBy);
+  }
+  for (const i of activeIntents) addLogin(i.login);
+  for (const l of landings) addLogin(l.login);
+
+  // Resolve aliases strictly within authorized org members (drop ambiguous aliases).
+  const peopleByLogin = new Map<string, Doc<"people">>();
+  const aliasCandidates = new Map<string, Set<string>>();
+  for (const login of authorizedLogins) {
+    const p = await ctx.db
+      .query("people")
+      .withIndex("by_login", (q) => q.eq("login", login))
+      .first();
+    if (!p) continue;
+    peopleByLogin.set(login, p);
+    for (const a of p.aliases) {
+      const norm = normalizeLogin(a);
+      if (!norm) continue;
+      const set = aliasCandidates.get(norm) ?? new Set<string>();
+      set.add(login);
+      aliasCandidates.set(norm, set);
+    }
+  }
+  const aliases = new Map<string, string>();
+  for (const [alias, logins] of aliasCandidates.entries()) {
+    if (logins.size === 1) aliases.set(alias, [...logins][0]!);
+  }
+  const ownerOf = (author: string) =>
+    aliases.get(normalizeLogin(author)) ?? normalizeLogin(author);
 
   const repoSet = new Set<string>();
   if (project) {
     for (const r of project.repos) repoSet.add(r);
     for (const it of tenantItems) if (it.repo) repoSet.add(it.repo);
   } else {
+    for (const p of tenantProjects) {
+      for (const r of p.repos) repoSet.add(r);
+    }
     for (const i of activeIntents) repoSet.add(i.repo);
     for (const l of landings) repoSet.add(l.repo);
     for (const g of ghRows) repoSet.add(g.repo);
@@ -660,20 +738,44 @@ export async function participationCore(
       };
     });
 
-  const loginSet = new Set<string>();
-  for (const p of people) loginSet.add(p.login);
+  const loginSet = new Set<string>(authorizedLogins);
   for (const i of scopedIntents) loginSet.add(i.login);
   for (const u of scopedUnannounced) loginSet.add(ownerOf(u.author));
   for (const it of tenantItems) if (it.ownerLogin) loginSet.add(it.ownerLogin);
   if (project?.lead) loginSet.add(project.lead);
 
-  const nameOf = new Map(people.map((p) => [p.login, p.name]));
+  // Load display names and tenant-scoped actor timestamps only for loginSet.
+  const nameOf = new Map<string, string>();
+  const tenantActorsByLogin = new Map<
+    string,
+    Array<{ agent: string; lastSeenAt: number }>
+  >();
+  for (const login of loginSet) {
+    const person =
+      peopleByLogin.get(login) ??
+      (await ctx.db
+        .query("people")
+        .withIndex("by_login", (q) => q.eq("login", login))
+        .first());
+    if (person) nameOf.set(login, person.name);
+
+    const rawActors = await ctx.db
+      .query("actors")
+      .withIndex("by_login", (q) => q.eq("login", login))
+      .collect();
+    const scopedActors: Array<{ agent: string; lastSeenAt: number }> = [];
+    for (const a of rawActors) {
+      if (a.agent === "web") continue;
+      const seen = a.seenTenants?.find((entry) => entry.tenant === tenant);
+      if (!seen) continue;
+      scopedActors.push({ agent: a.agent, lastSeenAt: seen.lastSeenAt });
+    }
+    tenantActorsByLogin.set(login, scopedActors);
+  }
 
   const peopleViews: ParticipationPersonView[] = [...loginSet]
     .map((login) => {
-      const personActors = actors.filter(
-        (a) => a.login === login && a.agent !== "web",
-      );
+      const personActors = tenantActorsByLogin.get(login) ?? [];
       const personIntents = scopedIntents.filter((i) => i.login === login);
       const liveCount = personIntents.filter((i) => i.state === "live").length;
       const quietCount = personIntents.filter((i) => i.state === "quiet").length;
@@ -851,7 +953,7 @@ export async function showProjectCore(
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", id))
       .first();
-    if (row && (!row.tenant || row.tenant === tenant)) {
+    if (row && row.tenant === tenant) {
       linkedIntents.push({
         intentId: row.intentId,
         repo: row.repo,
@@ -907,7 +1009,7 @@ export async function showProjectCore(
       .query("landings")
       .withIndex("by_landingId", (q) => q.eq("landingId", id))
       .first();
-    if (row) {
+    if (row && row.tenant === tenant) {
       linkedLandings.push({
         landingId: row.landingId,
         repo: row.repo,
@@ -1183,7 +1285,7 @@ export async function upsertProjectCore(
   const repos = normalizeRepos(args.repos);
   const lead = normalizeLead(args.lead);
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   const existing = await ctx.db
     .query("projects")
@@ -1362,7 +1464,7 @@ export async function updateVisionCore(
     };
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   const nextVisionRev = curVisionRev + 1;
   const nextProjectRev = (project.projectRevision ?? 1) + 1;
@@ -1458,7 +1560,7 @@ export async function upsertMilestoneCore(
     milestoneId = await allocateMilestoneId(ctx, tenant, projectSlug);
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   const existing = await ctx.db
     .query("milestones")
@@ -1673,7 +1775,7 @@ export async function createItemCore(
     }
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   const projectItems = all.filter((r) => r.projectId === projectSlug);
   const rank =
@@ -1898,7 +2000,7 @@ export async function changeItemCore(
     }
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   let nextOwnerLogin = item.ownerLogin;
   let nextOwnerActor = item.ownerActor;
@@ -2088,7 +2190,7 @@ export async function claimItemCore(
 
   // Same-actor idempotent replay.
   if (item.ownerActor === args.actor) {
-    await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+    await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
     return {
       ok: true as const,
       status: 200,
@@ -2099,8 +2201,16 @@ export async function claimItemCore(
     };
   }
 
+  // Pending named handoff: allow the named recipient to accept from their
+  // normal authenticated CLI/agent without force, while preserving all other
+  // competing-claim, ownership, version, and dependency guards.
+  const isPendingNamedHandoffForCaller =
+    item.ownerLogin === login &&
+    item.ownerActor === `${login}/handoff` &&
+    item.handoffTo === login;
+
   // Competing actor guard.
-  if (item.ownerActor || item.ownerLogin) {
+  if ((item.ownerActor || item.ownerLogin) && !isPendingNamedHandoffForCaller) {
     if (!args.force) {
       return {
         ok: false as const,
@@ -2133,7 +2243,7 @@ export async function claimItemCore(
     };
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   const nextState: WorkItemState =
     item.state === "backlog" || item.state === "ready"
@@ -2226,7 +2336,7 @@ export async function claimItemCore(
       projectId: item.projectId,
       itemId: item.itemId,
       previousOwner: item.ownerActor,
-      forced: Boolean(args.force && item.ownerActor),
+      forced: Boolean(args.force && item.ownerActor && !isPendingNamedHandoffForCaller),
       claimVersion: updated.claimVersion,
       intentId: startedIntent?.intentId,
     },
@@ -2317,7 +2427,7 @@ export async function releaseItemCore(
     return { ok: false as const, status: 400, error: "invalid_release_state" };
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   await ctx.db.patch(item._id, {
     ownerLogin: undefined,
@@ -2457,7 +2567,7 @@ export async function handoffItemCore(
     return { ok: false as const, status: 400, error: "invalid_state" };
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   await ctx.db.patch(item._id, {
     ownerLogin: targetLogin,
@@ -2933,7 +3043,7 @@ export async function syncProjectCore(
     };
   }
 
-  await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+  await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
   // 1. Upsert project
   const repos = normalizeRepos([
@@ -3225,7 +3335,7 @@ export async function attachActivityToWorkItem(
     .withIndex("by_itemId", (q) => q.eq("itemId", args.workItemId))
     .first();
   if (!item) return;
-  if (args.tenant && item.tenant !== args.tenant.trim().toLowerCase()) return;
+  if (!args.tenant || item.tenant !== args.tenant.trim().toLowerCase()) return;
 
   const nextIntents = args.intentId
     ? normalizeIdList([...item.linkedIntentIds, args.intentId])
