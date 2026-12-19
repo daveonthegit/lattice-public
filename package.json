@@ -13,6 +13,7 @@
     "test:watch": "vitest",
     "test:cli": "bash tests/cli/run.sh",
     "test:browser": "node tests/dialog.browser.mjs",
+    "contract:check": "node scripts/contract-compat-check.mjs",
     "prepub:check": "node scripts/prepub-check.mjs",
     "web:dev": "vite --config web/vite.config.ts",
     "web:build": "vite build --config web/vite.config.ts",

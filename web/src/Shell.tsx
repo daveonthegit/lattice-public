@@ -10,6 +10,8 @@ import { Icon, Kbd, Mark } from "./ui";
 
 const TITLES: Array<[RegExp, string]> = [
   [/^\/$/, "Now"],
+  [/^\/projects\/.+/, "Project"],
+  [/^\/projects/, "Projects"],
   [/^\/asks/, "Asks"],
   [/^\/i\//, "Intent"],
   [/^\/people\//, "Person"],
@@ -92,9 +94,20 @@ export function Shell({
             <Icon name="magnifer" size="sm" />Search or jump to<kbd>⌘</kbd><kbd>K</kbd>
           </button>
           <NavLink className="it" to="/" end><Icon name="widget-4" />Now<span className="n">{s ? `${s.liveCount} live` : ""}</span></NavLink>
+          <NavLink className="it" to="/projects"><Icon name="checklist-minimalistic" />Projects{s && s.projectCount > 0 ? <span className="n">{s.projectCount}</span> : null}</NavLink>
           <NavLink className="it" to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="n hot">{s.asksForYou}</span> : null}</NavLink>
           <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Coverage{s ? <span className="n">{s.unannounced}</span> : null}</NavLink>
           <NavLink className="it" to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
+          {s && s.projects.length > 0 && (
+            <>
+              <div className="lbl">Projects</div>
+              {s.projects.map((p) => (
+                <NavLink key={p.projectId} className="it" to={`/projects/${p.projectId}`}>
+                  <Icon name="checklist-minimalistic" size="sm" />{p.name}<span className="n">{p.open}</span>
+                </NavLink>
+              ))}
+            </>
+          )}
           <div className="lbl">People</div>
           {s?.people.map((p) => (
             <NavLink key={p.login} className="it" to={`/people/${p.login}`}>
@@ -131,9 +144,10 @@ export function Shell({
       </div>
       <nav className="tabbar" aria-label="Main">
         <NavLink to="/" end><Icon name="widget-4" />Now</NavLink>
+        <NavLink to="/projects"><Icon name="checklist-minimalistic" />Projects</NavLink>
         <NavLink to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="count ask">{s.asksForYou}</span> : null}</NavLink>
-        <NavLink to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
         <NavLink to="/unannounced"><Icon name="git-branch" />Coverage{s && s.unannounced > 0 ? <span className="count">{s.unannounced}</span> : null}</NavLink>
+        <NavLink to="/knowledge"><Icon name="notebook" />Docs</NavLink>
       </nav>
       {account && (
         <Dialog label="Account" onClose={() => setAccount(false)}>
@@ -242,7 +256,11 @@ function Palette({
   onClose, shell, onPost,
 }: {
   onClose: () => void;
-  shell: ({ people: Array<{ login: string; name: string }>; repos: Array<{ name: string }> }) | null;
+  shell: ({
+    people: Array<{ login: string; name: string }>;
+    repos: Array<{ name: string }>;
+    projects?: Array<{ projectId: string; name: string }>;
+  }) | null;
   onPost: () => void;
 }) {
   const nav = useNavigate();
@@ -256,6 +274,7 @@ function Palette({
   const items = useMemo(() => {
     const base: Array<{ label: string; icon: string; go: () => void }> = [
       { label: "Now", icon: "widget-4", go: () => nav("/") },
+      { label: "Projects · Backlogs & roadmaps", icon: "checklist-minimalistic", go: () => nav("/projects") },
       { label: "Asks", icon: "inbox", go: () => nav("/asks") },
       { label: "New ask", icon: "chat-round-dots", go: () => nav("/asks?new=1") },
       { label: "Post an intent", icon: "add-circle", go: onPost },
@@ -263,6 +282,7 @@ function Palette({
       { label: "Start here · Project guides", icon: "checklist-minimalistic", go: () => nav("/knowledge") },
       { label: "Knowledge", icon: "notebook", go: () => nav("/knowledge") },
       { label: "Now, as agent text", icon: "code-square", go: () => nav("/text") },
+      ...(shell?.projects?.map((p) => ({ label: `Project: ${p.name}`, icon: "checklist-minimalistic", go: () => nav(`/projects/${p.projectId}`) })) ?? []),
       ...(shell?.people.map((p) => ({ label: `Person: ${p.name}`, icon: "chat-round-line", go: () => nav(`/people/${p.login}`) })) ?? []),
       ...(shell?.repos.map((r) => ({ label: `Repo: ${r.name}`, icon: "folder-code", go: () => nav(`/repos/${r.name}`) })) ?? []),
     ];

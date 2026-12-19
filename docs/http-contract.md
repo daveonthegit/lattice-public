@@ -113,6 +113,7 @@ Creates a live intent, or refreshes an existing active (`live`/`quiet`) intent f
 - `files` (string[], optional; merged with existing files on refresh)
 - `prUrl` (string, optional)
 - `task` (string, optional)
+- `workItemId` (string, optional; attaches this intent to a durable project work item)
 - `source` (`"cli" | "hook" | "steward" | "github"`, optional; defaults to `"cli"`)
 - `intentId` (string, optional; explicitly updates an existing active intent)
 
@@ -275,7 +276,7 @@ Records a landing and closes the matching intent (explicit `intentId`, or a matc
 }
 ```
 - `repo`, `prUrl`, `whatExists` (strings, required)
-- `intentId`, `mergedSha`, `files`, `auto` (optional)
+- `intentId`, `workItemId`, `mergedSha`, `files`, `auto` (optional; when `workItemId` is supplied or inherited from the closed intent, the landing and PR URL are attached to that project work item)
 
 **Response (`200`):**
 ```json
@@ -351,6 +352,12 @@ Index of the instance repo's `knowledge/` Markdown. Git holds the text; the inde
 - `GET /api/know/show?path=<page>[&format=json]`: `path` is relative to `knowledge/` (a leading `knowledge/`, a missing `.md`, or a unique short name are accepted). `404 not_found`; `409 ambiguous` with `matches`.
 - `POST /api/know/add` `{path, body, title?, kind?, from?[], overwrite?}`: the server commits the page to the instance repo as the GitHub App; the commit message is `knowledge: add knowledge/<path> (by <actor>)` (`update` with `overwrite`). `201`/`200` `{ok, path, commit, message}`. Errors: `400` (`bad_path`, `bad_kind`, `body_required`), `409 exists` (without `overwrite`) or `conflict`, `413 too_large` (100 KB), `502` (GitHub), `503` (`instance_not_configured`, `app_not_configured`).
 - `GET /api/know/lint[?format=json]`: `{report:{pages,links,broken[],orphans[],staleIndex[],outside}, indexedSha}`. The CLI exits 1 only when `broken` is not empty.
+
+---
+
+### Projects, Backlogs, Roadmaps & Participation (`lattice project`, `lattice item`)
+
+Durable cross-repo projects, ordered roadmap milestones, prioritized work items, atomic concurrent-safe claiming, portable `lattice-project/1` sync/export, participation coverage, and onboarding live under `/api/projects*`. See [docs/project-agent-contract.md](project-agent-contract.md) for the full schema, concurrency, permission, and CLI contract.
 
 ---
 

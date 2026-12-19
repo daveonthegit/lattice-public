@@ -7,6 +7,7 @@ import {
   deactivateOverlapsForIntent,
   ensurePersonAndActor,
 } from "./lib/dbHelpers";
+import { attachActivityToWorkItem } from "./projects";
 import {
   normalizeFilePath,
   normalizeLogin,
@@ -22,6 +23,8 @@ export const recordLanding = internalMutation({
     prUrl: v.string(),
     whatExists: v.string(),
     intentId: v.optional(v.string()),
+    workItemId: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     mergedSha: v.optional(v.string()),
     files: v.optional(v.array(v.string())),
     auto: v.optional(v.boolean()),
@@ -86,6 +89,9 @@ export const recordLanding = internalMutation({
     }
 
     const landingId = await allocateLandingId(ctx);
+    const workItemId =
+      (args.workItemId ? sanitizeOneLine(args.workItemId, 40) : undefined) ??
+      targetIntent?.workItemId;
     const docId = await ctx.db.insert("landings", {
       landingId,
       actor: args.actor,
@@ -95,12 +101,23 @@ export const recordLanding = internalMutation({
       mergedSha,
       whatExists,
       intentId: closedIntentId ?? args.intentId,
+      workItemId,
       files,
       auto,
       landedAt: now,
     });
 
     const landing = (await ctx.db.get(docId))!;
+    if (workItemId) {
+      await attachActivityToWorkItem(ctx, {
+        workItemId,
+        tenant: args.tenant ?? targetIntent?.tenant,
+        landingId,
+        prUrl,
+        actor: args.actor,
+        now,
+      });
+    }
     await appendEvent(ctx, {
       at: now,
       actor: args.actor,

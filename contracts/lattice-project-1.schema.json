@@ -1,0 +1,376 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://lattice.example.com/contracts/lattice-project-1.schema.json",
+  "title": "Lattice Project & Backlog Contract (lattice-project/1)",
+  "description": "Portable versioned contract for shared project vision, cross-repo backlogs, roadmap milestones, atomic claiming, handoffs, participation visibility, and capability discovery.",
+  "type": "object",
+  "$defs": {
+    "ContractVersion": {
+      "type": "string",
+      "const": "lattice-project/1"
+    },
+    "Slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+    },
+    "WorkItemId": {
+      "type": "string",
+      "pattern": "^w[0-9a-hjkmnpqrstvwxyz]{4}$"
+    },
+    "IsoDate": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+    },
+    "ProjectStatus": {
+      "type": "string",
+      "enum": ["active", "paused", "done", "archived"]
+    },
+    "MilestoneStatus": {
+      "type": "string",
+      "enum": ["planned", "active", "done", "dropped"]
+    },
+    "WorkItemState": {
+      "type": "string",
+      "enum": ["backlog", "ready", "in_progress", "blocked", "in_review", "done", "dropped"]
+    },
+    "Size": {
+      "type": "string",
+      "enum": ["S", "M", "L"]
+    },
+    "Priority": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0, "maximum": 3 },
+        { "type": "string", "pattern": "^[Pp]?[0-3]$" }
+      ]
+    },
+    "ParticipationStatus": {
+      "type": "string",
+      "enum": [
+        "active_in_lattice",
+        "unannounced_work",
+        "no_recent_signal",
+        "never_seen_in_lattice"
+      ]
+    },
+    "ProjectVision": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "summary": { "type": "string", "maxLength": 280 },
+        "purpose": { "type": "string", "maxLength": 2000 },
+        "audience": { "type": "string", "maxLength": 1000 },
+        "goals": { "type": "array", "items": { "type": "string", "maxLength": 240 }, "maxItems": 20 },
+        "principles": { "type": "array", "items": { "type": "string", "maxLength": 240 }, "maxItems": 20 },
+        "nonGoals": { "type": "array", "items": { "type": "string", "maxLength": 240 }, "maxItems": 20 },
+        "successMeasures": { "type": "array", "items": { "type": "string", "maxLength": 240 }, "maxItems": 20 }
+      }
+    },
+    "CapabilitiesResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "contract", "supportedContracts", "schemaRevision", "capabilities", "endpoints", "enums"],
+      "properties": {
+        "ok": { "const": true },
+        "contract": { "$ref": "#/$defs/ContractVersion" },
+        "supportedContracts": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "schemaRevision": { "type": "string" },
+        "tenant": { "type": "string" },
+        "actor": { "type": "string" },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vision",
+            "visionRevisionProtection",
+            "strictUnknownFields",
+            "optimisticConcurrency",
+            "atomicClaim",
+            "handoff",
+            "portableSync",
+            "participation",
+            "onboarding"
+          ],
+          "properties": {
+            "vision": { "type": "boolean" },
+            "visionRevisionProtection": { "type": "boolean" },
+            "strictUnknownFields": { "type": "boolean" },
+            "optimisticConcurrency": { "type": "boolean" },
+            "atomicClaim": { "type": "boolean" },
+            "handoff": { "type": "boolean" },
+            "portableSync": { "type": "boolean" },
+            "participation": { "type": "boolean" },
+            "onboarding": { "type": "boolean" }
+          }
+        },
+        "endpoints": { "type": "object", "additionalProperties": { "type": "string" } },
+        "enums": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projectStatus", "milestoneStatus", "itemState", "priority", "participationStatus"],
+          "properties": {
+            "projectStatus": { "type": "array", "items": { "$ref": "#/$defs/ProjectStatus" } },
+            "milestoneStatus": { "type": "array", "items": { "$ref": "#/$defs/MilestoneStatus" } },
+            "itemState": { "type": "array", "items": { "$ref": "#/$defs/WorkItemState" } },
+            "priority": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 3 } },
+            "participationStatus": { "type": "array", "items": { "$ref": "#/$defs/ParticipationStatus" } }
+          }
+        }
+      }
+    },
+    "UpsertProjectRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "name"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/Slug" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "summary": { "type": "string", "maxLength": 4000 },
+        "status": { "$ref": "#/$defs/ProjectStatus" },
+        "repos": { "type": "array", "items": { "type": "string" } },
+        "lead": { "type": "string" },
+        "targetDate": { "$ref": "#/$defs/IsoDate" },
+        "vision": { "$ref": "#/$defs/ProjectVision" },
+        "expectedRevision": { "type": "integer", "minimum": 1 },
+        "expectedVisionRevision": { "type": "integer", "minimum": 0 },
+        "createOnly": { "type": "boolean" }
+      }
+    },
+    "UpdateVisionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "vision"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/Slug" },
+        "vision": { "$ref": "#/$defs/ProjectVision" },
+        "expectedVisionRevision": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "CreateItemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "title"],
+      "properties": {
+        "projectId": { "$ref": "#/$defs/Slug" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 4000 },
+        "repo": { "type": "string" },
+        "milestoneId": { "$ref": "#/$defs/Slug" },
+        "state": { "$ref": "#/$defs/WorkItemState" },
+        "priority": { "$ref": "#/$defs/Priority" },
+        "rank": { "type": "number" },
+        "size": { "$ref": "#/$defs/Size" },
+        "labels": { "type": "array", "items": { "type": "string" } },
+        "dependsOn": { "type": "array", "items": { "type": "string" } },
+        "externalKey": { "type": "string", "maxLength": 120 },
+        "idempotencyKey": { "type": "string", "maxLength": 120 },
+        "externalRef": { "type": "string", "maxLength": 160 },
+        "blockedReason": { "type": "string", "maxLength": 240 },
+        "linkedPrUrls": { "type": "array", "items": { "type": "string" } },
+        "linkedIntentIds": { "type": "array", "items": { "type": "string" } },
+        "linkedAskIds": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "ChangeItemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["itemId"],
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1 },
+        "expectedVersion": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": ["string", "null"] },
+        "repo": { "type": ["string", "null"] },
+        "milestoneId": { "type": ["string", "null"] },
+        "state": { "$ref": "#/$defs/WorkItemState" },
+        "priority": { "$ref": "#/$defs/Priority" },
+        "rank": { "type": "number" },
+        "size": { "oneOf": [{ "$ref": "#/$defs/Size" }, { "type": "null" }] },
+        "labels": { "type": "array", "items": { "type": "string" } },
+        "dependsOn": { "type": "array", "items": { "type": "string" } },
+        "blockedReason": { "type": ["string", "null"] },
+        "completedSummary": { "type": ["string", "null"] },
+        "ownerLogin": { "type": ["string", "null"] },
+        "force": { "type": "boolean" },
+        "addPrUrls": { "type": "array", "items": { "type": "string" } },
+        "addIntentIds": { "type": "array", "items": { "type": "string" } },
+        "addAskIds": { "type": "array", "items": { "type": "string" } },
+        "addLandingIds": { "type": "array", "items": { "type": "string" } },
+        "externalRef": { "type": ["string", "null"] }
+      }
+    },
+    "ClaimItemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["itemId"],
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1 },
+        "expectedVersion": { "type": "integer", "minimum": 1 },
+        "force": { "type": "boolean" },
+        "allowBlocked": { "type": "boolean" },
+        "leaseMinutes": { "type": "integer", "minimum": 1, "maximum": 10080 },
+        "startIntent": { "type": "boolean" },
+        "branch": { "type": "string" },
+        "repo": { "type": "string" }
+      }
+    },
+    "ReleaseItemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["itemId"],
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1 },
+        "nextState": { "type": "string", "enum": ["backlog", "ready", "blocked"] },
+        "blockedReason": { "type": "string", "maxLength": 240 },
+        "expectedVersion": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "HandoffItemRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["itemId", "note"],
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1 },
+        "note": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "to": { "type": ["string", "null"] },
+        "nextState": { "$ref": "#/$defs/WorkItemState" },
+        "blockedReason": { "type": "string", "maxLength": 240 },
+        "expectedVersion": { "type": "integer", "minimum": 1 },
+        "force": { "type": "boolean" },
+        "addPrUrls": { "type": "array", "items": { "type": "string" } },
+        "addIntentIds": { "type": "array", "items": { "type": "string" } },
+        "addAskIds": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "SyncProjectPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schemaVersion", "project"],
+      "properties": {
+        "schemaVersion": { "$ref": "#/$defs/ContractVersion" },
+        "dryRun": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["upsert", "create_only"] },
+        "forceOwners": { "type": "boolean" },
+        "expectedRevision": { "type": "integer", "minimum": 1 },
+        "expectedVisionRevision": { "type": "integer", "minimum": 0 },
+        "project": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["projectId", "name"],
+          "properties": {
+            "projectId": { "$ref": "#/$defs/Slug" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "summary": { "type": "string", "maxLength": 4000 },
+            "status": { "$ref": "#/$defs/ProjectStatus" },
+            "repos": { "type": "array", "items": { "type": "string" } },
+            "lead": { "type": "string" },
+            "targetDate": { "$ref": "#/$defs/IsoDate" },
+            "vision": { "$ref": "#/$defs/ProjectVision" }
+          }
+        },
+        "milestones": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["milestoneId", "title"],
+            "properties": {
+              "milestoneId": { "$ref": "#/$defs/Slug" },
+              "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+              "summary": { "type": "string", "maxLength": 4000 },
+              "status": { "$ref": "#/$defs/MilestoneStatus" },
+              "order": { "type": "number" },
+              "targetDate": { "$ref": "#/$defs/IsoDate" }
+            }
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["title"],
+            "properties": {
+              "itemId": { "type": "string" },
+              "externalKey": { "type": "string", "maxLength": 120 },
+              "externalRef": { "type": "string", "maxLength": 160 },
+              "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "description": { "type": "string", "maxLength": 4000 },
+              "repo": { "type": "string" },
+              "milestoneId": { "$ref": "#/$defs/Slug" },
+              "state": { "$ref": "#/$defs/WorkItemState" },
+              "priority": { "$ref": "#/$defs/Priority" },
+              "rank": { "type": "number" },
+              "size": { "$ref": "#/$defs/Size" },
+              "labels": { "type": "array", "items": { "type": "string" } },
+              "dependsOn": { "type": "array", "items": { "type": "string" } },
+              "ownerLogin": { "type": "string" },
+              "blockedReason": { "type": "string", "maxLength": 240 },
+              "completedSummary": { "type": "string", "maxLength": 240 },
+              "handoffNote": { "type": "string", "maxLength": 400 },
+              "linkedPrUrls": { "type": "array", "items": { "type": "string" } },
+              "linkedIntentIds": { "type": "array", "items": { "type": "string" } },
+              "linkedAskIds": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "required": ["ok", "error"],
+      "properties": {
+        "ok": { "const": false },
+        "error": {
+          "type": "string",
+          "enum": [
+            "unauthorized",
+            "tenant_required",
+            "tenant_mismatch",
+            "invalid_json",
+            "unsupported_fields",
+            "unsupported_schema_version",
+            "project_id_and_name_required",
+            "project_id_and_vision_required",
+            "project_id_and_title_required",
+            "project_required",
+            "item_id_required",
+            "item_id_and_note_required",
+            "invalid_project_id",
+            "invalid_milestone_id",
+            "invalid_status",
+            "invalid_state",
+            "invalid_release_state",
+            "invalid_priority",
+            "invalid_size",
+            "invalid_target_date",
+            "invalid_mode",
+            "name_required",
+            "title_required",
+            "note_required",
+            "not_found",
+            "project_not_found",
+            "milestone_not_found",
+            "dependency_not_found",
+            "dependency_cycle",
+            "already_exists",
+            "already_claimed",
+            "version_conflict",
+            "revision_conflict",
+            "vision_revision_conflict",
+            "unmet_dependencies",
+            "item_closed",
+            "not_owner",
+            "expected_version_required_for_force"
+          ]
+        },
+        "unsupportedFields": { "type": "array", "items": { "type": "string" } },
+        "ownerLogin": { "type": "string" },
+        "ownerActor": { "type": "string" },
+        "claimVersion": { "type": "integer" },
+        "projectRevision": { "type": "integer" },
+        "visionRevision": { "type": "integer" },
+        "unmetDependencies": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

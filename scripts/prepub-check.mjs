@@ -26,6 +26,7 @@ const ALLOWED_EXACT_HOSTS = new Set([
   "convex.dev",
   "creativecommons.org",
   "www.w3.org",
+  "json-schema.org",
   "www.figma.com",
   "registry.npmjs.org",
   "developers.cloudflare.com",

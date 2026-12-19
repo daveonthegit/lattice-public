@@ -22,7 +22,32 @@ import {
   sanitizeOneLine,
 } from "./lib/sanitize";
 import { resolveSession, type SessionState } from "./lib/session";
-import { intentSizeValidator } from "./schema";
+import {
+  changeItemCore,
+  claimItemCore,
+  createItemCore,
+  defaultWebTenant,
+  exportProjectCore,
+  handoffItemCore,
+  listItemsCore,
+  listProjectsCore,
+  onboardingCore,
+  participationCore,
+  releaseItemCore,
+  showProjectCore,
+  syncProjectCore,
+  updateVisionCore,
+  upsertMilestoneCore,
+  upsertProjectCore,
+  type SyncPayloadInput,
+} from "./projects";
+import {
+  intentSizeValidator,
+  milestoneStatusValidator,
+  projectStatusValidator,
+  projectVisionValidator,
+  workItemStateValidator,
+} from "./schema";
 
 type Viewer = Extract<SessionState, { state: "ok" }>;
 
@@ -348,6 +373,15 @@ export const shell = query({
     for (const l of landings) if (!repos.has(l.repo)) repos.set(l.repo, 0);
     for (const i of intents) if (!repos.has(i.repo)) repos.set(i.repo, 0);
 
+    const tenant = defaultWebTenant();
+    const projectsData = await listProjectsCore(ctx, { tenant });
+    for (const p of projectsData.projects) {
+      for (const r of p.repos) if (!repos.has(r)) repos.set(r, 0);
+    }
+    const activeProjects = projectsData.projects.filter(
+      (p) => p.status === "active" || p.status === "paused",
+    );
+
     return {
       ok: true as const,
       org: org(),
@@ -355,6 +389,14 @@ export const shell = query({
       liveCount: live.length,
       asksForYou: forYou.length,
       unannounced: unannounced.length,
+      projectCount: activeProjects.length,
+      projects: activeProjects.slice(0, 8).map((p) => ({
+        projectId: p.projectId,
+        name: p.name,
+        status: p.status,
+        open: p.counts.total - p.counts.done - p.counts.dropped,
+        blocked: p.counts.blocked,
+      })),
       people: people
         .map((p) => ({
           login: p.login,
@@ -745,9 +787,21 @@ export const repo = query({
         overlapPairs.add([i.intentId, o.otherIntentId].sort().join("::"));
       }
     }
+    const tenant = defaultWebTenant();
+    const repoProjects = (await listProjectsCore(ctx, { tenant, repo })).projects;
+    const repoItems = (
+      await listItemsCore(ctx, {
+        tenant,
+        viewerLogin: s.login,
+        repo,
+      })
+    ).items;
+
     const known =
       intents.length > 0 ||
       landings.length > 0 ||
+      repoProjects.length > 0 ||
+      repoItems.length > 0 ||
       (await ctx.db
         .query("gh_activity")
         .withIndex("by_repo", (q) => q.eq("repo", repo))
@@ -767,6 +821,8 @@ export const repo = query({
       overlaps: overlapPairs.size,
       landings,
       asks,
+      projects: repoProjects,
+      workItems: repoItems,
     };
   },
 });
@@ -825,6 +881,10 @@ export const unannounced = query({
     const ignoredThisWeek = all.filter(
       (r) => r.ignored && r.matchedIntentId === undefined && at - r.firstSeenAt < 7 * DAY_MS,
     ).length;
+    const participation = await participationCore(ctx, {
+      tenant: defaultWebTenant(),
+      now: at,
+    });
     return {
       ok: true as const,
       org: org(),
@@ -833,6 +893,7 @@ export const unannounced = query({
       rows,
       ignoredThisWeek,
       names: Object.fromEntries(people.map((p) => [p.login, p.name])),
+      participation,
     };
   },
 });
@@ -850,7 +911,16 @@ export const search = query({
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const q = args.q.trim().toLowerCase().slice(0, 80);
     if (q.length < 2) {
-      return { ok: true as const, q, landings: [], intents: [], asks: [], knowledge: [] };
+      return {
+        ok: true as const,
+        q,
+        landings: [],
+        intents: [],
+        asks: [],
+        knowledge: [],
+        projects: [],
+        workItems: [],
+      };
     }
     const hit = (text: string) => text.toLowerCase().includes(q);
     const landings = (
@@ -867,6 +937,31 @@ export const search = query({
       .slice(0, 6)
       .map((a) => toAskView(a, s.login));
     const kn = await searchCore(ctx, { q, limit: 8 });
+    const tenant = defaultWebTenant();
+    const projectList = (await listProjectsCore(ctx, { tenant })).projects
+      .filter(
+        (p) =>
+          hit(p.name) ||
+          hit(p.projectId) ||
+          (p.summary && hit(p.summary)) ||
+          p.repos.some(hit),
+      )
+      .slice(0, 6);
+    const workItems = (
+      await listItemsCore(ctx, {
+        tenant,
+        viewerLogin: s.login,
+        includeClosed: true,
+      })
+    ).items
+      .filter(
+        (it) =>
+          hit(it.title) ||
+          hit(it.itemId) ||
+          (it.repo && hit(it.repo)) ||
+          it.labels.some(hit),
+      )
+      .slice(0, 8);
     return {
       ok: true as const,
       q,
@@ -874,6 +969,8 @@ export const search = query({
       intents,
       asks,
       knowledge: kn.hits,
+      projects: projectList,
+      workItems,
     };
   },
 });
@@ -1169,5 +1266,350 @@ export const writeLanding = mutation({
       payload: { landingId: row.landingId, repo: row.repo, edited: true },
     });
     return { ok: true as const };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Projects, Backlogs, Milestones & Participation (Web UI, session-gated)
+// ---------------------------------------------------------------------------
+
+export const projectsList = query({
+  args: {
+    session: v.string(),
+    status: v.optional(v.string()),
+    repo: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = defaultWebTenant();
+    const list = await listProjectsCore(ctx, {
+      tenant,
+      status: args.status,
+      repo: args.repo,
+    });
+    const participation = await participationCore(ctx, { tenant });
+    const onboarding = await onboardingCore(ctx, {
+      tenant,
+      actor: `${s.login}/web`,
+    });
+    const people = await ctx.db.query("people").collect();
+    return {
+      ok: true as const,
+      org: org(),
+      at: Date.now(),
+      viewer: s.login,
+      ...list,
+      participation,
+      onboarding,
+      people: people.map((p) => ({ login: p.login, name: p.name })),
+    };
+  },
+});
+
+export const projectDetail = query({
+  args: { session: v.string(), projectId: v.string() },
+  handler: async (ctx, args) => {
+    const s = await resolveSession(ctx, args.session);
+    if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = defaultWebTenant();
+    const detail = await showProjectCore(ctx, {
+      tenant,
+      projectId: args.projectId,
+      viewerLogin: s.login,
+    });
+    if (!detail) return { ok: false as const, error: "not_found" as const };
+    const onboarding = await onboardingCore(ctx, {
+      tenant,
+      actor: `${s.login}/web`,
+      projectId: detail.project.projectId,
+    });
+    const exported = await exportProjectCore(ctx, {
+      tenant,
+      projectId: detail.project.projectId,
+    });
+    const people = await ctx.db.query("people").collect();
+    return {
+      ok: true as const,
+      org: org(),
+      viewer: s.login,
+      ...detail,
+      onboarding,
+      exported,
+      people: people.map((p) => ({ login: p.login, name: p.name })),
+    };
+  },
+});
+
+export const saveProject = mutation({
+  args: {
+    session: v.string(),
+    projectId: v.string(),
+    name: v.string(),
+    summary: v.optional(v.string()),
+    status: v.optional(projectStatusValidator),
+    repos: v.optional(v.array(v.string())),
+    lead: v.optional(v.string()),
+    targetDate: v.optional(v.string()),
+    vision: v.optional(projectVisionValidator),
+    expectedRevision: v.optional(v.number()),
+    expectedVisionRevision: v.optional(v.number()),
+    createOnly: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return upsertProjectCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      projectId: args.projectId,
+      name: args.name,
+      summary: args.summary,
+      status: args.status,
+      repos: args.repos,
+      lead: args.lead,
+      targetDate: args.targetDate,
+      vision: args.vision,
+      expectedRevision: args.expectedRevision,
+      expectedVisionRevision: args.expectedVisionRevision,
+      createOnly: args.createOnly,
+    });
+  },
+});
+
+export const updateProjectVision = mutation({
+  args: {
+    session: v.string(),
+    projectId: v.string(),
+    vision: projectVisionValidator,
+    expectedVisionRevision: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return updateVisionCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      projectId: args.projectId,
+      vision: args.vision,
+      expectedVisionRevision: args.expectedVisionRevision,
+    });
+  },
+});
+
+export const saveMilestone = mutation({
+  args: {
+    session: v.string(),
+    projectId: v.string(),
+    milestoneId: v.optional(v.string()),
+    title: v.string(),
+    summary: v.optional(v.string()),
+    status: v.optional(milestoneStatusValidator),
+    order: v.optional(v.number()),
+    targetDate: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return upsertMilestoneCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      projectId: args.projectId,
+      milestoneId: args.milestoneId,
+      title: args.title,
+      summary: args.summary,
+      status: args.status,
+      order: args.order,
+      targetDate: args.targetDate,
+    });
+  },
+});
+
+export const createWorkItem = mutation({
+  args: {
+    session: v.string(),
+    projectId: v.string(),
+    title: v.string(),
+    description: v.optional(v.string()),
+    repo: v.optional(v.string()),
+    milestoneId: v.optional(v.string()),
+    state: v.optional(workItemStateValidator),
+    priority: v.optional(v.number()),
+    size: v.optional(intentSizeValidator),
+    labels: v.optional(v.array(v.string())),
+    dependsOn: v.optional(v.array(v.string())),
+    blockedReason: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return createItemCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      projectId: args.projectId,
+      title: args.title,
+      description: args.description,
+      repo: args.repo,
+      milestoneId: args.milestoneId,
+      state: args.state,
+      priority: args.priority,
+      size: args.size,
+      labels: args.labels,
+      dependsOn: args.dependsOn,
+      blockedReason: args.blockedReason,
+    });
+  },
+});
+
+export const updateWorkItem = mutation({
+  args: {
+    session: v.string(),
+    itemId: v.string(),
+    expectedVersion: v.optional(v.number()),
+    title: v.optional(v.string()),
+    description: v.optional(v.union(v.string(), v.null())),
+    repo: v.optional(v.union(v.string(), v.null())),
+    milestoneId: v.optional(v.union(v.string(), v.null())),
+    state: v.optional(workItemStateValidator),
+    priority: v.optional(v.number()),
+    rank: v.optional(v.number()),
+    size: v.optional(v.union(intentSizeValidator, v.null())),
+    labels: v.optional(v.array(v.string())),
+    dependsOn: v.optional(v.array(v.string())),
+    blockedReason: v.optional(v.union(v.string(), v.null())),
+    completedSummary: v.optional(v.union(v.string(), v.null())),
+    ownerLogin: v.optional(v.union(v.string(), v.null())),
+    force: v.optional(v.boolean()),
+    addPrUrls: v.optional(v.array(v.string())),
+    addIntentIds: v.optional(v.array(v.string())),
+    addAskIds: v.optional(v.array(v.string())),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return changeItemCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      itemId: args.itemId,
+      expectedVersion: args.expectedVersion,
+      title: args.title,
+      description: args.description,
+      repo: args.repo,
+      milestoneId: args.milestoneId,
+      state: args.state,
+      priority: args.priority,
+      rank: args.rank,
+      size: args.size,
+      labels: args.labels,
+      dependsOn: args.dependsOn,
+      blockedReason: args.blockedReason,
+      completedSummary: args.completedSummary,
+      ownerLogin: args.ownerLogin,
+      force: args.force,
+      addPrUrls: args.addPrUrls,
+      addIntentIds: args.addIntentIds,
+      addAskIds: args.addAskIds,
+    });
+  },
+});
+
+export const claimWorkItem = mutation({
+  args: {
+    session: v.string(),
+    itemId: v.string(),
+    expectedVersion: v.optional(v.number()),
+    force: v.optional(v.boolean()),
+    allowBlocked: v.optional(v.boolean()),
+    startIntent: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return claimItemCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      itemId: args.itemId,
+      expectedVersion: args.expectedVersion,
+      force: args.force,
+      allowBlocked: args.allowBlocked,
+      startIntent: args.startIntent,
+    });
+  },
+});
+
+export const releaseWorkItem = mutation({
+  args: {
+    session: v.string(),
+    itemId: v.string(),
+    nextState: v.optional(workItemStateValidator),
+    blockedReason: v.optional(v.string()),
+    expectedVersion: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return releaseItemCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      itemId: args.itemId,
+      nextState: args.nextState,
+      blockedReason: args.blockedReason,
+      expectedVersion: args.expectedVersion,
+    });
+  },
+});
+
+export const handoffWorkItem = mutation({
+  args: {
+    session: v.string(),
+    itemId: v.string(),
+    note: v.string(),
+    to: v.optional(v.union(v.string(), v.null())),
+    nextState: v.optional(workItemStateValidator),
+    blockedReason: v.optional(v.string()),
+    expectedVersion: v.optional(v.number()),
+    force: v.optional(v.boolean()),
+    addPrUrls: v.optional(v.array(v.string())),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return handoffItemCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      itemId: args.itemId,
+      note: args.note,
+      to: args.to,
+      nextState: args.nextState,
+      blockedReason: args.blockedReason,
+      expectedVersion: args.expectedVersion,
+      force: args.force,
+      addPrUrls: args.addPrUrls,
+    });
+  },
+});
+
+export const importProject = mutation({
+  args: {
+    session: v.string(),
+    payload: v.any(),
+  },
+  handler: async (ctx, args) => {
+    const me = await requireViewer(ctx, args.session);
+    if (!me) return NOT_SIGNED_IN;
+    return syncProjectCore(ctx, {
+      tenant: defaultWebTenant(),
+      actor: `${me.login}/web`,
+      login: me.login,
+      payload: args.payload as SyncPayloadInput,
+    });
   },
 });

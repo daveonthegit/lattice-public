@@ -19,6 +19,7 @@ import {
   normalizeRepo,
   sanitizeOneLine,
 } from "./lib/sanitize";
+import { attachActivityToWorkItem } from "./projects";
 import { intentSizeValidator, intentSourceValidator } from "./schema";
 
 function dedupeStrings(items: string[]): string[] {
@@ -37,6 +38,7 @@ export const postIntent = internalMutation({
     files: v.optional(v.array(v.string())),
     prUrl: v.optional(v.string()),
     task: v.optional(v.string()),
+    workItemId: v.optional(v.string()),
     source: v.optional(intentSourceValidator),
     intentId: v.optional(v.string()),
     tenant: v.optional(v.string()),
@@ -56,6 +58,9 @@ export const postIntent = internalMutation({
     const branch = args.branch ? sanitizeOneLine(args.branch, 120) : undefined;
     const prUrl = args.prUrl ? sanitizeOneLine(args.prUrl, 200) : undefined;
     const task = args.task ? sanitizeOneLine(args.task, 80) : undefined;
+    const workItemId = args.workItemId
+      ? sanitizeOneLine(args.workItemId, 40)
+      : undefined;
     const areas = dedupeStrings((args.areas ?? []).map(normalizeArea));
     const files = dedupeStrings((args.files ?? []).map(normalizeFilePath));
 
@@ -137,6 +142,7 @@ export const postIntent = internalMutation({
         prUrl: prUrl ?? existing.prUrl,
         // A steward row keeps its task key and source through any refresh.
         task: existing.source === "steward" ? existing.task : (task ?? existing.task),
+        workItemId: workItemId ?? existing.workItemId,
         source: existing.source === "steward" ? "steward" : source,
         state: "live",
         touchedAt: now,
@@ -165,6 +171,16 @@ export const postIntent = internalMutation({
       });
 
       const overlaps = await recomputeOverlapsForIntent(ctx, updated, now);
+      if (updated.workItemId) {
+        await attachActivityToWorkItem(ctx, {
+          workItemId: updated.workItemId,
+          tenant,
+          intentId: updated.intentId,
+          prUrl: updated.prUrl,
+          actor: args.actor,
+          now,
+        });
+      }
       return { intent: updated, overlaps, created: false };
     }
 
@@ -181,6 +197,7 @@ export const postIntent = internalMutation({
       files,
       prUrl,
       task,
+      workItemId,
       tenant,
       source,
       state: "live",
@@ -211,6 +228,16 @@ export const postIntent = internalMutation({
     });
 
     const overlaps = await recomputeOverlapsForIntent(ctx, createdDoc, now);
+    if (workItemId) {
+      await attachActivityToWorkItem(ctx, {
+        workItemId,
+        tenant,
+        intentId,
+        prUrl,
+        actor: args.actor,
+        now,
+      });
+    }
     return { intent: createdDoc, overlaps, created: true };
   },
 });
