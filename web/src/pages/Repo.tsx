@@ -6,6 +6,7 @@ import { ProjectGuide } from "../ProjectGuide";
 import { useApp } from "../ctx";
 import { agoLong, plural } from "../format";
 import { Crumbs, Icon, IntentRow, LandingRow, Loading, SectionHead } from "../ui";
+import "./projects.css";
 
 export function RepoPage() {
   const { repo = "" } = useParams();
@@ -40,6 +41,42 @@ export function RepoPage() {
       </div>
 
       <ProjectGuide repo={data.repo} />
+      {((data.projects && data.projects.length > 0) || (data.workItems && data.workItems.length > 0)) && (
+        <section className="section card" aria-labelledby="h-repo-projects">
+          <h3>
+            <Icon name="checklist-minimalistic" />
+            <span id="h-repo-projects">Projects &amp; backlog for {data.repo}</span>
+            <Link className="sub lnk" to="/projects">All projects</Link>
+          </h3>
+          {data.projects && data.projects.length > 0 && (
+            <div className="proj-repos" style={{ marginBottom: 10 }}>
+              {data.projects.map((p) => (
+                <Link key={p.projectId} className="repo-pill" to={`/projects/${p.projectId}`}>
+                  <Icon name="checklist-minimalistic" size="sm" />
+                  {p.name} ({p.counts.claimable} claimable)
+                </Link>
+              ))}
+            </div>
+          )}
+          {data.workItems && data.workItems.length > 0 && (
+            <div className="backlog-list">
+              {data.workItems.slice(0, 8).map((it) => (
+                <Link key={it.itemId} className="mini" to={`/projects/${it.projectId}`}>
+                  <span className={`pill p${it.priority}`}>{it.priorityLabel}</span>
+                  <span>
+                    <span className="w">{it.title}</span>
+                    <br />
+                    <span className="m nowrap">
+                      {it.itemId} · {it.projectId} · {it.state} · {it.ownerActor ?? it.ownerLogin ?? "unassigned"}
+                    </span>
+                  </span>
+                  <Icon name="alt-arrow-right" />
+                </Link>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
       <section className="repo-view section" aria-labelledby="h-now">
         <SectionHead><span id="h-now">Reported work</span></SectionHead>
         {intents.length === 0 ? <div className="empty"><h3>No live or quiet intents reported for {data.repo}</h3><p>Live and quiet intents for this repo show here.</p></div> : (

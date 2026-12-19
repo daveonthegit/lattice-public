@@ -19,12 +19,16 @@ usage() {
   cat <<'USAGE'
 usage: lattice <command> [args]
   login --url URL --org ORG       exchange `gh auth token` for a Lattice token
-  post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID]
+  post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID] [--item ID]
   look [--repo R | --all | --me] [--json]
-  land <pr-url> "<what now exists>" [--intent ID]
+  land <pr-url> "<what now exists>" [--intent ID] [--item ID]
   ask <login|@all> "<text>" [--ref ID]
   reply <ask> yes|no|counter "<text>"
   drop <intent>
+  project capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...
+  item list|add|update|claim|release|handoff ...
+  onboard [project] [--json]      actionable onboarding commands for humans & agents
+  doctor [--json]                 check local config, hooks, and server connectivity
   know search <words> [--limit N] [--json]   (kind:decision, in:runbooks filters)
   know show <path> [--json]
   know add <path> [--title T] [--kind K] [--from REF]... [--force] (--file F | - | <text>)
@@ -190,30 +194,32 @@ cmd_login() {
 }
 
 cmd_post() {
-  local what="" size="" areas="" branch="" task="${LATTICE_TASK:-}" source="${LATTICE_SOURCE:-cli}"
+  local what="" size="" areas="" branch="" task="${LATTICE_TASK:-}" item="" source="${LATTICE_SOURCE:-cli}"
   while [ $# -gt 0 ]; do
     case "$1" in
       --size) [ $# -ge 2 ] || die "$1 requires a value"; size="$2"; shift 2;;
       --area|--areas) [ $# -ge 2 ] || die "$1 requires a value"; areas="$2"; shift 2;;
       --branch) [ $# -ge 2 ] || die "$1 requires a value"; branch="$2"; shift 2;;
       --task) [ $# -ge 2 ] || die "$1 requires a value"; task="$2"; shift 2;;
+      --item) [ $# -ge 2 ] || die "$1 requires a value"; item="$2"; shift 2;;
       --) shift; what="$*"; break;;
       -*) die "post: unknown option $1";;
       *) what="${what:+$what }$1"; shift;;
     esac
   done
-  [ -n "$what" ] || die 'post: usage: lattice post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID]'
+  [ -n "$what" ] || die 'post: usage: lattice post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID] [--item ID]'
   [ -z "$size" ] || [[ "$size" =~ ^[SML]$ ]] || die "post: --size must be S, M or L"
   load_config; detect_repo
   [ -n "$REPO" ] || die "post: not in a git repository"
   [ -n "$branch" ] || branch="$(current_branch)"
   local body; body="$(jq -n --arg repo "$REPO" --arg what "$what" --arg size "$size" --arg areas "$areas" \
-    --arg branch "$branch" --arg task "$task" --arg source "$source" '
+    --arg branch "$branch" --arg task "$task" --arg item "$item" --arg source "$source" '
     {repo:$repo,what:$what,source:$source}
     + (if $size!="" then {size:$size} else {} end)
     + (if $areas!="" then {areas:($areas|split(",")|map(gsub("^\\s+|\\s+$";""))|map(select(length>0)))} else {} end)
     + (if $branch!="" then {branch:$branch} else {} end)
-    + (if $task!="" then {task:$task} else {} end)')"
+    + (if $task!="" then {task:$task} else {} end)
+    + (if $item!="" then {workItemId:$item} else {} end)')"
   call_msg POST /api/intents "$body"
 }
 
@@ -245,18 +251,21 @@ cmd_look() {
 }
 
 cmd_land() {
-  local pr="" what="" intent=""
+  local pr="" what="" intent="" item=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --intent) [ $# -ge 2 ] || die "$1 requires a value"; intent="$2"; shift 2;;
+      --item) [ $# -ge 2 ] || die "$1 requires a value"; item="$2"; shift 2;;
       -*) die "land: unknown option $1";;
       *) if [ -z "$pr" ]; then pr="$1"; else what="${what:+$what }$1"; fi; shift;;
     esac
   done
-  [ -n "$pr" ] && [ -n "$what" ] || die 'land: usage: lattice land <pr-url> "<what now exists>" [--intent ID]'
+  [ -n "$pr" ] && [ -n "$what" ] || die 'land: usage: lattice land <pr-url> "<what now exists>" [--intent ID] [--item ID]'
   load_config; detect_repo
-  local body; body="$(jq -n --arg repo "$REPO" --arg pr "$pr" --arg w "$what" --arg i "$intent" \
-    '{repo:$repo,prUrl:$pr,whatExists:$w} + (if $i!="" then {intentId:$i} else {} end)')"
+  local body; body="$(jq -n --arg repo "$REPO" --arg pr "$pr" --arg w "$what" --arg i "$intent" --arg it "$item" \
+    '{repo:$repo,prUrl:$pr,whatExists:$w}
+     + (if $i!="" then {intentId:$i} else {} end)
+     + (if $it!="" then {workItemId:$it} else {} end)')"
   call_msg POST /api/landings "$body"
 }
 
@@ -292,6 +301,617 @@ cmd_drop() {
   [ -n "${1:-}" ] || die "drop: usage: lattice drop <intent>"
   load_config
   call_msg POST /api/intents/drop "$(jq -n --arg i "$1" '{intentId:$i}')"
+}
+
+# ---- projects, backlog items, onboarding & doctor -------------------------
+csv_to_json() {
+  jq -cn --arg s "$1" '($s|split(",")|map(gsub("^\\s+|\\s+$";""))|map(select(length>0)))'
+}
+
+call_out() { # METHOD PATH BODY JSON_FLAG
+  local method="$1" path="$2" body="$3" json="${4:-0}"
+  api "$method" "$path" "$body"
+  if ! http_ok; then
+    if [ "$json" = 1 ]; then
+      cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+      exit 1
+    fi
+    if [ "$HTTP_CODE" = 409 ] && jq -e '.error=="already_claimed"' "$BODY_FILE" >/dev/null 2>&1; then
+      local oa cv
+      oa="$(jq -r '.ownerActor // .ownerLogin // "another actor"' "$BODY_FILE" 2>/dev/null)"
+      cv="$(jq -r '.claimVersion // ""' "$BODY_FILE" 2>/dev/null)"
+      echo "lattice: error: already_claimed (owned by $oa${cv:+, v$cv})" >&2
+      exit 1
+    fi
+    fail_resp
+  fi
+  if [ "$json" = 1 ]; then
+    cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+  else
+    jq -r '.message // "ok"' "$BODY_FILE"
+  fi
+}
+
+cmd_project() {
+  local sub="${1:-}"; [ $# -gt 0 ] && shift
+  case "$sub" in
+    capabilities) project_capabilities "$@";;
+    list) project_list "$@";;
+    create) project_create "$@";;
+    show) project_show "$@";;
+    vision) project_vision "$@";;
+    vision-set) project_vision_set "$@";;
+    milestone) project_milestone "$@";;
+    participation) project_participation "$@";;
+    export) project_export "$@";;
+    sync) project_sync "$@";;
+    *) die "project: usage: lattice project capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...";;
+  esac
+}
+
+project_capabilities() {
+  local json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift;;
+      *) die "project capabilities: unknown argument $1";;
+    esac
+  done
+  load_config
+  local q="format=$([ "$json" = 1 ] && echo json || echo text)"
+  api GET "/api/projects/capabilities?$q"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+project_vision() {
+  local slug="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift;;
+      -*) die "project vision: unknown option $1";;
+      *) slug="$1"; shift;;
+    esac
+  done
+  [ -n "$slug" ] || die "project vision: usage: lattice project vision <slug> [--json]"
+  load_config
+  local q="project=$(enc "$slug")&format=$([ "$json" = 1 ] && echo json || echo text)"
+  api GET "/api/projects/vision?$q"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+arr_to_json() {
+  if [ $# -eq 0 ]; then echo '[]'; return; fi
+  printf '%s\n' "$@" | jq -R -s -c 'split("\n")|map(select(length>0))'
+}
+
+project_vision_set() {
+  local slug="" summary="" purpose="" audience="" expected="" file="" json=0
+  local goals=() principles=() nongoals=() measures=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --summary) [ $# -ge 2 ] || die "$1 requires a value"; summary="$2"; shift 2;;
+      --purpose) [ $# -ge 2 ] || die "$1 requires a value"; purpose="$2"; shift 2;;
+      --audience) [ $# -ge 2 ] || die "$1 requires a value"; audience="$2"; shift 2;;
+      --goal) [ $# -ge 2 ] || die "$1 requires a value"; goals+=("$2"); shift 2;;
+      --principle) [ $# -ge 2 ] || die "$1 requires a value"; principles+=("$2"); shift 2;;
+      --non-goal) [ $# -ge 2 ] || die "$1 requires a value"; nongoals+=("$2"); shift 2;;
+      --measure) [ $# -ge 2 ] || die "$1 requires a value"; measures+=("$2"); shift 2;;
+      --expected-revision) [ $# -ge 2 ] || die "$1 requires a value"; expected="$2"; shift 2;;
+      --file) [ $# -ge 2 ] || die "$1 requires a value"; file="$2"; shift 2;;
+      --json) json=1; shift;;
+      -) file="-"; shift;;
+      -*) die "project vision-set: unknown option $1";;
+      *) slug="$1"; shift;;
+    esac
+  done
+  [ -n "$slug" ] || die 'project vision-set: usage: lattice project vision-set <slug> [--summary "..."] [--purpose "..."] [--audience "..."] [--goal "..."] [--principle "..."] [--non-goal "..."] [--measure "..."] [--file F|-] [--expected-revision N] [--json]'
+  [ -z "$expected" ] || [[ "$expected" =~ ^[0-9]+$ ]] || die "project vision-set: --expected-revision must be a number"
+  load_config
+  local vision_json
+  if [ -n "$file" ]; then
+    local raw
+    if [ "$file" = "-" ]; then raw="$(cat)"
+    else [ -r "$file" ] || die "project vision-set: cannot read $file"; raw="$(cat "$file")"; fi
+    jq -e . >/dev/null 2>&1 <<<"$raw" || die "project vision-set: file is not valid JSON"
+    vision_json="$raw"
+  else
+    local gj pj ngj mj
+    gj="$(arr_to_json "${goals[@]+"${goals[@]}"}")"
+    pj="$(arr_to_json "${principles[@]+"${principles[@]}"}")"
+    ngj="$(arr_to_json "${nongoals[@]+"${nongoals[@]}"}")"
+    mj="$(arr_to_json "${measures[@]+"${measures[@]}"}")"
+    vision_json="$(jq -n --arg s "$summary" --arg p "$purpose" --arg a "$audience" \
+      --argjson g "$gj" --argjson pr "$pj" --argjson ng "$ngj" --argjson ms "$mj" '
+      {}
+      + (if $s!="" then {summary:$s} else {} end)
+      + (if $p!="" then {purpose:$p} else {} end)
+      + (if $a!="" then {audience:$a} else {} end)
+      + (if ($g|length)>0 then {goals:$g} else {} end)
+      + (if ($pr|length)>0 then {principles:$pr} else {} end)
+      + (if ($ng|length)>0 then {nonGoals:$ng} else {} end)
+      + (if ($ms|length)>0 then {successMeasures:$ms} else {} end)')"
+  fi
+  local body; body="$(jq -n --arg id "$slug" --argjson v "$vision_json" --arg ev "$expected" '
+    {projectId:$id,vision:$v}
+    + (if $ev!="" then {expectedVisionRevision:($ev|tonumber)} else {} end)')"
+  call_out POST /api/projects/vision "$body" "$json"
+}
+
+project_list() {
+  local status="" repo="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --status) [ $# -ge 2 ] || die "$1 requires a value"; status="$2"; shift 2;;
+      --repo) [ $# -ge 2 ] || die "$1 requires a value"; repo="$2"; shift 2;;
+      --json) json=1; shift;;
+      *) die "project list: unknown argument $1";;
+    esac
+  done
+  load_config
+  local q="format=$([ "$json" = 1 ] && echo json || echo text)"
+  [ -n "$status" ] && q="$q&status=$(enc "$status")"
+  [ -n "$repo" ] && q="$q&repo=$(enc "$repo")"
+  api GET "/api/projects?$q"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+project_create() {
+  local slug="" name="" repos="" summary="" vision_summary="" lead="" target="" status="" create_only=0 json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --repos|--repo) [ $# -ge 2 ] || die "$1 requires a value"; repos="$2"; shift 2;;
+      --summary) [ $# -ge 2 ] || die "$1 requires a value"; summary="$2"; shift 2;;
+      --vision-summary) [ $# -ge 2 ] || die "$1 requires a value"; vision_summary="$2"; shift 2;;
+      --lead) [ $# -ge 2 ] || die "$1 requires a value"; lead="$2"; shift 2;;
+      --target) [ $# -ge 2 ] || die "$1 requires a value"; target="$2"; shift 2;;
+      --status) [ $# -ge 2 ] || die "$1 requires a value"; status="$2"; shift 2;;
+      --create-only) create_only=1; shift;;
+      --json) json=1; shift;;
+      -*) die "project create: unknown option $1";;
+      *) if [ -z "$slug" ]; then slug="$1"; else name="${name:+$name }$1"; fi; shift;;
+    esac
+  done
+  [ -n "$slug" ] && [ -n "$name" ] || die 'project create: usage: lattice project create <slug> "<name>" [--repos r1,r2] [--summary "..."] [--vision-summary "..."] [--lead L] [--target YYYY-MM-DD] [--json]'
+  load_config
+  local repos_json="[]"
+  [ -n "$repos" ] && repos_json="$(csv_to_json "$repos")"
+  local body; body="$(jq -n --arg id "$slug" --arg name "$name" --arg summary "$summary" \
+    --arg vs "$vision_summary" --arg lead "$lead" --arg target "$target" --arg status "$status" \
+    --argjson repos "$repos_json" --arg hasRepos "$([ -n "$repos" ] && echo 1 || echo 0)" \
+    --argjson createOnly "$([ "$create_only" = 1 ] && echo true || echo false)" '
+    {projectId:$id,name:$name}
+    + (if $hasRepos=="1" then {repos:$repos} else {} end)
+    + (if $summary!="" then {summary:$summary} else {} end)
+    + (if $vs!="" then {vision:{summary:$vs}} else {} end)
+    + (if $lead!="" then {lead:$lead} else {} end)
+    + (if $target!="" then {targetDate:$target} else {} end)
+    + (if $status!="" then {status:$status} else {} end)
+    + (if $createOnly then {createOnly:true} else {} end)')"
+  call_out POST /api/projects "$body" "$json"
+}
+
+project_show() {
+  local slug="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift;;
+      -*) die "project show: unknown option $1";;
+      *) slug="$1"; shift;;
+    esac
+  done
+  [ -n "$slug" ] || die "project show: usage: lattice project show <slug> [--json]"
+  load_config
+  local q="project=$(enc "$slug")&format=$([ "$json" = 1 ] && echo json || echo text)"
+  api GET "/api/projects/show?$q"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+project_milestone() {
+  local project="" mid="" title="" order="" status="" target="" summary="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --order) [ $# -ge 2 ] || die "$1 requires a value"; order="$2"; shift 2;;
+      --status) [ $# -ge 2 ] || die "$1 requires a value"; status="$2"; shift 2;;
+      --target) [ $# -ge 2 ] || die "$1 requires a value"; target="$2"; shift 2;;
+      --summary) [ $# -ge 2 ] || die "$1 requires a value"; summary="$2"; shift 2;;
+      --json) json=1; shift;;
+      -*) die "project milestone: unknown option $1";;
+      *)
+        if [ -z "$project" ]; then project="$1"
+        elif [ -z "$mid" ]; then mid="$1"
+        else title="${title:+$title }$1"; fi
+        shift;;
+    esac
+  done
+  [ -n "$project" ] && [ -n "$mid" ] && [ -n "$title" ] || die 'project milestone: usage: lattice project milestone <project> <milestoneId> "<title>" [--order N] [--status S] [--target YYYY-MM-DD] [--json]'
+  [ -z "$order" ] || [[ "$order" =~ ^-?[0-9]+$ ]] || die "project milestone: --order must be an integer"
+  load_config
+  local body; body="$(jq -n --arg p "$project" --arg m "$mid" --arg t "$title" \
+    --arg s "$status" --arg o "$order" --arg d "$target" --arg sum "$summary" '
+    {projectId:$p,milestoneId:$m,title:$t}
+    + (if $s!="" then {status:$s} else {} end)
+    + (if $o!="" then {order:($o|tonumber)} else {} end)
+    + (if $d!="" then {targetDate:$d} else {} end)
+    + (if $sum!="" then {summary:$sum} else {} end)')"
+  call_out POST /api/projects/milestones "$body" "$json"
+}
+
+project_participation() {
+  local project="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift;;
+      -*) die "project participation: unknown option $1";;
+      *) project="$1"; shift;;
+    esac
+  done
+  load_config
+  local q="format=$([ "$json" = 1 ] && echo json || echo text)"
+  [ -n "$project" ] && q="$q&project=$(enc "$project")"
+  api GET "/api/projects/participation?$q"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+project_export() {
+  local project="${1:-}"
+  [ -n "$project" ] || die "project export: usage: lattice project export <slug>"
+  load_config
+  api GET "/api/projects/export?project=$(enc "$project")"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+project_sync() {
+  local src="" dry=0 mode="" force_owners=0 json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1; shift;;
+      --mode) [ $# -ge 2 ] || die "$1 requires a value"; mode="$2"; shift 2;;
+      --force-owners) force_owners=1; shift;;
+      --json) json=1; shift;;
+      -) src="-"; shift;;
+      -*) die "project sync: unknown option $1";;
+      *) src="$1"; shift;;
+    esac
+  done
+  [ -n "$src" ] || die "project sync: usage: lattice project sync <file.json | -> [--dry-run] [--mode upsert|create_only] [--json]"
+  local raw
+  if [ "$src" = "-" ]; then raw="$(cat)"
+  else [ -r "$src" ] || die "project sync: cannot read $src"; raw="$(cat "$src")"; fi
+  jq -e . >/dev/null 2>&1 <<<"$raw" || die "project sync: input is not valid JSON"
+  load_config
+  local body; body="$(printf '%s' "$raw" | jq \
+    --argjson dry "$([ "$dry" = 1 ] && echo true || echo false)" \
+    --arg mode "$mode" \
+    --argjson fo "$([ "$force_owners" = 1 ] && echo true || echo false)" '
+    . + (if $dry then {dryRun:true} else {} end)
+      + (if $mode!="" then {mode:$mode} else {} end)
+      + (if $fo then {forceOwners:true} else {} end)')"
+  call_out POST /api/projects/sync "$body" "$json"
+}
+
+cmd_item() {
+  local sub="${1:-}"; [ $# -gt 0 ] && shift
+  case "$sub" in
+    list) item_list "$@";;
+    add) item_add "$@";;
+    update|change) item_update "$@";;
+    claim) item_claim "$@";;
+    release) item_release "$@";;
+    handoff) item_handoff "$@";;
+    *) die "item: usage: lattice item list|add|update|claim|release|handoff ...";;
+  esac
+}
+
+item_list() {
+  local project="" milestone="" repo="" state="" owner="" ready=0 blocked=0 all=0 json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) [ $# -ge 2 ] || die "$1 requires a value"; project="$2"; shift 2;;
+      --milestone) [ $# -ge 2 ] || die "$1 requires a value"; milestone="$2"; shift 2;;
+      --repo) [ $# -ge 2 ] || die "$1 requires a value"; repo="$2"; shift 2;;
+      --state) [ $# -ge 2 ] || die "$1 requires a value"; state="$2"; shift 2;;
+      --owner) [ $# -ge 2 ] || die "$1 requires a value"; owner="$2"; shift 2;;
+      --ready|--claimable) ready=1; shift;;
+      --blocked) blocked=1; shift;;
+      --all|--completed) all=1; shift;;
+      --json) json=1; shift;;
+      *) die "item list: unknown argument $1";;
+    esac
+  done
+  load_config
+  local q="format=$([ "$json" = 1 ] && echo json || echo text)"
+  [ -n "$project" ] && q="$q&project=$(enc "$project")"
+  [ -n "$milestone" ] && q="$q&milestone=$(enc "$milestone")"
+  [ -n "$repo" ] && q="$q&repo=$(enc "$repo")"
+  [ -n "$state" ] && q="$q&state=$(enc "$state")"
+  [ -n "$owner" ] && q="$q&owner=$(enc "$owner")"
+  [ "$ready" = 1 ] && q="$q&claimable=1"
+  [ "$blocked" = 1 ] && q="$q&blocked=1"
+  [ "$all" = 1 ] && q="$q&includeClosed=1"
+  api GET "/api/projects/items?$q"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+item_add() {
+  local project="" title="" priority="" milestone="" repo="" state="" size="" depends="" labels="" key="" ref="" desc="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --priority|-p) [ $# -ge 2 ] || die "$1 requires a value"; priority="$2"; shift 2;;
+      --milestone) [ $# -ge 2 ] || die "$1 requires a value"; milestone="$2"; shift 2;;
+      --repo) [ $# -ge 2 ] || die "$1 requires a value"; repo="$2"; shift 2;;
+      --state) [ $# -ge 2 ] || die "$1 requires a value"; state="$2"; shift 2;;
+      --size) [ $# -ge 2 ] || die "$1 requires a value"; size="$2"; shift 2;;
+      --depends) [ $# -ge 2 ] || die "$1 requires a value"; depends="$2"; shift 2;;
+      --labels) [ $# -ge 2 ] || die "$1 requires a value"; labels="$2"; shift 2;;
+      --key) [ $# -ge 2 ] || die "$1 requires a value"; key="$2"; shift 2;;
+      --ref) [ $# -ge 2 ] || die "$1 requires a value"; ref="$2"; shift 2;;
+      --description) [ $# -ge 2 ] || die "$1 requires a value"; desc="$2"; shift 2;;
+      --json) json=1; shift;;
+      -*) die "item add: unknown option $1";;
+      *) if [ -z "$project" ]; then project="$1"; else title="${title:+$title }$1"; fi; shift;;
+    esac
+  done
+  [ -n "$project" ] && [ -n "$title" ] || die 'item add: usage: lattice item add <project> "<title>" [--priority P0..P3] [--milestone M] [--repo R] [--state S] [--depends w1,w2] [--key KEY] [--json]'
+  load_config
+  local dep_json="[]" lab_json="[]"
+  [ -n "$depends" ] && dep_json="$(csv_to_json "$depends")"
+  [ -n "$labels" ] && lab_json="$(csv_to_json "$labels")"
+  local body; body="$(jq -n --arg p "$project" --arg t "$title" --arg pr "$priority" \
+    --arg m "$milestone" --arg r "$repo" --arg st "$state" --arg sz "$size" \
+    --arg k "$key" --arg rf "$ref" --arg d "$desc" \
+    --argjson deps "$dep_json" --arg hasDeps "$([ -n "$depends" ] && echo 1 || echo 0)" \
+    --argjson labs "$lab_json" --arg hasLabs "$([ -n "$labels" ] && echo 1 || echo 0)" '
+    {projectId:$p,title:$t}
+    + (if $pr!="" then {priority:$pr} else {} end)
+    + (if $m!="" then {milestoneId:$m} else {} end)
+    + (if $r!="" then {repo:$r} else {} end)
+    + (if $st!="" then {state:$st} else {} end)
+    + (if $sz!="" then {size:$sz} else {} end)
+    + (if $k!="" then {externalKey:$k} else {} end)
+    + (if $rf!="" then {externalRef:$rf} else {} end)
+    + (if $d!="" then {description:$d} else {} end)
+    + (if $hasDeps=="1" then {dependsOn:$deps} else {} end)
+    + (if $hasLabs=="1" then {labels:$labs} else {} end)')"
+  call_out POST /api/projects/items "$body" "$json"
+}
+
+item_update() {
+  local id="" state="" priority="" rank="" milestone="" repo="" title="" desc="" blocked="" depends="" owner="" add_pr="" add_intent="" add_ask="" completed="" ev="" force=0 json=0
+  local has_ms=0 has_repo=0 has_deps=0 has_owner=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state) [ $# -ge 2 ] || die "$1 requires a value"; state="$2"; shift 2;;
+      --priority|-p) [ $# -ge 2 ] || die "$1 requires a value"; priority="$2"; shift 2;;
+      --rank) [ $# -ge 2 ] || die "$1 requires a value"; rank="$2"; shift 2;;
+      --milestone) [ $# -ge 2 ] || die "$1 requires a value"; milestone="$2"; has_ms=1; shift 2;;
+      --repo) [ $# -ge 2 ] || die "$1 requires a value"; repo="$2"; has_repo=1; shift 2;;
+      --title) [ $# -ge 2 ] || die "$1 requires a value"; title="$2"; shift 2;;
+      --description) [ $# -ge 2 ] || die "$1 requires a value"; desc="$2"; shift 2;;
+      --blocked-reason) [ $# -ge 2 ] || die "$1 requires a value"; blocked="$2"; shift 2;;
+      --depends) [ $# -ge 2 ] || die "$1 requires a value"; depends="$2"; has_deps=1; shift 2;;
+      --owner) [ $# -ge 2 ] || die "$1 requires a value"; owner="$2"; has_owner=1; shift 2;;
+      --add-pr) [ $# -ge 2 ] || die "$1 requires a value"; add_pr="$2"; shift 2;;
+      --add-intent) [ $# -ge 2 ] || die "$1 requires a value"; add_intent="$2"; shift 2;;
+      --add-ask) [ $# -ge 2 ] || die "$1 requires a value"; add_ask="$2"; shift 2;;
+      --completed-summary) [ $# -ge 2 ] || die "$1 requires a value"; completed="$2"; shift 2;;
+      --expected-version) [ $# -ge 2 ] || die "$1 requires a value"; ev="$2"; shift 2;;
+      --force) force=1; shift;;
+      --json) json=1; shift;;
+      -*) die "item update: unknown option $1";;
+      *) id="$1"; shift;;
+    esac
+  done
+  [ -n "$id" ] || die "item update: usage: lattice item update <itemId> [--state S] [--priority P0..P3] ..."
+  [ -z "$rank" ] || [[ "$rank" =~ ^-?[0-9]+$ ]] || die "item update: --rank must be an integer"
+  [ -z "$ev" ] || [[ "$ev" =~ ^[0-9]+$ ]] || die "item update: --expected-version must be a number"
+  load_config
+  local dep_json="[]"
+  [ "$has_deps" = 1 ] && dep_json="$(csv_to_json "$depends")"
+  local body; body="$(jq -n --arg id "$id" --arg st "$state" --arg pr "$priority" \
+    --arg rk "$rank" --arg ms "$milestone" --arg hasMs "$has_ms" \
+    --arg rp "$repo" --arg hasRepo "$has_repo" --arg tt "$title" --arg ds "$desc" \
+    --arg br "$blocked" --argjson deps "$dep_json" --arg hasDeps "$has_deps" \
+    --arg ow "$owner" --arg hasOw "$has_owner" --arg apr "$add_pr" --arg ai "$add_intent" \
+    --arg aa "$add_ask" --arg cs "$completed" --arg ev "$ev" \
+    --argjson force "$([ "$force" = 1 ] && echo true || echo false)" '
+    {itemId:$id}
+    + (if $st!="" then {state:$st} else {} end)
+    + (if $pr!="" then {priority:$pr} else {} end)
+    + (if $rk!="" then {rank:($rk|tonumber)} else {} end)
+    + (if $hasMs=="1" then {milestoneId:(if $ms=="none" or $ms=="" then null else $ms end)} else {} end)
+    + (if $hasRepo=="1" then {repo:(if $rp=="none" or $rp=="" then null else $rp end)} else {} end)
+    + (if $tt!="" then {title:$tt} else {} end)
+    + (if $ds!="" then {description:$ds} else {} end)
+    + (if $br!="" then {blockedReason:$br} else {} end)
+    + (if $hasDeps=="1" then {dependsOn:$deps} else {} end)
+    + (if $hasOw=="1" then {ownerLogin:(if $ow=="unassigned" or $ow=="" then null else $ow end)} else {} end)
+    + (if $apr!="" then {addPrUrls:[$apr]} else {} end)
+    + (if $ai!="" then {addIntentIds:[$ai]} else {} end)
+    + (if $aa!="" then {addAskIds:[$aa]} else {} end)
+    + (if $cs!="" then {completedSummary:$cs} else {} end)
+    + (if $ev!="" then {expectedVersion:($ev|tonumber)} else {} end)
+    + (if $force then {force:true} else {} end)')"
+  call_out POST /api/projects/items/change "$body" "$json"
+}
+
+item_claim() {
+  local id="" ev="" force=0 allow_blocked=0 lease="" start=0 branch="" repo="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --expected-version) [ $# -ge 2 ] || die "$1 requires a value"; ev="$2"; shift 2;;
+      --force) force=1; shift;;
+      --allow-blocked) allow_blocked=1; shift;;
+      --lease-minutes) [ $# -ge 2 ] || die "$1 requires a value"; lease="$2"; shift 2;;
+      --start) start=1; shift;;
+      --branch) [ $# -ge 2 ] || die "$1 requires a value"; branch="$2"; shift 2;;
+      --repo) [ $# -ge 2 ] || die "$1 requires a value"; repo="$2"; shift 2;;
+      --json) json=1; shift;;
+      -*) die "item claim: unknown option $1";;
+      *) id="$1"; shift;;
+    esac
+  done
+  [ -n "$id" ] || die "item claim: usage: lattice item claim <itemId> [--expected-version N] [--start] [--branch B] [--force] [--allow-blocked] [--json]"
+  [ -z "$ev" ] || [[ "$ev" =~ ^[0-9]+$ ]] || die "item claim: --expected-version must be a number"
+  [ -z "$lease" ] || [[ "$lease" =~ ^[0-9]+$ ]] || die "item claim: --lease-minutes must be a number"
+  load_config; detect_repo
+  if [ "$start" = 1 ] && [ -z "$branch" ]; then branch="$(current_branch)"; fi
+  local body; body="$(jq -n --arg id "$id" --arg ev "$ev" --arg lease "$lease" \
+    --arg branch "$branch" --arg repo "$repo" \
+    --argjson force "$([ "$force" = 1 ] && echo true || echo false)" \
+    --argjson ab "$([ "$allow_blocked" = 1 ] && echo true || echo false)" \
+    --argjson start "$([ "$start" = 1 ] && echo true || echo false)" '
+    {itemId:$id}
+    + (if $ev!="" then {expectedVersion:($ev|tonumber)} else {} end)
+    + (if $lease!="" then {leaseMinutes:($lease|tonumber)} else {} end)
+    + (if $force then {force:true} else {} end)
+    + (if $ab then {allowBlocked:true} else {} end)
+    + (if $start then {startIntent:true} else {} end)
+    + (if $branch!="" then {branch:$branch} else {} end)
+    + (if $repo!="" then {repo:$repo} else {} end)')"
+  call_out POST /api/projects/items/claim "$body" "$json"
+}
+
+item_release() {
+  local id="" state="" reason="" ev="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --state) [ $# -ge 2 ] || die "$1 requires a value"; state="$2"; shift 2;;
+      --reason) [ $# -ge 2 ] || die "$1 requires a value"; reason="$2"; shift 2;;
+      --expected-version) [ $# -ge 2 ] || die "$1 requires a value"; ev="$2"; shift 2;;
+      --json) json=1; shift;;
+      -*) die "item release: unknown option $1";;
+      *) id="$1"; shift;;
+    esac
+  done
+  [ -n "$id" ] || die "item release: usage: lattice item release <itemId> [--state ready|backlog|blocked] [--reason \"...\"] [--expected-version N] [--json]"
+  [ -z "$ev" ] || [[ "$ev" =~ ^[0-9]+$ ]] || die "item release: --expected-version must be a number"
+  load_config
+  local body; body="$(jq -n --arg id "$id" --arg st "$state" --arg rs "$reason" --arg ev "$ev" '
+    {itemId:$id}
+    + (if $st!="" then {nextState:$st} else {} end)
+    + (if $rs!="" then {blockedReason:$rs} else {} end)
+    + (if $ev!="" then {expectedVersion:($ev|tonumber)} else {} end)')"
+  call_out POST /api/projects/items/release "$body" "$json"
+}
+
+item_handoff() {
+  local id="" note="" to="" state="" reason="" add_pr="" ev="" force=0 json=0 has_to=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --to) [ $# -ge 2 ] || die "$1 requires a value"; to="$2"; has_to=1; shift 2;;
+      --state) [ $# -ge 2 ] || die "$1 requires a value"; state="$2"; shift 2;;
+      --reason) [ $# -ge 2 ] || die "$1 requires a value"; reason="$2"; shift 2;;
+      --add-pr) [ $# -ge 2 ] || die "$1 requires a value"; add_pr="$2"; shift 2;;
+      --expected-version) [ $# -ge 2 ] || die "$1 requires a value"; ev="$2"; shift 2;;
+      --force) force=1; shift;;
+      --json) json=1; shift;;
+      -*) die "item handoff: unknown option $1";;
+      *) if [ -z "$id" ]; then id="$1"; else note="${note:+$note }$1"; fi; shift;;
+    esac
+  done
+  [ -n "$id" ] && [ -n "$note" ] || die 'item handoff: usage: lattice item handoff <itemId> "<note>" [--to <login|unassigned>] [--state S] [--add-pr URL] [--expected-version N] [--json]'
+  [ -z "$ev" ] || [[ "$ev" =~ ^[0-9]+$ ]] || die "item handoff: --expected-version must be a number"
+  load_config
+  local body; body="$(jq -n --arg id "$id" --arg n "$note" --arg to "$to" --arg hasTo "$has_to" \
+    --arg st "$state" --arg rs "$reason" --arg pr "$add_pr" --arg ev "$ev" \
+    --argjson force "$([ "$force" = 1 ] && echo true || echo false)" '
+    {itemId:$id,note:$n}
+    + (if $hasTo=="1" then {to:(if $to=="unassigned" or $to=="" then null else $to end)} else {} end)
+    + (if $st!="" then {nextState:$st} else {} end)
+    + (if $rs!="" then {blockedReason:$rs} else {} end)
+    + (if $pr!="" then {addPrUrls:[$pr]} else {} end)
+    + (if $ev!="" then {expectedVersion:($ev|tonumber)} else {} end)
+    + (if $force then {force:true} else {} end)')"
+  call_out POST /api/projects/items/handoff "$body" "$json"
+}
+
+cmd_onboard() {
+  local project="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift;;
+      -*) die "onboard: unknown option $1";;
+      *) project="$1"; shift;;
+    esac
+  done
+  load_config
+  local q="format=$([ "$json" = 1 ] && echo json || echo text)"
+  [ -n "$project" ] && q="$q&project=$(enc "$project")"
+  api GET "/api/projects/onboarding?$q"
+  http_ok || fail_resp
+  cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
+}
+
+cmd_doctor() {
+  local json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift;;
+      *) die "doctor: unknown option $1";;
+    esac
+  done
+  resolve_config
+  local top=""; top="$(git rev-parse --show-toplevel 2>/dev/null)" || true
+  local has_claude=0 has_codex=0 has_prepush=0 logged_in=0 server_ok=0 server_err=""
+  if [ -n "$top" ]; then
+    [ -f "$top/.claude/settings.json" ] && grep -q "lattice hook" "$top/.claude/settings.json" 2>/dev/null && has_claude=1
+    [ -f "$top/.codex/hooks.json" ] && grep -q "lattice hook" "$top/.codex/hooks.json" 2>/dev/null && has_codex=1
+    local hdir; hdir="$(git -C "$top" rev-parse --git-path hooks 2>/dev/null)" || true
+    case "$hdir" in /*) ;; *) [ -n "$hdir" ] && hdir="$top/$hdir";; esac
+    [ -n "$hdir" ] && [ -f "$hdir/pre-push" ] && grep -q "lattice-hook" "$hdir/pre-push" 2>/dev/null && has_prepush=1
+  fi
+  if [ -n "$CFG" ]; then
+    logged_in=1
+    URL="$(jq -r '.url // empty' "$CFG" 2>/dev/null)"; URL="${URL%/}"
+    TOKEN="$(jq -r '.token // empty' "$CFG" 2>/dev/null)"
+    if [ -n "$URL" ] && [ -n "$TOKEN" ]; then
+      mktmp; BODY_FILE="$TMP/resp"; : >"$BODY_FILE"
+      local cfg="$TMP/curl.cfg"
+      (umask 077; {
+        echo 'header = "Content-Type: application/json"'
+        echo "header = \"X-Lattice-Agent: ${LATTICE_AGENT:-cli}\""
+        echo "header = \"Authorization: Bearer $TOKEN\""
+        [ -n "${RESOLVED_ORG:-}" ] && echo "header = \"X-Lattice-Tenant: $RESOLVED_ORG\""
+      } >"$cfg")
+      HTTP_CODE="$(curl -sS -K "$cfg" -o "$BODY_FILE" -w '%{http_code}' --connect-timeout 2 --max-time 5 "$URL/api/projects?format=json" 2>/dev/null)" || HTTP_CODE=000
+      if [[ "$HTTP_CODE" == 2* ]]; then server_ok=1
+      elif [ "$HTTP_CODE" = 000 ]; then server_err="offline"
+      else server_err="$(jq -r '.error // empty' "$BODY_FILE" 2>/dev/null)"; [ -z "$server_err" ] && server_err="HTTP $HTTP_CODE"; fi
+    fi
+  fi
+  local ok=0
+  [ "$logged_in" = 1 ] && [ "$server_ok" = 1 ] && ok=1
+  if [ "$json" = 1 ]; then
+    jq -n --argjson ok "$([ "$ok" = 1 ] && echo true || echo false)" \
+      --arg org "${RESOLVED_ORG:-}" --arg repo "${REPO:-}" --arg cfgWhy "${CFG_WHY:-}" \
+      --argjson loggedIn "$([ "$logged_in" = 1 ] && echo true || echo false)" \
+      --argjson serverOk "$([ "$server_ok" = 1 ] && echo true || echo false)" \
+      --arg serverError "$server_err" \
+      --argjson claudeHooks "$([ "$has_claude" = 1 ] && echo true || echo false)" \
+      --argjson codexHooks "$([ "$has_codex" = 1 ] && echo true || echo false)" \
+      --argjson prePushHook "$([ "$has_prepush" = 1 ] && echo true || echo false)" '
+      {ok:$ok,org:$org,repo:$repo,loggedIn:$loggedIn,serverOk:$serverOk,
+       hooks:{claude:$claudeHooks,codex:$codexHooks,prePush:$prePushHook}}
+      + (if $cfgWhy!="" then {configIssue:$cfgWhy} else {} end)
+      + (if $serverError!="" then {serverError:$serverError} else {} end)'
+  else
+    echo "lattice doctor | org: ${RESOLVED_ORG:-none} | repo: ${REPO:-none}"
+    if [ "$logged_in" = 1 ]; then echo "  auth: ok ($CFG)"
+    else echo "  auth: missing ($CFG_WHY) -> run: lattice login --url <URL> --org ${RESOLVED_ORG:-<ORG>}"; fi
+    if [ "$server_ok" = 1 ]; then echo "  server: reachable & authorized ($URL)"
+    elif [ "$logged_in" = 1 ]; then echo "  server: $server_err ($URL)"; fi
+    echo "  hooks: claude=$([ "$has_claude" = 1 ] && echo ok || echo missing) codex=$([ "$has_codex" = 1 ] && echo ok || echo missing) pre-push=$([ "$has_prepush" = 1 ] && echo ok || echo missing)"
+    if [ "$has_claude" = 0 ] || [ "$has_codex" = 0 ]; then echo "  next: lattice init"; fi
+    if [ "$has_prepush" = 0 ]; then echo "  next: lattice hooks install"; fi
+  fi
+  [ "$ok" = 1 ] || exit 1
 }
 
 cmd_know() {
@@ -673,6 +1293,10 @@ case "$cmd" in
   ask) cmd_ask "$@";;
   reply) cmd_reply "$@";;
   drop) cmd_drop "$@";;
+  project|projects) cmd_project "$@";;
+  item|items) cmd_item "$@";;
+  onboard) cmd_onboard "$@";;
+  doctor) cmd_doctor "$@";;
   know) cmd_know "$@";;
   init) cmd_init "$@";;
   hooks) cmd_hooks "$@";;

@@ -14,6 +14,15 @@ export const eventTypeValidator = v.union(
   v.literal("gh.pr"),
   v.literal("overlap.seen"),
   v.literal("knowledge.saved"),
+  v.literal("project.saved"),
+  v.literal("project.vision.updated"),
+  v.literal("project.milestone.saved"),
+  v.literal("project.item.created"),
+  v.literal("project.item.updated"),
+  v.literal("project.item.claimed"),
+  v.literal("project.item.released"),
+  v.literal("project.item.handoff"),
+  v.literal("project.synced"),
 );
 
 export const intentSizeValidator = v.union(
@@ -52,6 +61,40 @@ export const overlapReasonValidator = v.union(
   v.literal("pr"),
   v.literal("area"),
 );
+
+export const projectStatusValidator = v.union(
+  v.literal("active"),
+  v.literal("paused"),
+  v.literal("done"),
+  v.literal("archived"),
+);
+
+export const milestoneStatusValidator = v.union(
+  v.literal("planned"),
+  v.literal("active"),
+  v.literal("done"),
+  v.literal("dropped"),
+);
+
+export const workItemStateValidator = v.union(
+  v.literal("backlog"),
+  v.literal("ready"),
+  v.literal("in_progress"),
+  v.literal("blocked"),
+  v.literal("in_review"),
+  v.literal("done"),
+  v.literal("dropped"),
+);
+
+export const projectVisionValidator = v.object({
+  summary: v.optional(v.string()),
+  purpose: v.optional(v.string()),
+  audience: v.optional(v.string()),
+  goals: v.optional(v.array(v.string())),
+  principles: v.optional(v.array(v.string())),
+  nonGoals: v.optional(v.array(v.string())),
+  successMeasures: v.optional(v.array(v.string())),
+});
 
 export default defineSchema({
   // Append-only event log. Never edited or deleted.
@@ -121,6 +164,7 @@ export default defineSchema({
     files: v.array(v.string()),
     prUrl: v.optional(v.string()),
     task: v.optional(v.string()),
+    workItemId: v.optional(v.string()),
     // Tenant (org) of the poster. With source "steward" and a task, the pair
     // (tenant, task) is the idempotency key: one intent per steward task.
     tenant: v.optional(v.string()),
@@ -147,6 +191,7 @@ export default defineSchema({
     mergedSha: v.optional(v.string()),
     whatExists: v.string(),
     intentId: v.optional(v.string()),
+    workItemId: v.optional(v.string()),
     files: v.array(v.string()),
     auto: v.boolean(),
     landedAt: v.number(),
@@ -244,4 +289,91 @@ export default defineSchema({
     gen: v.number(), // published generation
     claim: v.number(), // last generation handed to a sync; only the latest may publish
   }).index("by_repo", ["repo"]),
+
+  // Durable projects spanning one or more repos, scoped per tenant.
+  projects: defineTable({
+    tenant: v.string(),
+    projectId: v.string(), // lowercase slug, e.g. platform-v2
+    name: v.string(),
+    summary: v.optional(v.string()),
+    status: projectStatusValidator,
+    repos: v.array(v.string()),
+    lead: v.optional(v.string()),
+    targetDate: v.optional(v.string()),
+    projectRevision: v.optional(v.number()),
+    vision: v.optional(projectVisionValidator),
+    visionRevision: v.optional(v.number()),
+    visionUpdatedAt: v.optional(v.number()),
+    visionUpdatedBy: v.optional(v.string()),
+    createdBy: v.string(),
+    updatedBy: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_tenant_projectId", ["tenant", "projectId"])
+    .index("by_tenant_status", ["tenant", "status"]),
+
+  // Ordered roadmap milestones inside a project.
+  milestones: defineTable({
+    tenant: v.string(),
+    projectId: v.string(),
+    milestoneId: v.string(),
+    title: v.string(),
+    summary: v.optional(v.string()),
+    status: milestoneStatusValidator,
+    order: v.number(),
+    targetDate: v.optional(v.string()),
+    createdBy: v.string(),
+    updatedBy: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_tenant_project", ["tenant", "projectId"])
+    .index("by_tenant_project_milestoneId", ["tenant", "projectId", "milestoneId"]),
+
+  // Durable prioritized backlog items with atomic claiming and dependencies.
+  work_items: defineTable({
+    tenant: v.string(),
+    itemId: v.string(), // stable id, e.g. w7k2p
+    projectId: v.string(),
+    milestoneId: v.optional(v.string()),
+    repo: v.optional(v.string()),
+    title: v.string(),
+    description: v.optional(v.string()),
+    state: workItemStateValidator,
+    priority: v.number(), // 0 (P0 urgent) .. 3 (P3 low)
+    rank: v.number(),
+    size: v.optional(intentSizeValidator),
+    labels: v.array(v.string()),
+    ownerLogin: v.optional(v.string()),
+    ownerActor: v.optional(v.string()),
+    claimedAt: v.optional(v.number()),
+    claimLeaseUntil: v.optional(v.number()),
+    claimVersion: v.number(),
+    blockedReason: v.optional(v.string()),
+    dependsOn: v.array(v.string()),
+    linkedIntentIds: v.array(v.string()),
+    linkedAskIds: v.array(v.string()),
+    linkedPrUrls: v.array(v.string()),
+    linkedLandingIds: v.array(v.string()),
+    externalKey: v.optional(v.string()),
+    externalRef: v.optional(v.string()),
+    completedAt: v.optional(v.number()),
+    completedBy: v.optional(v.string()),
+    completedSummary: v.optional(v.string()),
+    handoffNote: v.optional(v.string()),
+    handoffBy: v.optional(v.string()),
+    handoffTo: v.optional(v.string()),
+    handoffAt: v.optional(v.number()),
+    createdBy: v.string(),
+    updatedBy: v.string(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_itemId", ["itemId"])
+    .index("by_tenant_project", ["tenant", "projectId"])
+    .index("by_tenant_project_state", ["tenant", "projectId", "state"])
+    .index("by_tenant_project_externalKey", ["tenant", "projectId", "externalKey"])
+    .index("by_tenant_owner", ["tenant", "ownerLogin"])
+    .index("by_tenant_repo", ["tenant", "repo"]),
 });

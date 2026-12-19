@@ -1,0 +1,383 @@
+{
+  "contract": "lattice-project/1",
+  "schemaRevision": "1.1.0",
+  "fixtureRevision": "2026-06-15.1",
+  "syntheticOrg": "acme-corp",
+  "description": "Shared synthetic request/response fixtures for lattice-project/1 cross-repo compatibility verification.",
+  "cases": [
+    {
+      "id": "capabilities-discovery",
+      "description": "Explicit version and capability discovery",
+      "request": {
+        "method": "GET",
+        "path": "/api/projects/capabilities",
+        "actor": "alex-demo/steward",
+        "tenant": "acme-corp"
+      },
+      "expect": {
+        "status": 200,
+        "schemaDef": "CapabilitiesResponse",
+        "bodyMatch": {
+          "ok": true,
+          "contract": "lattice-project/1",
+          "schemaRevision": "1.1.0",
+          "capabilities": {
+            "vision": true,
+            "visionRevisionProtection": true,
+            "strictUnknownFields": true,
+            "optimisticConcurrency": true,
+            "atomicClaim": true,
+            "handoff": true,
+            "portableSync": true,
+            "participation": true,
+            "onboarding": true
+          }
+        }
+      }
+    },
+    {
+      "id": "project-create-with-vision",
+      "description": "Create cross-repo project with structured shared vision",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects",
+        "actor": "alex-demo/steward",
+        "tenant": "acme-corp",
+        "schemaDef": "UpsertProjectRequest",
+        "body": {
+          "projectId": "chapter-launch",
+          "name": "Chapter Feed Launch",
+          "summary": "Cross-repo rollout spanning core-api and mobile-app",
+          "status": "active",
+          "repos": ["core-api", "mobile-app"],
+          "lead": "alex-demo",
+          "targetDate": "2026-07-15",
+          "vision": {
+            "summary": "Fast, reliable chapter feeds across API and mobile without duplicate client work.",
+            "purpose": "Give readers predictable sub-200ms chapter loading across time zones while keeping API and mobile teams coordinated.",
+            "audience": "Mobile readers and the core-api and mobile-app contributors.",
+            "goals": [
+              "Ship cursor pagination on /v1/chapters before mobile rollout",
+              "Keep chapter endpoint p95 latency under 200ms"
+            ],
+            "principles": [
+              "One source of truth for feed ordering on the server",
+              "Explicit handoffs between API and mobile work"
+            ],
+            "nonGoals": [
+              "Rewriting legacy billing webhooks during this launch"
+            ],
+            "successMeasures": [
+              "Zero duplicate chapter items in mobile feed",
+              "p95 /v1/chapters < 200ms over 7 days"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "bodyMatch": {
+          "ok": true,
+          "created": true,
+          "project": {
+            "projectId": "chapter-launch",
+            "status": "active",
+            "projectRevision": 1,
+            "visionRevision": 1,
+            "visionUpdatedBy": "alex-demo/steward"
+          }
+        }
+      }
+    },
+    {
+      "id": "vision-update-success",
+      "description": "Update shared vision with matching expectedVisionRevision",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/vision",
+        "actor": "jordan-demo/claude",
+        "tenant": "acme-corp",
+        "schemaDef": "UpdateVisionRequest",
+        "body": {
+          "projectId": "chapter-launch",
+          "expectedVisionRevision": 1,
+          "vision": {
+            "summary": "Fast, reliable chapter feeds across API and mobile with offline continuity.",
+            "purpose": "Deliver predictable chapter feeds across time zones and spotty mobile networks.",
+            "audience": "Mobile readers and API/mobile contributors.",
+            "goals": [
+              "Ship cursor pagination on /v1/chapters",
+              "Adopt cursor pagination with offline cache in mobile-app"
+            ],
+            "principles": [
+              "Server-owned ordering",
+              "Offline-safe mobile reads"
+            ],
+            "nonGoals": [
+              "Legacy billing webhook rewrite"
+            ],
+            "successMeasures": [
+              "p95 /v1/chapters < 200ms",
+              "Zero blank screens on launch"
+            ]
+          }
+        }
+      },
+      "expect": {
+        "status": 200,
+        "bodyMatch": {
+          "ok": true,
+          "projectId": "chapter-launch",
+          "visionRevision": 2,
+          "visionUpdatedBy": "jordan-demo/claude"
+        }
+      }
+    },
+    {
+      "id": "vision-revision-conflict",
+      "description": "Reject stale expectedVisionRevision without overwriting newer vision",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/vision",
+        "actor": "alex-demo/steward",
+        "tenant": "acme-corp",
+        "schemaDef": "UpdateVisionRequest",
+        "body": {
+          "projectId": "chapter-launch",
+          "expectedVisionRevision": 1,
+          "vision": {
+            "summary": "Stale overwrite attempt"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "schemaDef": "ErrorResponse",
+        "bodyMatch": {
+          "ok": false,
+          "error": "vision_revision_conflict",
+          "visionRevision": 2
+        }
+      }
+    },
+    {
+      "id": "unsupported-field-rejected",
+      "description": "Reject unknown fields instead of silently losing them",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/items",
+        "actor": "alex-demo/steward",
+        "tenant": "acme-corp",
+        "body": {
+          "projectId": "chapter-launch",
+          "title": "Item with unsupported field",
+          "unknownExtensionField": "must-not-be-silently-dropped"
+        }
+      },
+      "expect": {
+        "status": 400,
+        "schemaDef": "ErrorResponse",
+        "bodyMatch": {
+          "ok": false,
+          "error": "unsupported_fields",
+          "unsupportedFields": ["unknownExtensionField"]
+        }
+      }
+    },
+    {
+      "id": "item-create-idempotent",
+      "description": "Create prioritized backlog item with stable externalKey",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/items",
+        "actor": "alex-demo/steward",
+        "tenant": "acme-corp",
+        "schemaDef": "CreateItemRequest",
+        "body": {
+          "projectId": "chapter-launch",
+          "title": "Add cursor pagination to /v1/chapters",
+          "repo": "core-api",
+          "state": "ready",
+          "priority": 1,
+          "size": "M",
+          "labels": ["api"],
+          "externalKey": "api-cursor-paging"
+        }
+      },
+      "expect": {
+        "status": 200,
+        "saveItemAs": "cursorItem",
+        "bodyMatch": {
+          "ok": true,
+          "created": true,
+          "item": {
+            "projectId": "chapter-launch",
+            "state": "ready",
+            "priority": 1,
+            "claimVersion": 1,
+            "isClaimable": true
+          }
+        }
+      }
+    },
+    {
+      "id": "item-claim-success",
+      "description": "Generic agent claims unassigned ready item atomically",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/items/claim",
+        "actor": "alex-demo/generic-agent",
+        "tenant": "acme-corp",
+        "schemaDef": "ClaimItemRequest",
+        "body": {
+          "itemId": "$cursorItem",
+          "expectedVersion": 1
+        }
+      },
+      "expect": {
+        "status": 200,
+        "bodyMatch": {
+          "ok": true,
+          "claimed": true,
+          "alreadyOwned": false,
+          "item": {
+            "state": "in_progress",
+            "ownerLogin": "alex-demo",
+            "ownerActor": "alex-demo/generic-agent",
+            "claimVersion": 2
+          }
+        }
+      }
+    },
+    {
+      "id": "item-claim-conflict",
+      "description": "Competing agent receives 409 already_claimed with current owner and version",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/items/claim",
+        "actor": "jordan-demo/codex",
+        "tenant": "acme-corp",
+        "schemaDef": "ClaimItemRequest",
+        "body": {
+          "itemId": "$cursorItem"
+        }
+      },
+      "expect": {
+        "status": 409,
+        "schemaDef": "ErrorResponse",
+        "bodyMatch": {
+          "ok": false,
+          "error": "already_claimed",
+          "ownerLogin": "alex-demo",
+          "ownerActor": "alex-demo/generic-agent",
+          "claimVersion": 2
+        }
+      }
+    },
+    {
+      "id": "item-handoff-to-teammate",
+      "description": "Current owner hands off item with context note and PR evidence",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/items/handoff",
+        "actor": "alex-demo/generic-agent",
+        "tenant": "acme-corp",
+        "schemaDef": "HandoffItemRequest",
+        "body": {
+          "itemId": "$cursorItem",
+          "expectedVersion": 2,
+          "to": "jordan-demo",
+          "nextState": "in_review",
+          "note": "Cursor pagination implemented and unit tested; ready for mobile verification and review.",
+          "addPrUrls": ["https://github.com/acme/core-api/pull/101"]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "bodyMatch": {
+          "ok": true,
+          "item": {
+            "state": "in_review",
+            "ownerLogin": "jordan-demo",
+            "handoffBy": "alex-demo/generic-agent",
+            "handoffTo": "jordan-demo",
+            "claimVersion": 3
+          }
+        }
+      }
+    },
+    {
+      "id": "item-complete-with-evidence",
+      "description": "Receiving teammate completes item with summary and PR evidence",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/items/change",
+        "actor": "jordan-demo/codex",
+        "tenant": "acme-corp",
+        "schemaDef": "ChangeItemRequest",
+        "body": {
+          "itemId": "$cursorItem",
+          "expectedVersion": 3,
+          "state": "done",
+          "completedSummary": "Merged cursor pagination and verified mobile consumer compatibility.",
+          "addPrUrls": ["https://github.com/acme/core-api/pull/101"]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "bodyMatch": {
+          "ok": true,
+          "item": {
+            "state": "done",
+            "completedBy": "jordan-demo/codex",
+            "claimVersion": 4
+          }
+        }
+      }
+    },
+    {
+      "id": "portable-sync-dry-run",
+      "description": "Portable sync dry-run validates full project including vision and milestones",
+      "request": {
+        "method": "POST",
+        "path": "/api/projects/sync",
+        "actor": "alex-demo/steward",
+        "tenant": "acme-corp",
+        "schemaDef": "SyncProjectPayload",
+        "body": {
+          "schemaVersion": "lattice-project/1",
+          "dryRun": true,
+          "project": {
+            "projectId": "chapter-launch",
+            "name": "Chapter Feed Launch",
+            "repos": ["core-api", "mobile-app"],
+            "vision": {
+              "summary": "Fast, reliable chapter feeds across API and mobile with offline continuity."
+            }
+          },
+          "milestones": [
+            { "milestoneId": "m1-api", "title": "API foundation", "status": "active", "order": 1 }
+          ],
+          "items": [
+            {
+              "externalKey": "api-cursor-paging",
+              "title": "Add cursor pagination to /v1/chapters",
+              "repo": "core-api",
+              "milestoneId": "m1-api",
+              "state": "done",
+              "priority": 1
+            }
+          ]
+        }
+      },
+      "expect": {
+        "status": 200,
+        "bodyMatch": {
+          "ok": true,
+          "contract": "lattice-project/1",
+          "dryRun": true
+        }
+      }
+    }
+  ]
+}

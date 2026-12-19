@@ -29,6 +29,9 @@ const TABLES = [
   "asks",
   "gh_activity",
   "overlaps",
+  "projects",
+  "milestones",
+  "work_items",
 ] as const;
 
 async function wipe(ctx: MutationCtx) {
@@ -216,6 +219,131 @@ export const demo = internalMutation({
       firstSeenAt: ago(2 * DAY_MS),
       ignored: true,
     });
+
+    // Teammate in people table with no Lattice agent seen yet (unknown vs inactive)
+    await ctx.db.insert("people", {
+      login: "sam-demo",
+      name: "sam",
+      aliases: [],
+      kind: "human",
+    });
+
+    const tenant = (
+      process.env.LATTICE_GITHUB_ORG?.trim() ||
+      process.env.LATTICE_ORG_NAME?.trim() ||
+      "lattice"
+    ).toLowerCase();
+    const syncRes = await ctx.runMutation(internal.projects.syncProject, {
+      tenant,
+      actor: `${me}/steward`,
+      login: me,
+      now: ago(4 * HOUR_MS),
+      payload: {
+        schemaVersion: "lattice-project/1",
+        project: {
+          projectId: "chapter-launch",
+          name: "Chapter Feed Launch",
+          summary: "Cross-repo rollout spanning core-api and mobile-app with rate limiting and offline cache.",
+          status: "active",
+          repos: ["core-api", "mobile-app"],
+          lead: me,
+          targetDate: "2026-07-15",
+          vision: {
+            summary: "Fast, reliable chapter feeds across API and mobile without duplicate client work.",
+            purpose: "Deliver predictable chapter loading across time zones and spotty mobile networks while keeping API and mobile contributors coordinated.",
+            audience: "Mobile readers plus core-api and mobile-app contributors.",
+            goals: [
+              "Ship cursor pagination on /v1/chapters before mobile rollout",
+              "Keep chapter endpoint p95 latency under 200ms",
+            ],
+            principles: [
+              "Server-owned feed ordering",
+              "Explicit handoffs between API and mobile work",
+            ],
+            nonGoals: ["Rewriting legacy billing webhooks during this launch"],
+            successMeasures: [
+              "Zero duplicate chapter rows in mobile feed",
+              "p95 /v1/chapters under 200ms over 7 days",
+            ],
+          },
+        },
+        milestones: [
+          {
+            milestoneId: "m1-api",
+            title: "API stability & rate limits",
+            status: "active",
+            order: 1,
+            targetDate: "2026-06-25",
+          },
+          {
+            milestoneId: "m2-mobile",
+            title: "Mobile feed & paywall polish",
+            status: "planned",
+            order: 2,
+            targetDate: "2026-07-15",
+          },
+        ],
+        items: [
+          {
+            externalKey: "chapter-peaks-fix",
+            title: "Chapter page never sends past peak dates",
+            repo: "core-api",
+            milestoneId: "m1-api",
+            state: "done",
+            priority: 1,
+            size: "S",
+            ownerLogin: them,
+            completedSummary: "Landed in core-api#58",
+            linkedPrUrls: ["https://github.com/example-org/core-api/pull/58"],
+          },
+          {
+            externalKey: "feeds-rate-limit",
+            title: "Rate-limit chapter endpoint",
+            repo: "core-api",
+            milestoneId: "m1-api",
+            state: "in_progress",
+            priority: 0,
+            size: "S",
+            ownerLogin: me,
+            labels: ["api", "reliability"],
+          },
+          {
+            externalKey: "cursor-pagination",
+            title: "Add cursor pagination to /v1/chapters",
+            repo: "core-api",
+            milestoneId: "m1-api",
+            state: "ready",
+            priority: 1,
+            size: "M",
+            labels: ["api"],
+          },
+          {
+            externalKey: "mobile-cursor-client",
+            title: "Adopt cursor pagination in mobile feed",
+            repo: "mobile-app",
+            milestoneId: "m2-mobile",
+            state: "backlog",
+            priority: 1,
+            size: "M",
+            dependsOn: ["cursor-pagination"],
+            labels: ["mobile"],
+          },
+          {
+            externalKey: "paywall-copy-audit",
+            title: "Align mobile paywall copy with launch guide",
+            repo: "mobile-app",
+            milestoneId: "m2-mobile",
+            state: "blocked",
+            priority: 2,
+            size: "S",
+            blockedReason: "Waiting for Pro screens fix to land before copy pass",
+          },
+        ],
+      },
+    });
+    if (!syncRes.ok) {
+      throw new Error(`demo project seed failed: ${syncRes.error}`);
+    }
 
     return { session: await issueSession(ctx, me, "alex") };
   },

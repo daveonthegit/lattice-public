@@ -16,6 +16,21 @@ import {
   renderSearchText,
   renderShowText,
 } from "./lib/knowledge";
+import {
+  findUnsupportedFields,
+  isMilestoneStatus,
+  isProjectStatus,
+  isWorkItemState,
+  normalizeVisionInput,
+  PROJECT_CONTRACT_VERSION,
+  renderCapabilitiesText,
+  renderItemsListText,
+  renderOnboardingText,
+  renderParticipationText,
+  renderProjectShowText,
+  renderProjectsListText,
+  renderVisionText,
+} from "./lib/projects";
 
 const http = httpRouter();
 
@@ -96,6 +111,35 @@ function asOptionalString(v: unknown): string | undefined {
 function asOptionalStringArray(v: unknown): string[] | undefined {
   if (!Array.isArray(v)) return undefined;
   return v.filter((item): item is string => typeof item === "string");
+}
+
+function asOptionalNumber(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) ? v : undefined;
+}
+
+function asNullableString(v: unknown): string | null | undefined {
+  if (v === null) return null;
+  return typeof v === "string" ? v : undefined;
+}
+
+async function authenticateProject(
+  ctx: ActionCtx,
+  request: Request,
+): Promise<
+  | {
+      login: string;
+      actor: string;
+      tokenHash: string;
+      tenant: string;
+    }
+  | Response
+> {
+  const auth = await authenticate(ctx, request);
+  if (auth instanceof Response) return auth;
+  if (!auth.tenant) {
+    return jsonResponse({ ok: false, error: "tenant_required" }, 403);
+  }
+  return { ...auth, tenant: auth.tenant };
 }
 
 function isTruthyParam(value: string | null): boolean {
@@ -286,6 +330,7 @@ http.route({
       files: asOptionalStringArray(body.files),
       prUrl: asOptionalString(body.prUrl),
       task,
+      workItemId: asOptionalString(body.workItemId),
       source,
       intentId: asOptionalString(body.intentId),
     });
@@ -571,6 +616,8 @@ http.route({
       prUrl,
       whatExists,
       intentId: asOptionalString(body.intentId),
+      workItemId: asOptionalString(body.workItemId),
+      tenant: auth.tenant,
       mergedSha: asOptionalString(body.mergedSha),
       files: asOptionalStringArray(body.files),
       auto: typeof body.auto === "boolean" ? body.auto : undefined,
@@ -673,6 +720,790 @@ http.route({
       ask,
       message: `${ask.askId} ${decision}`,
     });
+  }),
+});
+
+// ---------------------------------------------------------------------------
+// Projects, Vision, Backlogs, Milestones, Claiming, Handoffs & Sync (lattice-project/1)
+// ---------------------------------------------------------------------------
+
+const PROJECT_POST_KEYS = new Set([
+  "projectId",
+  "name",
+  "summary",
+  "status",
+  "repos",
+  "lead",
+  "targetDate",
+  "vision",
+  "expectedRevision",
+  "expectedVisionRevision",
+  "createOnly",
+]);
+const VISION_POST_KEYS = new Set(["projectId", "vision", "expectedVisionRevision"]);
+const MILESTONE_POST_KEYS = new Set([
+  "projectId",
+  "milestoneId",
+  "title",
+  "summary",
+  "status",
+  "order",
+  "targetDate",
+]);
+const ITEM_CREATE_KEYS = new Set([
+  "projectId",
+  "title",
+  "description",
+  "repo",
+  "milestoneId",
+  "state",
+  "priority",
+  "rank",
+  "size",
+  "labels",
+  "dependsOn",
+  "externalKey",
+  "idempotencyKey",
+  "externalRef",
+  "blockedReason",
+  "linkedPrUrls",
+  "linkedIntentIds",
+  "linkedAskIds",
+]);
+const ITEM_CHANGE_KEYS = new Set([
+  "itemId",
+  "expectedVersion",
+  "title",
+  "description",
+  "repo",
+  "milestoneId",
+  "state",
+  "priority",
+  "rank",
+  "size",
+  "labels",
+  "dependsOn",
+  "blockedReason",
+  "completedSummary",
+  "ownerLogin",
+  "force",
+  "addPrUrls",
+  "addIntentIds",
+  "addAskIds",
+  "addLandingIds",
+  "externalRef",
+]);
+const ITEM_CLAIM_KEYS = new Set([
+  "itemId",
+  "expectedVersion",
+  "force",
+  "allowBlocked",
+  "leaseMinutes",
+  "startIntent",
+  "branch",
+  "repo",
+]);
+const ITEM_RELEASE_KEYS = new Set([
+  "itemId",
+  "nextState",
+  "blockedReason",
+  "expectedVersion",
+]);
+const ITEM_HANDOFF_KEYS = new Set([
+  "itemId",
+  "note",
+  "to",
+  "nextState",
+  "blockedReason",
+  "expectedVersion",
+  "force",
+  "addPrUrls",
+  "addIntentIds",
+  "addAskIds",
+]);
+
+function rejectUnsupportedFields(
+  body: Record<string, unknown>,
+  allowed: Set<string>,
+): Response | null {
+  const unsupportedFields = findUnsupportedFields(body, allowed);
+  if (unsupportedFields.length > 0) {
+    return jsonResponse(
+      { ok: false, error: "unsupported_fields", unsupportedFields },
+      400,
+    );
+  }
+  return null;
+}
+
+// GET /api/projects/capabilities — explicit contract version & feature discovery
+http.route({
+  path: "/api/projects/capabilities",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const format = (url.searchParams.get("format") ?? "json").toLowerCase();
+    const data = await ctx.runQuery(internal.projects.getCapabilities, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+    });
+    if (format === "text") {
+      return textResponse(renderCapabilitiesText(data));
+    }
+    return jsonResponse({ ok: true, ...data });
+  }),
+});
+
+// GET /api/projects/vision?project=<slug>
+http.route({
+  path: "/api/projects/vision",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const project = url.searchParams.get("project")?.trim();
+    if (!project) {
+      return jsonResponse({ ok: false, error: "project_required" }, 400);
+    }
+    const format = (url.searchParams.get("format") ?? "json").toLowerCase();
+    const data = await ctx.runQuery(internal.projects.getVision, {
+      tenant: auth.tenant,
+      projectId: project,
+    });
+    if (!data) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
+    if (format === "text") {
+      return textResponse(renderVisionText(data));
+    }
+    return jsonResponse({ ok: true, ...data });
+  }),
+});
+
+// POST /api/projects/vision — revision-protected shared vision update
+http.route({
+  path: "/api/projects/vision",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, VISION_POST_KEYS);
+    if (bad) return bad;
+
+    const projectId = asOptionalString(body.projectId);
+    if (!projectId || body.vision === undefined) {
+      return jsonResponse(
+        { ok: false, error: "project_id_and_vision_required" },
+        400,
+      );
+    }
+    const visNorm = normalizeVisionInput(body.vision, "vision");
+    if (visNorm.unsupportedFields.length > 0) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "unsupported_fields",
+          unsupportedFields: visNorm.unsupportedFields,
+        },
+        400,
+      );
+    }
+    if (visNorm.invalid || !visNorm.vision) {
+      return jsonResponse(
+        { ok: false, error: "project_id_and_vision_required" },
+        400,
+      );
+    }
+
+    const res = await ctx.runMutation(internal.projects.updateVision, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      projectId,
+      vision: visNorm.vision,
+      expectedVisionRevision: asOptionalNumber(body.expectedVisionRevision),
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// GET /api/projects
+http.route({
+  path: "/api/projects",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const status = url.searchParams.get("status") ?? undefined;
+    if (status && !isProjectStatus(status)) {
+      return jsonResponse({ ok: false, error: "invalid_status" }, 400);
+    }
+    const repo = url.searchParams.get("repo") ?? undefined;
+    const format = (url.searchParams.get("format") ?? "json").toLowerCase();
+
+    const data = await ctx.runQuery(internal.projects.listProjects, {
+      tenant: auth.tenant,
+      status,
+      repo: repo || undefined,
+    });
+    if (format === "text") {
+      return textResponse(renderProjectsListText(auth.tenant, data.projects));
+    }
+    return jsonResponse({ ok: true, ...data });
+  }),
+});
+
+// POST /api/projects — create or upsert project
+http.route({
+  path: "/api/projects",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, PROJECT_POST_KEYS);
+    if (bad) return bad;
+
+    const projectId = asOptionalString(body.projectId);
+    const name = asOptionalString(body.name);
+    if (!projectId || !name) {
+      return jsonResponse({ ok: false, error: "project_id_and_name_required" }, 400);
+    }
+    const statusRaw = asOptionalString(body.status);
+    let projectStatus: ReturnType<typeof isProjectStatus> extends true ? never : ("active" | "paused" | "done" | "archived" | undefined);
+    if (statusRaw !== undefined) {
+      if (!isProjectStatus(statusRaw)) {
+        return jsonResponse({ ok: false, error: "invalid_status" }, 400);
+      }
+      projectStatus = statusRaw;
+    }
+    const visNorm = normalizeVisionInput(body.vision, "vision");
+    if (visNorm.unsupportedFields.length > 0) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: "unsupported_fields",
+          unsupportedFields: visNorm.unsupportedFields,
+        },
+        400,
+      );
+    }
+    if (visNorm.invalid) {
+      return jsonResponse({ ok: false, error: "invalid_vision" }, 400);
+    }
+
+    const res = await ctx.runMutation(internal.projects.upsertProject, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      projectId,
+      name,
+      summary: typeof body.summary === "string" ? body.summary : undefined,
+      status: projectStatus,
+      repos: asOptionalStringArray(body.repos),
+      lead: typeof body.lead === "string" ? body.lead : undefined,
+      targetDate: typeof body.targetDate === "string" ? body.targetDate : undefined,
+      vision: visNorm.vision,
+      expectedRevision: asOptionalNumber(body.expectedRevision),
+      expectedVisionRevision: asOptionalNumber(body.expectedVisionRevision),
+      createOnly: body.createOnly === true,
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// GET /api/projects/show?project=<slug>
+http.route({
+  path: "/api/projects/show",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const project = url.searchParams.get("project")?.trim();
+    if (!project) {
+      return jsonResponse({ ok: false, error: "project_required" }, 400);
+    }
+    const format = (url.searchParams.get("format") ?? "json").toLowerCase();
+
+    const data = await ctx.runQuery(internal.projects.showProject, {
+      tenant: auth.tenant,
+      projectId: project,
+      viewerLogin: auth.login,
+    });
+    if (!data) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
+    if (format === "text") {
+      return textResponse(renderProjectShowText(data));
+    }
+    return jsonResponse({ ok: true, ...data });
+  }),
+});
+
+// POST /api/projects/milestones
+http.route({
+  path: "/api/projects/milestones",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, MILESTONE_POST_KEYS);
+    if (bad) return bad;
+
+    const projectId = asOptionalString(body.projectId);
+    const title = asOptionalString(body.title);
+    if (!projectId || !title) {
+      return jsonResponse({ ok: false, error: "project_id_and_title_required" }, 400);
+    }
+    const statusRaw = asOptionalString(body.status);
+    let milestoneStatus: "planned" | "active" | "done" | "dropped" | undefined;
+    if (statusRaw !== undefined) {
+      if (!isMilestoneStatus(statusRaw)) {
+        return jsonResponse({ ok: false, error: "invalid_status" }, 400);
+      }
+      milestoneStatus = statusRaw;
+    }
+
+    const res = await ctx.runMutation(internal.projects.upsertMilestone, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      projectId,
+      milestoneId: asOptionalString(body.milestoneId),
+      title,
+      summary: typeof body.summary === "string" ? body.summary : undefined,
+      status: milestoneStatus,
+      order: asOptionalNumber(body.order),
+      targetDate: typeof body.targetDate === "string" ? body.targetDate : undefined,
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// GET /api/projects/items
+http.route({
+  path: "/api/projects/items",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const projectId = url.searchParams.get("project") ?? undefined;
+    const milestoneId = url.searchParams.get("milestone") ?? undefined;
+    const repo = url.searchParams.get("repo") ?? undefined;
+    const stateParam = url.searchParams.get("state") ?? undefined;
+    const states = stateParam
+      ? stateParam
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : undefined;
+    if (states && states.some((s) => !isWorkItemState(s))) {
+      return jsonResponse({ ok: false, error: "invalid_state" }, 400);
+    }
+    const owner = url.searchParams.get("owner") ?? undefined;
+    const claimable = isTruthyParam(url.searchParams.get("claimable"));
+    const blocked = isTruthyParam(url.searchParams.get("blocked"));
+    const includeClosed = isTruthyParam(url.searchParams.get("includeClosed"));
+    const format = (url.searchParams.get("format") ?? "json").toLowerCase();
+
+    const data = await ctx.runQuery(internal.projects.listItems, {
+      tenant: auth.tenant,
+      viewerLogin: auth.login,
+      projectId: projectId || undefined,
+      milestoneId: milestoneId || undefined,
+      repo: repo || undefined,
+      states,
+      owner: owner || undefined,
+      claimable,
+      blocked,
+      includeClosed,
+    });
+    if (format === "text") {
+      const header = `lattice items (${auth.tenant}${projectId ? `/${projectId}` : ""}) | ${data.items.length} item${data.items.length === 1 ? "" : "s"}`;
+      return textResponse(renderItemsListText(header, data.items));
+    }
+    return jsonResponse({ ok: true, ...data });
+  }),
+});
+
+// POST /api/projects/items — create work item (idempotent on externalKey)
+http.route({
+  path: "/api/projects/items",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, ITEM_CREATE_KEYS);
+    if (bad) return bad;
+
+    const projectId = asOptionalString(body.projectId);
+    const title = asOptionalString(body.title);
+    if (!projectId || !title) {
+      return jsonResponse({ ok: false, error: "project_id_and_title_required" }, 400);
+    }
+    const stateRaw = asOptionalString(body.state);
+    let itemState: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "dropped" | undefined;
+    if (stateRaw !== undefined) {
+      if (!isWorkItemState(stateRaw)) {
+        return jsonResponse({ ok: false, error: "invalid_state" }, 400);
+      }
+      itemState = stateRaw;
+    }
+    const sizeRaw = asOptionalString(body.size);
+    const size =
+      sizeRaw === "S" || sizeRaw === "M" || sizeRaw === "L"
+        ? sizeRaw
+        : sizeRaw === undefined
+          ? undefined
+          : null;
+    if (size === null) {
+      return jsonResponse({ ok: false, error: "invalid_size" }, 400);
+    }
+    const priority =
+      typeof body.priority === "number" || typeof body.priority === "string"
+        ? body.priority
+        : undefined;
+
+    const res = await ctx.runMutation(internal.projects.createItem, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      projectId,
+      title,
+      description: typeof body.description === "string" ? body.description : undefined,
+      repo: asOptionalString(body.repo),
+      milestoneId: asOptionalString(body.milestoneId),
+      state: itemState,
+      priority,
+      rank: asOptionalNumber(body.rank),
+      size,
+      labels: asOptionalStringArray(body.labels),
+      dependsOn: asOptionalStringArray(body.dependsOn),
+      externalKey: asOptionalString(body.externalKey) ?? asOptionalString(body.idempotencyKey),
+      externalRef: asOptionalString(body.externalRef),
+      blockedReason: asOptionalString(body.blockedReason),
+      linkedPrUrls: asOptionalStringArray(body.linkedPrUrls),
+      linkedIntentIds: asOptionalStringArray(body.linkedIntentIds),
+      linkedAskIds: asOptionalStringArray(body.linkedAskIds),
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// POST /api/projects/items/change — update fields, state, priority, dependencies, links
+http.route({
+  path: "/api/projects/items/change",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, ITEM_CHANGE_KEYS);
+    if (bad) return bad;
+
+    const itemId = asOptionalString(body.itemId);
+    if (!itemId) {
+      return jsonResponse({ ok: false, error: "item_id_required" }, 400);
+    }
+    const stateRaw = asOptionalString(body.state);
+    let changeState: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "dropped" | undefined;
+    if (stateRaw !== undefined) {
+      if (!isWorkItemState(stateRaw)) {
+        return jsonResponse({ ok: false, error: "invalid_state" }, 400);
+      }
+      changeState = stateRaw;
+    }
+    let size: "S" | "M" | "L" | null | undefined;
+    if (body.size === null) size = null;
+    else if (body.size !== undefined) {
+      if (body.size === "S" || body.size === "M" || body.size === "L") {
+        size = body.size;
+      } else {
+        return jsonResponse({ ok: false, error: "invalid_size" }, 400);
+      }
+    }
+    const priority =
+      typeof body.priority === "number" || typeof body.priority === "string"
+        ? body.priority
+        : undefined;
+
+    const res = await ctx.runMutation(internal.projects.changeItem, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      itemId,
+      expectedVersion: asOptionalNumber(body.expectedVersion),
+      title: asOptionalString(body.title),
+      description: asNullableString(body.description),
+      repo: asNullableString(body.repo),
+      milestoneId: asNullableString(body.milestoneId),
+      state: changeState,
+      priority,
+      rank: asOptionalNumber(body.rank),
+      size,
+      labels: asOptionalStringArray(body.labels),
+      dependsOn: asOptionalStringArray(body.dependsOn),
+      blockedReason: asNullableString(body.blockedReason),
+      completedSummary: asNullableString(body.completedSummary),
+      ownerLogin: asNullableString(body.ownerLogin),
+      force: body.force === true,
+      addPrUrls: asOptionalStringArray(body.addPrUrls),
+      addIntentIds: asOptionalStringArray(body.addIntentIds),
+      addAskIds: asOptionalStringArray(body.addAskIds),
+      addLandingIds: asOptionalStringArray(body.addLandingIds),
+      externalRef: asNullableString(body.externalRef),
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// POST /api/projects/items/claim — atomic concurrent-safe claim
+http.route({
+  path: "/api/projects/items/claim",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, ITEM_CLAIM_KEYS);
+    if (bad) return bad;
+
+    const itemId = asOptionalString(body.itemId);
+    if (!itemId) {
+      return jsonResponse({ ok: false, error: "item_id_required" }, 400);
+    }
+
+    const res = await ctx.runMutation(internal.projects.claimItem, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      itemId,
+      expectedVersion: asOptionalNumber(body.expectedVersion),
+      force: body.force === true,
+      allowBlocked: body.allowBlocked === true,
+      leaseMinutes: asOptionalNumber(body.leaseMinutes),
+      startIntent: body.startIntent === true,
+      branch: asOptionalString(body.branch),
+      repo: asOptionalString(body.repo),
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// POST /api/projects/items/release — release active claim
+http.route({
+  path: "/api/projects/items/release",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, ITEM_RELEASE_KEYS);
+    if (bad) return bad;
+
+    const itemId = asOptionalString(body.itemId);
+    if (!itemId) {
+      return jsonResponse({ ok: false, error: "item_id_required" }, 400);
+    }
+    const nextStateRaw = asOptionalString(body.nextState);
+    let releaseState: "backlog" | "ready" | "in_progress" | "blocked" | "in_review" | "done" | "dropped" | undefined;
+    if (nextStateRaw !== undefined) {
+      if (!isWorkItemState(nextStateRaw)) {
+        return jsonResponse({ ok: false, error: "invalid_release_state" }, 400);
+      }
+      releaseState = nextStateRaw;
+    }
+
+    const res = await ctx.runMutation(internal.projects.releaseItem, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      itemId,
+      nextState: releaseState,
+      blockedReason: asOptionalString(body.blockedReason),
+      expectedVersion: asOptionalNumber(body.expectedVersion),
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// POST /api/projects/items/handoff — explicit handoff with context note
+http.route({
+  path: "/api/projects/items/handoff",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    const bad = rejectUnsupportedFields(body, ITEM_HANDOFF_KEYS);
+    if (bad) return bad;
+
+    const itemId = asOptionalString(body.itemId);
+    const note = asOptionalString(body.note);
+    if (!itemId || !note) {
+      return jsonResponse(
+        { ok: false, error: "item_id_and_note_required" },
+        400,
+      );
+    }
+    const nextStateRaw = asOptionalString(body.nextState);
+    let nextState:
+      | "backlog"
+      | "ready"
+      | "in_progress"
+      | "blocked"
+      | "in_review"
+      | "done"
+      | "dropped"
+      | undefined;
+    if (nextStateRaw !== undefined) {
+      if (!isWorkItemState(nextStateRaw)) {
+        return jsonResponse({ ok: false, error: "invalid_state" }, 400);
+      }
+      nextState = nextStateRaw;
+    }
+
+    const res = await ctx.runMutation(internal.projects.handoffItem, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      itemId,
+      note,
+      to: asNullableString(body.to),
+      nextState,
+      blockedReason: asOptionalString(body.blockedReason),
+      expectedVersion: asOptionalNumber(body.expectedVersion),
+      force: body.force === true,
+      addPrUrls: asOptionalStringArray(body.addPrUrls),
+      addIntentIds: asOptionalStringArray(body.addIntentIds),
+      addAskIds: asOptionalStringArray(body.addAskIds),
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// POST /api/projects/sync — idempotent portable import/sync (lattice-project/1)
+http.route({
+  path: "/api/projects/sync",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    if (!body) return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+    if (
+      !body.project ||
+      typeof body.project !== "object" ||
+      Array.isArray(body.project)
+    ) {
+      return jsonResponse({ ok: false, error: "project_required" }, 400);
+    }
+
+    const res = await ctx.runMutation(internal.projects.syncProject, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      login: auth.login,
+      payload: body,
+    });
+    const { status, ...rest } = res;
+    return jsonResponse(rest, status);
+  }),
+});
+
+// GET /api/projects/export?project=<slug>
+http.route({
+  path: "/api/projects/export",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const project = url.searchParams.get("project")?.trim();
+    if (!project) {
+      return jsonResponse({ ok: false, error: "project_required" }, 400);
+    }
+    const exported = await ctx.runQuery(internal.projects.exportProject, {
+      tenant: auth.tenant,
+      projectId: project,
+    });
+    if (!exported) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
+    return jsonResponse({ ok: true, ...exported });
+  }),
+});
+
+// GET /api/projects/participation[?project=<slug>][&format=json|text]
+http.route({
+  path: "/api/projects/participation",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const project = url.searchParams.get("project")?.trim() || undefined;
+    const format = (url.searchParams.get("format") ?? "json").toLowerCase();
+
+    const data = await ctx.runQuery(internal.projects.getParticipation, {
+      tenant: auth.tenant,
+      projectId: project,
+    });
+    if (!data) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
+    if (format === "text") {
+      return textResponse(renderParticipationText(data));
+    }
+    return jsonResponse({ ok: true, ...data });
+  }),
+});
+
+// GET /api/projects/onboarding[?project=<slug>][&format=json|text]
+http.route({
+  path: "/api/projects/onboarding",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const url = new URL(request.url);
+    const project = url.searchParams.get("project")?.trim() || undefined;
+    const format = (url.searchParams.get("format") ?? "json").toLowerCase();
+
+    const data = await ctx.runQuery(internal.projects.getOnboarding, {
+      tenant: auth.tenant,
+      actor: auth.actor,
+      projectId: project,
+      baseUrl: publicBaseUrl(request),
+    });
+    if (format === "text") {
+      return textResponse(renderOnboardingText(data));
+    }
+    return jsonResponse({ ok: true, ...data });
   }),
 });
 

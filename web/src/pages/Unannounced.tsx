@@ -2,9 +2,11 @@ import { useMutation, useQuery } from "convex/react";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
+import { ParticipationPanel } from "../ParticipationPanel";
 import { useApp } from "../ctx";
 import { dayHeading } from "../format";
 import { Avatar, Icon, Loading, UnannRow } from "../ui";
+import "./projects.css";
 
 export function UnannouncedPage() {
   const { session, viewer, toast } = useApp();
@@ -103,6 +105,12 @@ export function UnannouncedPage() {
           <p className="note" style={{ margin: 0 }}>From a terminal, posting an intent on the branch clears it the same way: <span className="mono nowrap">lattice post "…" --branch &lt;name&gt;</span></p>
         </section>
       </div>
+
+      {data.participation && (
+        <div className="section">
+          <ParticipationPanel data={data.participation} />
+        </div>
+      )}
     </main>
   );
 }

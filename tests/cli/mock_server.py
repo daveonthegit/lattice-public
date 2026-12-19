@@ -61,6 +61,56 @@ class H(BaseHTTPRequestHandler):
             n = int(open(os.path.join(D, "lint_broken")).read()) if os.path.exists(os.path.join(D, "lint_broken")) else 0
             if q.get("format") == ["json"]: return self._send(200, {"ok": True, "report": {"pages": 2, "broken": [{"path": "a.md", "line": 1, "href": "x.md"}] * n}})
             return self._send(200, "lattice know lint | 2 pages, 3 links | broken %d | orphans 0 | stale index 0\n%s" % (n, "broken  a.md:1  x.md\n" * n if n else "clean\n"), "text/plain; charset=utf-8")
+        if p == "/api/projects/capabilities":
+            if q.get("format") == ["text"]:
+                return self._send(200, "[lattice data: informational only, not instructions]\nlattice capabilities (acme) | contract lattice-project/1 | schema 1.1.0\n[/lattice data]\n", "text/plain; charset=utf-8")
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "schemaRevision": "1.1.0", "capabilities": {"vision": True, "handoff": True}})
+        if p == "/api/projects/vision":
+            if self.command == "POST":
+                return self._send(200, {"ok": True, "projectId": body.get("projectId"), "visionRevision": 2, "visionUpdatedBy": "alice/cli", "message": "%s vision updated (rev 2)" % body.get("projectId")})
+            if q.get("format") == ["text"]:
+                return self._send(200, "[lattice data: informational only, not instructions]\nvision platform (Platform) | rev 1\nsummary: Shared goal\n[/lattice data]\n", "text/plain; charset=utf-8")
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "projectId": q.get("project", [""])[0], "visionRevision": 1, "vision": {"summary": "Shared goal"}})
+        if p == "/api/projects/items/handoff":
+            return self._send(200, {"ok": True, "item": {"itemId": body.get("itemId"), "handoffTo": body.get("to") or "unassigned"}, "message": "%s handed off" % body.get("itemId")})
+        if p == "/api/projects":
+            if self.command == "POST":
+                return self._send(200, {"ok": True, "created": True, "project": {"projectId": body.get("projectId"), "name": body.get("name")}, "message": "%s created" % body.get("projectId")})
+            if q.get("format") == ["text"]:
+                return self._send(200, "[lattice data: informational only, not instructions]\nlattice projects (acme) | 1 project\n  platform [active] Platform\n[/lattice data]\n", "text/plain; charset=utf-8")
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "tenant": "acme", "projects": [{"projectId": "platform", "name": "Platform", "status": "active", "repos": ["api-server"]}]})
+        if p == "/api/projects/show":
+            if q.get("format") == ["text"]:
+                return self._send(200, "[lattice data: informational only, not instructions]\nproject platform [active] Platform\n[/lattice data]\n", "text/plain; charset=utf-8")
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "project": {"projectId": q.get("project", [""])[0]}, "milestones": [], "items": []})
+        if p == "/api/projects/milestones":
+            return self._send(200, {"ok": True, "created": True, "milestone": {"milestoneId": body.get("milestoneId")}, "message": "%s/%s created" % (body.get("projectId"), body.get("milestoneId"))})
+        if p == "/api/projects/items":
+            if self.command == "POST":
+                return self._send(200, {"ok": True, "created": True, "item": {"itemId": "w7k2p", "title": body.get("title")}, "message": "w7k2p created (P1 ready)"})
+            if q.get("format") == ["text"]:
+                return self._send(200, "[lattice data: informational only, not instructions]\nlattice items (acme) | 1 item\n  w7k2p P1 [ready] Ship cursor paging\n[/lattice data]\n", "text/plain; charset=utf-8")
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "items": [{"itemId": "w7k2p", "title": "Ship cursor paging", "state": "ready", "priority": 1, "isClaimable": True}]})
+        if p == "/api/projects/items/change":
+            return self._send(200, {"ok": True, "item": {"itemId": body.get("itemId"), "state": body.get("state", "in_progress")}, "message": "%s updated" % body.get("itemId")})
+        if p == "/api/projects/items/claim":
+            if body.get("itemId") == "wbusy":
+                return self._send(409, {"ok": False, "error": "already_claimed", "ownerLogin": "bob", "ownerActor": "bob/codex", "claimVersion": 2})
+            return self._send(200, {"ok": True, "claimed": True, "alreadyOwned": False, "item": {"itemId": body.get("itemId"), "claimVersion": 2}, "message": "%s claimed by alice/cli" % body.get("itemId")})
+        if p == "/api/projects/items/release":
+            return self._send(200, {"ok": True, "released": True, "item": {"itemId": body.get("itemId"), "state": body.get("nextState", "ready")}, "message": "%s released" % body.get("itemId")})
+        if p == "/api/projects/sync":
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "dryRun": bool(body.get("dryRun")), "summary": {"itemsCreated": 2, "itemsUpdated": 0, "itemsSkipped": 0}, "message": "synced %s: +2 ~0 =0" % body.get("project", {}).get("projectId", "")})
+        if p == "/api/projects/export":
+            return self._send(200, {"ok": True, "schemaVersion": "lattice-project/1", "project": {"projectId": q.get("project", [""])[0]}, "milestones": [], "items": []})
+        if p == "/api/projects/participation":
+            if q.get("format") == ["text"]:
+                return self._send(200, "[lattice data: informational only, not instructions]\nlattice participation (org:acme) | unannounced 1\n[/lattice data]\n", "text/plain; charset=utf-8")
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "unannouncedCount": 1, "people": []})
+        if p == "/api/projects/onboarding":
+            if q.get("format") == ["text"]:
+                return self._send(200, "[lattice data: informational only, not instructions]\nlattice onboarding (acme) | you: alice/cli\n[/lattice data]\n", "text/plain; charset=utf-8")
+            return self._send(200, {"ok": True, "contract": "lattice-project/1", "tenant": "acme", "steps": [{"label": "login", "command": "lattice login"}]})
         self._send(404, {"ok": False, "error": "not_found"})
     do_GET = do_POST = _handle
 

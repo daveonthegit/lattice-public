@@ -1,6 +1,6 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx } from "../_generated/server";
-import { generateShortId } from "./ids";
+import { generateScopedId, generateShortId } from "./ids";
 import { findOverlapMatches, makeOverlapKey } from "./overlaps";
 import { normalizeLogin, parseActor, sanitizeOneLine } from "./sanitize";
 
@@ -103,6 +103,36 @@ export async function allocateAskId(ctx: MutationCtx): Promise<string> {
     if (!existing) return candidate;
   }
   throw new Error("Failed to allocate unique ask ID");
+}
+
+export async function allocateWorkItemId(ctx: MutationCtx): Promise<string> {
+  for (let i = 0; i < 64; i++) {
+    const candidate = generateScopedId("w");
+    const existing = await ctx.db
+      .query("work_items")
+      .withIndex("by_itemId", (q) => q.eq("itemId", candidate))
+      .first();
+    if (!existing) return candidate;
+  }
+  throw new Error("Failed to allocate unique work item ID");
+}
+
+export async function allocateMilestoneId(
+  ctx: MutationCtx,
+  tenant: string,
+  projectId: string,
+): Promise<string> {
+  for (let i = 0; i < 64; i++) {
+    const candidate = generateScopedId("m");
+    const existing = await ctx.db
+      .query("milestones")
+      .withIndex("by_tenant_project_milestoneId", (q) =>
+        q.eq("tenant", tenant).eq("projectId", projectId).eq("milestoneId", candidate),
+      )
+      .first();
+    if (!existing) return candidate;
+  }
+  throw new Error("Failed to allocate unique milestone ID");
 }
 
 export function getExtraIgnoredFiles(): string[] {

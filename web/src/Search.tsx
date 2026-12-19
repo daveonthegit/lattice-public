@@ -113,9 +113,38 @@ export function AllResults({ q }: { q: string }) {
   const now = Date.now();
   if (res === undefined) return <Skeleton />;
   if (!res.ok) return <Denied />;
-  const empty = res.knowledge.length + res.landings.length + res.intents.length + res.asks.length === 0;
+  const projects = res.projects ?? [];
+  const workItems = res.workItems ?? [];
+  const empty =
+    res.knowledge.length +
+      res.landings.length +
+      res.intents.length +
+      res.asks.length +
+      projects.length +
+      workItems.length ===
+    0;
   return (
     <div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>
+      {projects.map((p) => (
+        <Link key={p.projectId} className="kitem" to={`/projects/${p.projectId}`}>
+          <Icon name="checklist-minimalistic" />
+          <div>
+            <div className="t">{p.name}</div>
+            <div className="p">{p.projectId} · {p.repos.join(", ") || "no repos"}</div>
+            <div className="from"><span className="kind">Project, {p.status}</span>· {p.counts.claimable} claimable · {p.counts.done}/{p.counts.total} done</div>
+          </div>
+        </Link>
+      ))}
+      {workItems.map((it) => (
+        <Link key={it.itemId} className="kitem" to={`/projects/${it.projectId}`}>
+          <Icon name="checklist-minimalistic" />
+          <div>
+            <div className="t">{it.title}</div>
+            <div className="p">{it.itemId} · {it.projectId}{it.repo ? ` · ${it.repo}` : ""}</div>
+            <div className="from"><span className="kind">{it.priorityLabel} · {it.state}</span>· {it.ownerActor ?? it.ownerLogin ?? "unassigned"}</div>
+          </div>
+        </Link>
+      ))}
       {res.knowledge.map((h) => <KnowledgeHit key={h.path} h={h} />)}
       {res.landings.map((l) => (
         <a key={l.landingId} className="kitem" href={l.prUrl} target="_blank" rel="noreferrer">

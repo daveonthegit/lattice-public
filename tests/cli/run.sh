@@ -394,5 +394,83 @@ check "tenant header sent" "$(jqlast '.tenant=="Gamma-Org"' && echo 0 || echo 1)
 reset; ( cd "$REPO" && "$LATTICE" post x >/dev/null )
 check "acme repo uses acme token" "$(jqlast '.auth=="Bearer lat_'$(printf 'a%.0s' $(seq 64))'"' && echo 0 || echo 1)" "$(last)"
 
+# =================== projects, backlog items, sync, participation, doctor ===================
+reset; write_cfg "$URL"
+out="$("$LATTICE" project list)"
+check "project list text" "$([[ "$out" == *"[lattice data"* && "$out" == *"platform"* ]] && jqlast '.path=="/api/projects" and .query.format=="text"' && echo 0 || echo 1)" "$out $(last)"
+out="$("$LATTICE" project list --status active --repo api-server --json)"
+check "project list --json" "$(echo "$out" | jq -e '.ok==true and .contract=="lattice-project/1"' >/dev/null && jqlast '.query.status=="active" and .query.repo=="api-server" and .query.format=="json"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" project create platform-v2 "Platform v2" --repos core-api,mobile-app --lead alice --target 2026-07-01)"
+check "project create sends repos, lead, targetDate" "$([[ "$out" == *"platform-v2 created"* ]] && jqlast '.path=="/api/projects" and .body.projectId=="platform-v2" and .body.repos==["core-api","mobile-app"] and .body.lead=="alice" and .body.targetDate=="2026-07-01"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" project show platform-v2 --json)"
+check "project show --json" "$(echo "$out" | jq -e '.ok==true and .project.projectId=="platform-v2"' >/dev/null && jqlast '.path=="/api/projects/show" and .query.project=="platform-v2"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" project milestone platform-v2 m1 "API foundation" --order 1 --status active --target 2026-06-01)"
+check "project milestone upsert" "$([[ "$out" == *"platform-v2/m1 created"* ]] && jqlast '.path=="/api/projects/milestones" and .body.order==1 and .body.status=="active"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" item add platform-v2 "Add cursor paging" --priority P1 --milestone m1 --repo core-api --state ready --depends w0001 --key api-paging --labels api,perf)"
+check "item add sends priority, depends, externalKey, labels" "$([[ "$out" == *"w7k2p created"* ]] && jqlast '.path=="/api/projects/items" and .body.priority=="P1" and .body.dependsOn==["w0001"] and .body.externalKey=="api-paging" and .body.labels==["api","perf"]' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" item list --project platform-v2 --ready --owner unassigned --json)"
+check "item list --ready --json" "$(echo "$out" | jq -e '.ok==true and .items[0].itemId=="w7k2p"' >/dev/null && jqlast '.query.project=="platform-v2" and .query.claimable=="1" and .query.owner=="unassigned"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" item claim w7k2p --expected-version 1 --start --json)"
+check "item claim --start --json" "$(echo "$out" | jq -e '.ok==true and .claimed==true' >/dev/null && jqlast '.path=="/api/projects/items/claim" and .body.expectedVersion==1 and .body.startIntent==true' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" item claim wbusy --json 2>&1)"; rc=$?
+check "item claim 409 already_claimed returns machine-readable json + exit 1" "$([ $rc = 1 ] && echo "$out" | jq -e '.ok==false and .error=="already_claimed" and .ownerActor=="bob/codex"' >/dev/null && echo 0 || echo 1)" "rc=$rc $out"
+
+out="$("$LATTICE" item claim wbusy 2>&1)"; rc=$?
+check "item claim 409 text mentions owner" "$([ $rc = 1 ] && [[ "$out" == *"already_claimed"* && "$out" == *"bob/codex"* ]] && echo 0 || echo 1)" "rc=$rc $out"
+
+out="$("$LATTICE" item update w7k2p --state in_review --priority P0 --add-pr https://github.com/acme/core-api/pull/99 --expected-version 2)"
+check "item update sends state, priority, addPrUrls, expectedVersion" "$([[ "$out" == *"w7k2p updated"* ]] && jqlast '.path=="/api/projects/items/change" and .body.state=="in_review" and .body.priority=="P0" and .body.addPrUrls==["https://github.com/acme/core-api/pull/99"] and .body.expectedVersion==2' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" project capabilities --json)"
+check "project capabilities --json" "$(echo "$out" | jq -e '.ok==true and .contract=="lattice-project/1" and .capabilities.vision==true' >/dev/null && jqlast '.path=="/api/projects/capabilities"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" project vision platform-v2 --json)"
+check "project vision --json" "$(echo "$out" | jq -e '.ok==true and .visionRevision==1' >/dev/null && jqlast '.path=="/api/projects/vision" and .query.project=="platform-v2"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" project vision-set platform-v2 --summary "Fast feeds" --purpose "Predictable chapter loading" --goal "Sub-200ms p95" --principle "Server ordering" --non-goal "Billing rewrite" --measure "Zero dupes" --expected-revision 1 --json)"
+check "project vision-set sends structured vision + expectedVisionRevision" "$(echo "$out" | jq -e '.ok==true and .visionRevision==2' >/dev/null && jqlast '.path=="/api/projects/vision" and .body.expectedVisionRevision==1 and .body.vision.goals==["Sub-200ms p95"] and .body.vision.nonGoals==["Billing rewrite"]' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" item handoff w7k2p "API done; ready for mobile" --to bob --state in_review --add-pr https://github.com/acme/core-api/pull/101 --expected-version 2 --json)"
+check "item handoff sends note, to, nextState, addPrUrls, expectedVersion" "$(echo "$out" | jq -e '.ok==true' >/dev/null && jqlast '.path=="/api/projects/items/handoff" and .body.to=="bob" and .body.nextState=="in_review" and .body.expectedVersion==2' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" item release w7k2p --state blocked --reason "waiting on schema" --expected-version 3)"
+check "item release sends nextState and blockedReason" "$([[ "$out" == *"w7k2p released"* ]] && jqlast '.path=="/api/projects/items/release" and .body.nextState=="blocked" and .body.blockedReason=="waiting on schema" and .body.expectedVersion==3' && echo 0 || echo 1)" "$out $(last)"
+
+out="$(printf '{"schemaVersion":"lattice-project/1","project":{"projectId":"platform-v2","name":"Platform v2"},"items":[]}' | "$LATTICE" project sync - --dry-run --mode upsert --json)"
+check "project sync from stdin with --dry-run" "$(echo "$out" | jq -e '.ok==true and .dryRun==true' >/dev/null && jqlast '.path=="/api/projects/sync" and .body.dryRun==true and .body.mode=="upsert"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" project export platform-v2)"
+check "project export prints portable JSON" "$(echo "$out" | jq -e '.schemaVersion=="lattice-project/1" and .project.projectId=="platform-v2"' >/dev/null && echo 0 || echo 1)" "$out"
+
+out="$("$LATTICE" project participation platform-v2 --json)"
+check "project participation --json" "$(echo "$out" | jq -e '.ok==true and .unannouncedCount==1' >/dev/null && jqlast '.path=="/api/projects/participation" and .query.project=="platform-v2"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" onboard platform-v2 --json)"
+check "onboard --json" "$(echo "$out" | jq -e '.ok==true and .contract=="lattice-project/1"' >/dev/null && jqlast '.path=="/api/projects/onboarding" and .query.project=="platform-v2"' && echo 0 || echo 1)" "$out $(last)"
+
+out="$("$LATTICE" doctor --json)"
+check "doctor --json checks auth, server, and hooks" "$(echo "$out" | jq -e '.ok==true and .loggedIn==true and .serverOk==true and (.hooks|has("claude"))' >/dev/null && echo 0 || echo 1)" "$out"
+
+# post and land support --item linking
+reset; "$LATTICE" post "Work on paging" --item w7k2p >/dev/null
+check "post --item sends workItemId" "$(jqlast '.path=="/api/intents" and .body.workItemId=="w7k2p"' && echo 0 || echo 1)" "$(last)"
+reset; "$LATTICE" land https://github.com/acme/core-api/pull/99 "Cursor paging exists" --item w7k2p >/dev/null
+check "land --item sends workItemId" "$(jqlast '.path=="/api/landings" and .body.workItemId=="w7k2p"' && echo 0 || echo 1)" "$(last)"
+
+# offline safety for project & item commands
+write_cfg "$DEAD"
+for c in 'project list' 'item list' 'item claim w7k2p' 'project participation' 'onboard'; do
+  out="$($LATTICE $c 2>&1)"; rc=$?
+  check "offline: $c" "$([ $rc = 0 ] && [ "$out" = "lattice: offline, nothing posted" ] && echo 0 || echo 1)" "rc=$rc $out"
+done
+write_cfg "$URL"
+
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

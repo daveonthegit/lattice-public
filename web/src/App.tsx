@@ -12,6 +12,8 @@ import { KnowledgePage } from "./pages/Knowledge";
 import { KnowledgeDocPage } from "./pages/KnowledgeDoc";
 import { NowPage } from "./pages/Now";
 import { PersonPage } from "./pages/Person";
+import { ProjectDetailPage } from "./pages/ProjectDetail";
+import { ProjectsPage } from "./pages/Projects";
 import { RepoPage } from "./pages/Repo";
 import { UnannouncedPage } from "./pages/Unannounced";
 
@@ -35,6 +37,8 @@ export function App() {
             <Shell session={session} org={info.org} viewer={info.login} onSignOut={() => setSession(null)}>
               <Routes>
                 <Route index element={<NowPage />} />
+                <Route path="projects" element={<ProjectsPage />} />
+                <Route path="projects/:projectId" element={<ProjectDetailPage />} />
                 <Route path="asks" element={<AsksPage />} />
                 <Route path="i/:id" element={<IntentPage />} />
                 <Route path="people/:login" element={<PersonPage />} />

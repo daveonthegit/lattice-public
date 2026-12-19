@@ -8,8 +8,8 @@ Each org runs its own Convex project for live state (intents, landings, asks, ov
 
 This repository currently implements Phase 1:
 
-- **Convex schema & append-only event log** (`convex/schema.ts`): `events`, `people`, `actors`, `tokens`, `intents`, `landings`, `asks`, `gh_activity`, and `overlaps`.
-- **CLI-facing HTTP actions** (`convex/http.ts`): `/api/health`, `/api/login`, `/api/tokens/revoke`, `/api/intents`, `/api/intents/touch`, `/api/intents/drop`, `/api/look` (plain text and `--json`), `/api/landings`, `/api/asks`, and `/api/asks/reply`. See [docs/http-contract.md](docs/http-contract.md) for the full contract.
+- **Convex schema & append-only event log** (`convex/schema.ts`): `events`, `people`, `actors`, `tokens`, `intents`, `landings`, `asks`, `gh_activity`, `overlaps`, `projects`, `milestones`, and `work_items`.
+- **CLI-facing HTTP actions** (`convex/http.ts`): `/api/health`, `/api/login`, `/api/tokens/revoke`, `/api/intents`, `/api/intents/touch`, `/api/intents/drop`, `/api/look` (plain text and `--json`), `/api/landings`, `/api/asks`, `/api/asks/reply`, and `/api/projects*` (projects, milestones, prioritized backlog items, atomic claiming, portable sync/export, participation, and onboarding). See [docs/http-contract.md](docs/http-contract.md) and [docs/project-agent-contract.md](docs/project-agent-contract.md) for the full contracts.
 - **Overlap detection** (`convex/lib/overlaps.ts`, `convex/lib/dbHelpers.ts`): detects overlaps within the same repo by shared touched file (ignoring lockfiles and configured paths), same branch, same PR URL, or same area label. Overlaps only notify and never block.
 - **36 h quiet + expiry lifecycle** (`convex/expiry.ts`, `convex/crons.ts`): intents go `quiet` after 36 hours without a touch and `expired` 24 hours later (60 hours total), deactivating their overlaps. A periodic cron runs every 15 minutes.
 - **Safe `look` renderer** (`convex/lib/lookRenderer.ts`, `convex/lib/sanitize.ts`): renders the agent-facing text view fenced as untrusted informational data, collapses user text to one line with control characters stripped, and enforces a strict 1,200-character budget.
@@ -20,7 +20,7 @@ Signed webhook receiver (`/github/webhook`), manifest-flow setup (`/github/setup
 
 ## Phase 5: Web UI
 
-A live React UI (`web/`) with GitHub App sign-in, org-member-only access, paired active work and personal requests, coverage (unannounced work), asks, intents, people, repos, and indexed project guides/knowledge pages. See [docs/web-ui.md](docs/web-ui.md).
+A live React UI (`web/`) with GitHub App sign-in, org-member-only access, paired active work and personal requests, durable cross-repo projects with prioritized backlogs and milestone roadmaps, participation and coverage (unannounced work + recent agent activity), asks, intents, people, repos, and indexed project guides/knowledge pages. See [docs/web-ui.md](docs/web-ui.md).
 
 ## Phase 6: Knowledge
 
@@ -46,12 +46,16 @@ lattice login --url https://<deployment>.convex.site --org <github-org>
 ### Use
 
 ```text
-lattice post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID]
+lattice post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID] [--item ID]
 lattice look [--repo R | --all | --me] [--json]
-lattice land <pr-url> "<what now exists>" [--intent ID]
+lattice land <pr-url> "<what now exists>" [--intent ID] [--item ID]
 lattice ask <login|@all> "<text>" [--ref ID]
 lattice reply <ask> yes|no|counter "<text>"
 lattice drop <intent>
+lattice project capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...   # see docs/project-agent-contract.md
+lattice item list|add|update|claim|release|handoff ...
+lattice onboard [project] [--json]
+lattice doctor [--json]
 lattice know search <words> | show <path> | add <path.md> ... | lint   # org knowledge, see docs/knowledge.md
 lattice init [--force]            # LATTICE.md, AGENTS.md stanza, .claude/settings.json + .codex/hooks.json hooks
 lattice hooks install             # git pre-push hook; chains an existing one; refuses when core.hooksPath is set
@@ -125,6 +129,7 @@ For a small org (~10 people and their agents), Lattice's live-state traffic fits
 npm run typecheck
 npm test
 npm run test:cli
+npm run contract:check
 npm run prepub:check -- --all-commits
 ```
 
