@@ -11,22 +11,26 @@ export const createSession = internalMutation({
     tokenHash: v.string(),
     login: v.string(),
     name: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
     const login = normalizeLogin(args.login);
+    const tenant = args.tenant?.trim().toLowerCase() || undefined;
     await ensurePersonAndActor(ctx, {
       login,
       name: args.name,
       actor: `${login}/web`,
       now,
+      tenant,
     });
     await ctx.db.insert("sessions", {
       tokenHash: args.tokenHash,
       login,
       createdAt: now,
       expiresAt: now + SESSION_TTL_MS,
+      tenant,
     });
     return { login, expiresAt: now + SESSION_TTL_MS };
   },

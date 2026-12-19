@@ -14,11 +14,13 @@ export const createAsk = internalMutation({
     to: v.string(),
     text: v.string(),
     ref: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
     const fromLogin = normalizeLogin(args.login);
+    const tenant = args.tenant?.trim().toLowerCase() || undefined;
     const rawTo = sanitizeOneLine(args.to, 64);
     const to = rawTo.toLowerCase() === "@all" ? "@all" : normalizeLogin(rawTo);
     const text = sanitizeOneLine(args.text, 280);
@@ -31,6 +33,7 @@ export const createAsk = internalMutation({
       login: fromLogin,
       actor: args.actor,
       now,
+      tenant,
     });
 
     const askId = await allocateAskId(ctx);
@@ -76,12 +79,14 @@ export const replyAsk = internalMutation({
       v.literal("withdrawn"),
     ),
     text: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
     const login = normalizeLogin(args.login);
-    await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+    const tenant = args.tenant?.trim().toLowerCase() || undefined;
+    await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
     const existing = await ctx.db
       .query("asks")

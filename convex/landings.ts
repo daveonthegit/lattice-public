@@ -51,8 +51,7 @@ export const recordLanding = internalMutation({
       ),
     ];
     const auto = args.auto ?? false;
-
-    await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+    const requestedTenant = args.tenant?.trim().toLowerCase() || undefined;
 
     // Close matching intent if specified or uniquely matched by actor+repo+prUrl
     let closedIntentId: string | undefined;
@@ -69,11 +68,18 @@ export const recordLanding = internalMutation({
           q.eq("repo", repo).eq("state", "live"),
         )
         .collect();
-      const mine = liveInRepo.filter((i) => i.actor === args.actor);
+      const mine = liveInRepo.filter(
+        (i) =>
+          i.actor === args.actor &&
+          !(requestedTenant && i.tenant && i.tenant !== requestedTenant),
+      );
       targetIntent =
         mine.find((i) => i.prUrl === prUrl) ??
         (mine.length === 1 ? mine[0]! : null);
     }
+
+    const tenant = requestedTenant ?? targetIntent?.tenant;
+    await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
     if (
       targetIntent &&
@@ -102,6 +108,7 @@ export const recordLanding = internalMutation({
       whatExists,
       intentId: closedIntentId ?? args.intentId,
       workItemId,
+      tenant,
       files,
       auto,
       landedAt: now,
@@ -111,7 +118,7 @@ export const recordLanding = internalMutation({
     if (workItemId) {
       await attachActivityToWorkItem(ctx, {
         workItemId,
-        tenant: args.tenant ?? targetIntent?.tenant,
+        tenant,
         landingId,
         prUrl,
         actor: args.actor,

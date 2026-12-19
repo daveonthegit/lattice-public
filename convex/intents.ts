@@ -93,7 +93,7 @@ export const postIntent = internalMutation({
       }
     }
 
-    await ensurePersonAndActor(ctx, { login, actor: args.actor, now });
+    await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
     // Upsert if updating an explicit intentId, or an active (live/quiet) intent
     // for the same (actor, repo, branch).
@@ -254,14 +254,17 @@ export const touchIntent = internalMutation({
     prUrl: v.optional(v.string()),
     what: v.optional(v.string()),
     size: v.optional(intentSizeValidator),
+    tenant: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
+    const tenant = args.tenant?.trim().toLowerCase() || undefined;
     await ensurePersonAndActor(ctx, {
       login: args.login,
       actor: args.actor,
       now,
+      tenant,
     });
 
     let target = null;
@@ -341,14 +344,17 @@ export const dropIntent = internalMutation({
     actor: v.string(),
     login: v.string(),
     intentId: v.string(),
+    tenant: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
     const now = args.now ?? Date.now();
+    const tenant = args.tenant?.trim().toLowerCase() || undefined;
     await ensurePersonAndActor(ctx, {
       login: args.login,
       actor: args.actor,
       now,
+      tenant,
     });
 
     const target = await ctx.db

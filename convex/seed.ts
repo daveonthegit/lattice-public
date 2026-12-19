@@ -42,12 +42,18 @@ async function wipe(ctx: MutationCtx) {
   }
 }
 
-async function issueSession(ctx: MutationCtx, login: string, name: string) {
+async function issueSession(
+  ctx: MutationCtx,
+  login: string,
+  name: string,
+  tenant?: string,
+) {
   const secret = generateToken().replace(/^lat_/, "lws_");
   await ctx.runMutation(internal.sessions.createSession, {
     tokenHash: await sha256Hex(secret),
     login,
     name,
+    tenant,
   });
   return secret;
 }
@@ -58,7 +64,12 @@ export const empty = internalMutation({
   handler: async (ctx, args) => {
     guard();
     await wipe(ctx);
-    return { session: await issueSession(ctx, args.login, args.login) };
+    const tenant = (
+      process.env.LATTICE_GITHUB_ORG?.trim() ||
+      process.env.LATTICE_ORG_NAME?.trim() ||
+      "lattice"
+    ).toLowerCase();
+    return { session: await issueSession(ctx, args.login, args.login, tenant) };
   },
 });
 
@@ -69,6 +80,11 @@ export const demo = internalMutation({
     await wipe(ctx);
     const t0 = Date.now();
     const ago = (ms: number) => t0 - ms;
+    const tenant = (
+      process.env.LATTICE_GITHUB_ORG?.trim() ||
+      process.env.LATTICE_ORG_NAME?.trim() ||
+      "lattice"
+    ).toLowerCase();
 
     const me = "alex-demo";
     const them = "jordan-demo";
@@ -101,6 +117,7 @@ export const demo = internalMutation({
         repo,
         prUrl: `https://github.com/example-org/${repo}/pull/${n}`,
         whatExists: what,
+        tenant,
         files: repo === "core-api" ? ["src/feeds/chapter.ts"] : [],
         auto,
         now: ago(ageMs),
@@ -130,7 +147,7 @@ export const demo = internalMutation({
         size,
         now: ago(ageMs),
         source: agent === "steward" ? "steward" : "hook",
-        tenant: "demo",
+        tenant,
         ...extra,
       });
 
@@ -198,12 +215,14 @@ export const demo = internalMutation({
       branch: "fix/cap-watch-timezone",
       author: me,
       firstSeenAt: ago(40 * MIN),
+      tenant,
     });
     await ctx.db.insert("gh_activity", {
       repo: "landing-pages",
       branch: "feat/landing-hero",
       author: "jordan-sample",
       firstSeenAt: ago(2 * HOUR_MS),
+      tenant,
     });
     await ctx.db.insert("gh_activity", {
       repo: "landing-pages",
@@ -211,6 +230,7 @@ export const demo = internalMutation({
       pr: "#41",
       author: "pages-bot",
       firstSeenAt: ago(5 * HOUR_MS),
+      tenant,
     });
     await ctx.db.insert("gh_activity", {
       repo: "mobile-app",
@@ -218,21 +238,11 @@ export const demo = internalMutation({
       author: them,
       firstSeenAt: ago(2 * DAY_MS),
       ignored: true,
+      tenant,
     });
 
-    // Teammate in people table with no Lattice agent seen yet (unknown vs inactive)
-    await ctx.db.insert("people", {
-      login: "sam-demo",
-      name: "sam",
-      aliases: [],
-      kind: "human",
-    });
-
-    const tenant = (
-      process.env.LATTICE_GITHUB_ORG?.trim() ||
-      process.env.LATTICE_ORG_NAME?.trim() ||
-      "lattice"
-    ).toLowerCase();
+    // Teammate in this org with no Lattice agent seen yet (unknown vs inactive)
+    await issueSession(ctx, "sam-demo", "sam", tenant);
     const syncRes = await ctx.runMutation(internal.projects.syncProject, {
       tenant,
       actor: `${me}/steward`,
@@ -345,6 +355,6 @@ export const demo = internalMutation({
       throw new Error(`demo project seed failed: ${syncRes.error}`);
     }
 
-    return { session: await issueSession(ctx, me, "alex") };
+    return { session: await issueSession(ctx, me, "alex", tenant) };
   },
 });

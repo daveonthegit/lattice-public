@@ -113,6 +113,7 @@ export const completeSignIn = action({
       tokenHash: await sha256Hex(session),
       login,
       name,
+      tenant: org.toLowerCase(),
     });
     return {
       status: "ok",
