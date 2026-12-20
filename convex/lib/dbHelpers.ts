@@ -13,13 +13,16 @@ export async function appendEvent(
     actor: string;
     type: EventType;
     payload: Record<string, unknown>;
+    tenant?: string;
   },
 ): Promise<void> {
+  const tenant = args.tenant?.trim().toLowerCase() || undefined;
   await ctx.db.insert("events", {
     at: args.at,
     actor: args.actor,
     type: args.type,
     payloadJson: JSON.stringify(args.payload),
+    ...(tenant ? { tenant } : {}),
   });
 }
 
@@ -198,7 +201,9 @@ export async function recomputeOverlapsForIntent(
     .collect();
 
   const peers = [...livePeers, ...quietPeers].filter(
-    (p) => p.intentId !== intent.intentId,
+    (p) =>
+      p.intentId !== intent.intentId &&
+      (p.tenant ?? undefined) === (intent.tenant ?? undefined),
   );
 
   const currentKeys = new Set<string>();
@@ -238,6 +243,7 @@ export async function recomputeOverlapsForIntent(
           at: now,
           actor: intent.actor,
           type: "overlap.seen",
+          tenant: intent.tenant,
           payload: {
             a,
             b,

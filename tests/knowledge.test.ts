@@ -802,7 +802,7 @@ describe("web knowledge (member-only browse, search, read)", () => {
     await fakeGithub({ ...FIXTURE, "howtos/dup.md": "# Dup one\n", "facts/dup.md": "# Dup two\n" });
     await deliverPush(t);
     const secret = generateToken().replace(/^lat_/, "lws_");
-    await t.mutation(internal.sessions.createSession, { tokenHash: await sha256Hex(secret), login: "alice" });
+    await t.mutation(internal.sessions.createSession, { tokenHash: await sha256Hex(secret), login: "alice", tenant: "acme" });
     const cli = await createAuthedUser(t, "alice");
     const cliSearch = async (q: string) =>
       (((await (await t.fetch(`/api/know/search?q=${encodeURIComponent(q)}&format=json`, { method: "GET", headers: cli.headers })).json()) as any).hits as { path: string }[]).map((h) => h.path);
@@ -882,7 +882,7 @@ describe("web knowledge (member-only browse, search, read)", () => {
     const { t, secret } = await webIndexed();
     const cli = await createAuthedUser(t, "alice");
     const expired = generateToken().replace(/^lat_/, "lws_");
-    await t.mutation(internal.sessions.createSession, { tokenHash: await sha256Hex(expired), login: "alice", now: Date.now() - 9 * 3600_000 });
+    await t.mutation(internal.sessions.createSession, { tokenHash: await sha256Hex(expired), login: "alice", tenant: "acme", now: Date.now() - 9 * 3600_000 });
     await t.mutation(api.sessions.signOut, { session: secret });
     for (const session of ["", "lws_short", "lws_" + "0".repeat(64), expired, secret, cli.token]) {
       const denied = { ok: false, error: "unauthorized" };
@@ -910,7 +910,7 @@ describe("web knowledge (member-only browse, search, read)", () => {
 
     const empty = createTestBackend();
     const s2 = generateToken().replace(/^lat_/, "lws_");
-    await empty.mutation(internal.sessions.createSession, { tokenHash: await sha256Hex(s2), login: "alice" });
+    await empty.mutation(internal.sessions.createSession, { tokenHash: await sha256Hex(s2), login: "alice", tenant: "acme" });
     expect(await empty.query(api.web.knowledgeList, { session: s2 })).toMatchObject({ ok: true, pages: [] });
     const s = await empty.query(api.web.knowledgeSearch, { session: s2, q: "anything" });
     expect(s.ok && s.note).toContain("index is empty");

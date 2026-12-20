@@ -172,7 +172,7 @@ describe("GitHub webhook receiver", () => {
 
     it("shows unmatched branches as unannounced only after the 15 minute grace", async () => {
       const t = createTestBackend();
-      const bob = await createAuthedUser(t, "bob");
+      const bob = await createAuthedUser(t, "bob", "cli", "acme");
       await deliver(t, fixtures.create("feat/ghost", "carol"));
       const lookNow = await t.fetch("/api/look?all=1", { headers: bob.headers });
       expect(await lookNow.text()).not.toContain("carol");

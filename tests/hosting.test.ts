@@ -247,7 +247,7 @@ describe("Cloudflare Worker SPA, deep links, auth callback, and security/cache b
 describe("API and GitHub proxy compatibility and webhook byte preservation", () => {
   it("proxies /api/* verbatim to Convex on both lattice.example.com and board.example.com with no-store", async () => {
     const t = createTestBackend();
-    const { token } = await createAuthedUser(t, "alice", "cli");
+    const { token } = await createAuthedUser(t, "alice", "cli", "acme");
     const captured = wireConvexBackend(t);
     const env = makeEnv();
 

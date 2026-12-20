@@ -19,8 +19,8 @@ All `/api/projects*` endpoints require a revocable Lattice bearer token issued b
 - `X-Lattice-Tenant: <org>` (must match the token's tenant when supplied; mismatch -> `403 tenant_mismatch`)
 
 Tenant scoping rules:
-- Unscoped legacy tokens without a tenant are refused with `403 tenant_required`.
-- Every project, vision, milestone, and work item is strictly scoped to its `tenant`. Cross-tenant reads or writes return `404 not_found` (or `403 tenant_mismatch` if the header conflicts with the token).
+- Unscoped legacy tokens without a tenant are refused with `403 tenant_required` (on `/api/projects*`, `GET /api/look`, `POST /api/asks`, `POST /api/asks/reply`, `POST /api/intents/touch`, and `POST /api/intents/drop`).
+- Every project, vision, milestone, work item, awareness status feed (`GET /api/look`), team ask, and web screen (`web.shell`, `web.now`, etc.) is strictly scoped to the caller's authenticated `tenant`. Cross-tenant reads or writes return `404 not_found` (or `403 tenant_mismatch` if the header conflicts with the token).
 - `GET /api/projects*` endpoints default to `application/json`; `?format=text` returns `[lattice data ...]` fenced text.
 
 ## 2. Explicit Version, Capability Discovery & Strict Unknown-Field Safety

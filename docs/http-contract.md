@@ -24,7 +24,7 @@ The server resolves the caller's actor identity as `<login>/<agent>`, where `<lo
   - `200`: Success
   - `400`: Invalid JSON or missing/invalid fields
   - `401`: Missing, invalid, or revoked token (or invalid GitHub token on `/api/login`)
-  - `403`: Valid GitHub user who is not a member of `LATTICE_GITHUB_ORG`
+  - `403`: Valid GitHub user who is not a member of `LATTICE_GITHUB_ORG`, token tenant mismatch (`tenant_mismatch`), or an unscoped legacy token without a tenant (`tenant_required`)
   - `404`: Referenced intent or ask not found
   - `409`: Invalid state transition (e.g. touching a dropped/landed/expired intent)
   - `503`: Server auth not configured (`org_not_configured` on `/api/login` when `LATTICE_GITHUB_ORG` is unset)
@@ -210,7 +210,7 @@ Marks an intent `dropped` and deactivates its overlaps.
 
 ### `GET /api/look` (`lattice look`)
 
-Returns the current awareness view.
+Returns the current awareness view, strictly scoped to the caller's authenticated organization (`tenant`). Tokens without a tenant are refused with `403 tenant_required`, and sending a mismatched `X-Lattice-Tenant` header returns `403 tenant_mismatch`. Only intents, overlaps, landings, unannounced GitHub activity, and asks belonging to the caller's organization are returned.
 
 **Query parameters:**
 - `repo` (string, optional): when set without `all=1`, shows all active intents in `repo` plus one most-recent intent per other person.
@@ -292,7 +292,7 @@ Records a landing and closes the matching intent (explicit `intentId`, or a matc
 
 ### `POST /api/asks` (`lattice ask`)
 
-Opens an ask directed to a login or `@all`.
+Opens an ask directed to a login or `@all`, scoped to the caller's authenticated organization (`tenant`). Requires a tenant-scoped token (`403 tenant_required` otherwise).
 
 **Request:**
 ```json
@@ -319,7 +319,7 @@ Opens an ask directed to a login or `@all`.
 
 ### `POST /api/asks/reply` (`lattice reply`)
 
-Answers an ask. A `counter` reply requires `text` and reopens the ask to the original asker (`fromLogin`) so it appears in their `asksForYou` list until they reply `yes` or `no`.
+Answers an ask within the caller's authenticated organization (`tenant`). Requires a tenant-scoped token (`403 tenant_required` otherwise); asks belonging to another organization or without a matching tenant return `404 ask_not_found`. A `counter` reply requires `text` and reopens the ask to the original asker (`fromLogin`) so it appears in their `asksForYou` list until they reply `yes` or `no`.
 
 **Request:**
 ```json

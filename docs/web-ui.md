@@ -32,7 +32,7 @@ Sign-in uses the Lattice GitHub App's **user access token**:
 4. A member gets an 8-hour session. Only its SHA-256 is stored (`sessions` table); the GitHub token is dropped.
 5. Sign-in callback failures show sanitized retry guidance without replaying the one-time OAuth code: GitHub unreachability is shown only for explicit `github_unreachable`, while known dropped connections to Lattice and other rejected sign-in requests each show distinct actionable messages.
 
-It fails closed: with no org, client id or client secret configured, nobody can sign in. Every query and mutation in `convex/web.ts` takes the session secret and returns `unauthorized` without a live one. A CLI token is not a web session.
+It fails closed: with no org, client id or client secret configured, nobody can sign in. Every query and mutation in `convex/web.ts` takes the session secret, requires a live organization-scoped session (rejecting unscoped legacy sessions and sessions whose org disagrees with `LATTICE_GITHUB_ORG`), and strictly scopes sidebar people/repos/counts, Now, Asks, Coverage, Person, Repo, Intent, Search, As text, and Projects to that authenticated organization. A CLI token is not a web session.
 
 Convex environment, added to the phase 4 list: `LATTICE_GITHUB_CLIENT_ID` and `LATTICE_GITHUB_CLIENT_SECRET` (the manifest setup page now prints both), plus `LATTICE_GITHUB_ORG`. Register `<web>/auth/github/callback` as the App's callback URL (the manifest already does, via `LATTICE_WEB_URL`).
 

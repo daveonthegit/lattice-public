@@ -24,11 +24,14 @@ async function req(
   });
 }
 
-async function signInWeb(t: T, login: string) {
+async function signInWeb(t: T, login: string, tenant?: string) {
   const secret = generateToken().replace(/^lat_/, "lws_");
+  const resolvedTenant =
+    tenant ?? process.env.LATTICE_GITHUB_ORG?.trim().toLowerCase() ?? "acme-corp";
   await t.mutation(internal.sessions.createSession, {
     tokenHash: await sha256Hex(secret),
     login,
+    tenant: resolvedTenant,
   });
   return secret;
 }

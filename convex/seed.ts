@@ -193,6 +193,7 @@ export const demo = internalMutation({
       ctx.runMutation(internal.asks.createAsk, {
         actor: `${login}/${agent}`,
         login,
+        tenant,
         to,
         text,
         ref,
@@ -204,6 +205,7 @@ export const demo = internalMutation({
     await ctx.runMutation(internal.asks.replyAsk, {
       actor: `${me}/steward`,
       login: me,
+      tenant,
       askId: a9.askId,
       decision: "counter",
       text: "Not before Thursday. I have a copy pass queued; I can hold it until your Pro screens fix lands.",

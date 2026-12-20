@@ -168,8 +168,8 @@ describe("HTTP API endpoints", () => {
   it("covers post, touch, look (text & json), land, ask, reply, and drop end-to-end", async () => {
     process.env.LATTICE_ORG_NAME = "acme";
     const t = createTestBackend();
-    const alice = await createAuthedUser(t, "alice", "claude");
-    const bob = await createAuthedUser(t, "bob", "codex");
+    const alice = await createAuthedUser(t, "alice", "claude", "acme");
+    const bob = await createAuthedUser(t, "bob", "codex", "acme");
 
     // 1. Alice posts an intent
     const post1Res = await t.fetch("/api/intents", {
