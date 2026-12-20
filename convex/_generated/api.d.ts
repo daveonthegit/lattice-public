@@ -16,6 +16,7 @@ import type * as github from "../github.js";
 import type * as http from "../http.js";
 import type * as intents from "../intents.js";
 import type * as knowledge from "../knowledge.js";
+import type * as legacyOrgLabel from "../legacyOrgLabel.js";
 import type * as landings from "../landings.js";
 import type * as lib_constants from "../lib/constants.js";
 import type * as lib_dbHelpers from "../lib/dbHelpers.js";
@@ -50,6 +51,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   intents: typeof intents;
   knowledge: typeof knowledge;
+  legacyOrgLabel: typeof legacyOrgLabel;
   landings: typeof landings;
   "lib/constants": typeof lib_constants;
   "lib/dbHelpers": typeof lib_dbHelpers;
