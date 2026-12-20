@@ -40,6 +40,8 @@ secret-run lattice prod --only LATTICE_GITHUB_ORG,LATTICE_GITHUB_CLIENT_ID,LATTI
 
 `secret-sync` has no Convex destination, so this copy is a manual step after each change. Rotate by writing your secret store first, then re-running it. Never set `LATTICE_ALLOW_DEMO_SEED` or `LATTICE_ALLOW_ANY_GITHUB_USER` on a production deployment.
 
+> **Upgrading a server that already has data?** Run the one-time labeling step right after deploying: see [legacy-org-labeling.md](legacy-org-labeling.md).
+
 ## 3. Build and verify the web frontend
 
 Vite reads repo-root `.env.local` by default, which may point to a local/dev Convex deployment from `npx convex dev`. Always pass `VITE_CONVEX_URL` explicitly when building for staging or production, and always run `npm run web:verify` before deploying:
