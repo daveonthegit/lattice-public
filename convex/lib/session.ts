@@ -2,7 +2,7 @@ import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { sha256Hex } from "./ids";
 
 export type SessionState =
-  | { state: "ok"; login: string; name: string; expiresAt: number }
+  | { state: "ok"; login: string; name: string; tenant: string; expiresAt: number }
   | { state: "expired" }
   | { state: "none" };
 
@@ -22,6 +22,11 @@ export async function resolveSession(
     .first();
   if (!row || row.revokedAt !== undefined) return { state: "none" };
   if (row.expiresAt <= now) return { state: "expired" };
+  const tenant = row.tenant?.trim().toLowerCase() || undefined;
+  // Require a verified team/organization on every web session.
+  if (!tenant) return { state: "none" };
+  const configuredOrg = process.env.LATTICE_GITHUB_ORG?.trim().toLowerCase() || undefined;
+  if (configuredOrg && tenant !== configuredOrg) return { state: "none" };
   const person = await ctx.db
     .query("people")
     .withIndex("by_login", (q) => q.eq("login", row.login))
@@ -30,6 +35,7 @@ export async function resolveSession(
     state: "ok",
     login: row.login,
     name: person?.name ?? row.login,
+    tenant,
     expiresAt: row.expiresAt,
   };
 }

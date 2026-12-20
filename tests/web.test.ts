@@ -5,22 +5,24 @@ import { createTestBackend } from "./helpers";
 
 type T = ReturnType<typeof createTestBackend>;
 
-async function signIn(t: T, login: string, now?: number) {
+async function signIn(t: T, login: string, now?: number, tenant = "acme") {
   const secret = generateToken().replace(/^lat_/, "lws_");
   await t.mutation(internal.sessions.createSession, {
     tokenHash: await sha256Hex(secret),
     login,
+    tenant,
     now,
   });
   return secret;
 }
 
-async function seedTwoPeople(t: T) {
-  const me = await signIn(t, "alice");
-  const them = await signIn(t, "bob");
+async function seedTwoPeople(t: T, tenant = "acme") {
+  const me = await signIn(t, "alice", undefined, tenant);
+  const them = await signIn(t, "bob", undefined, tenant);
   await t.mutation(internal.intents.postIntent, {
     actor: "alice/steward",
     login: "alice",
+    tenant,
     repo: "api",
     what: "Rate-limit endpoint",
     files: ["src/chapter.ts"],
@@ -28,6 +30,7 @@ async function seedTwoPeople(t: T) {
   await t.mutation(internal.intents.postIntent, {
     actor: "bob/claude",
     login: "bob",
+    tenant,
     repo: "api",
     what: "Chapter peaks",
     files: ["src/chapter.ts"],
@@ -81,6 +84,7 @@ describe("web.now", () => {
     await t.mutation(internal.asks.createAsk, {
       actor: "bob/claude",
       login: "bob",
+      tenant: "acme",
       to: "alice",
       text: "Review #58?",
     });
@@ -238,9 +242,9 @@ describe("web unannounced work", () => {
         .first();
       await ctx.db.patch(bob!._id, { aliases: ["bob-bot"] });
       const old = Date.now() - 3600_000;
-      await ctx.db.insert("gh_activity", { repo: "web", branch: "fix/tz", author: "alice", firstSeenAt: old });
-      await ctx.db.insert("gh_activity", { repo: "web", branch: "bot/x", author: "bob-bot", firstSeenAt: old });
-      await ctx.db.insert("gh_activity", { repo: "web", branch: "too-new", author: "alice", firstSeenAt: Date.now() });
+      await ctx.db.insert("gh_activity", { repo: "web", branch: "fix/tz", author: "alice", tenant: "acme", firstSeenAt: old });
+      await ctx.db.insert("gh_activity", { repo: "web", branch: "bot/x", author: "bob-bot", tenant: "acme", firstSeenAt: old });
+      await ctx.db.insert("gh_activity", { repo: "web", branch: "too-new", author: "alice", tenant: "acme", firstSeenAt: Date.now() });
     });
     const view = await t.query(api.web.unannounced, { session: me });
     if (!view.ok) throw new Error("unauthorized");

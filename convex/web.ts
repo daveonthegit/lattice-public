@@ -23,10 +23,13 @@ import {
 } from "./lib/sanitize";
 import { resolveSession, type SessionState } from "./lib/session";
 import {
+  loadTenantActorsForLogin,
+  loadTenantMembership,
+} from "./lib/tenantScope";
+import {
   changeItemCore,
   claimItemCore,
   createItemCore,
-  defaultWebTenant,
   exportProjectCore,
   handoffItemCore,
   listItemsCore,
@@ -51,7 +54,15 @@ import {
 
 type Viewer = Extract<SessionState, { state: "ok" }>;
 
-function org(): string {
+function orgFor(tenant?: string): string {
+  if (tenant) {
+    const envGithubOrg = process.env.LATTICE_GITHUB_ORG?.trim().toLowerCase();
+    const envOrgName = process.env.LATTICE_ORG_NAME?.trim();
+    if (envOrgName && (!envGithubOrg || envGithubOrg === tenant)) {
+      return envOrgName;
+    }
+    return tenant;
+  }
   return process.env.LATTICE_ORG_NAME || process.env.LATTICE_GITHUB_ORG || "lattice";
 }
 
@@ -190,16 +201,19 @@ function toAskView(a: Doc<"asks">, login: string): AskView {
   };
 }
 
-/** Asks the viewer may see: addressed to them, to @all, or sent by them. */
+/** Asks the viewer may see within their tenant: addressed to them, to @all, or sent by them. */
 async function visibleAsks(
   ctx: QueryCtx,
+  tenant: string,
   login: string,
 ): Promise<Doc<"asks">[]> {
   const out = new Map<string, Doc<"asks">>();
   for (const state of ["open", "counter"] as const) {
     for (const a of await ctx.db
       .query("asks")
-      .withIndex("by_state", (q) => q.eq("state", state))
+      .withIndex("by_tenant_state", (q) =>
+        q.eq("tenant", tenant).eq("state", state),
+      )
       .collect()) {
       if (a.to === login || a.to === "@all" || a.fromLogin === login) {
         out.set(a.askId, a);
@@ -213,14 +227,21 @@ async function visibleAsks(
 // World loader: active intents and overlaps, shared by several screens
 // ---------------------------------------------------------------------------
 
-async function loadActiveIntents(ctx: QueryCtx): Promise<Doc<"intents">[]> {
+async function loadActiveIntents(
+  ctx: QueryCtx,
+  tenant: string,
+): Promise<Doc<"intents">[]> {
   const live = await ctx.db
     .query("intents")
-    .withIndex("by_state", (q) => q.eq("state", "live"))
+    .withIndex("by_tenant_state", (q) =>
+      q.eq("tenant", tenant).eq("state", "live"),
+    )
     .collect();
   const quiet = await ctx.db
     .query("intents")
-    .withIndex("by_state", (q) => q.eq("state", "quiet"))
+    .withIndex("by_tenant_state", (q) =>
+      q.eq("tenant", tenant).eq("state", "quiet"),
+    )
     .collect();
   return [...live, ...quiet];
 }
@@ -275,40 +296,42 @@ function buildIntentViews(
   }));
 }
 
-async function loadIntentViews(ctx: QueryCtx): Promise<IntentView[]> {
-  const intents = await loadActiveIntents(ctx);
+async function loadIntentViews(
+  ctx: QueryCtx,
+  tenant: string,
+): Promise<IntentView[]> {
+  const intents = await loadActiveIntents(ctx, tenant);
   const overlaps = await ctx.db
     .query("overlaps")
     .withIndex("by_active", (q) => q.eq("active", true))
     .collect();
   const byId = new Map(intents.map((i) => [i.intentId, i]));
-  // An overlap only counts while both sides are still active intents.
+  // An overlap only counts while both sides are still active intents in this tenant.
   const live = overlaps.filter((o) => byId.has(o.a) && byId.has(o.b));
   return buildIntentViews(intents, live, byId);
 }
 
-/** GitHub logins a person also uses (bots, second accounts) -> their login. */
-async function loadAliases(ctx: QueryCtx): Promise<Map<string, string>> {
-  const map = new Map<string, string>();
-  for (const p of await ctx.db.query("people").collect()) {
-    for (const a of p.aliases) map.set(normalizeLogin(a), p.login);
-  }
-  return map;
-}
-
 async function unannouncedRows(
   ctx: QueryCtx,
+  tenant: string,
   now: number,
   viewerLogin: string,
   aliases?: Map<string, string>,
 ): Promise<UnannouncedView[]> {
-  const al = aliases ?? (await loadAliases(ctx));
+  const al =
+    aliases ??
+    (await loadTenantMembership(ctx, tenant, { viewerLogin, now })).aliases;
   const rows = await ctx.db
     .query("gh_activity")
-    .withIndex("by_matchedIntentId", (q) => q.eq("matchedIntentId", undefined))
+    .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
     .collect();
   return rows
-    .filter((r) => !r.ignored && now - r.firstSeenAt >= UNANNOUNCED_GRACE_MS)
+    .filter(
+      (r) =>
+        r.matchedIntentId === undefined &&
+        !r.ignored &&
+        now - r.firstSeenAt >= UNANNOUNCED_GRACE_MS,
+    )
     .sort((a, b) => a.firstSeenAt - b.firstSeenAt)
     .map((r) => ({
       id: r._id,
@@ -336,20 +359,21 @@ export const session = query({
   args: { session: v.optional(v.string()) },
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
-    return { ...s, org: org() };
+    return { ...s, org: s.state === "ok" ? orgFor(s.tenant) : orgFor() };
   },
 });
 
-/** Sidebar: counts, people and repos. */
+/** Sidebar: counts, people and repos, strictly scoped to the viewer's authenticated org. */
 export const shell = query({
   args: { session: v.string() },
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const now = Date.now();
-    const intents = await loadActiveIntents(ctx);
+    const intents = await loadActiveIntents(ctx, tenant);
     const live = intents.filter((i) => i.state === "live");
-    const asks = await visibleAsks(ctx, s.login);
+    const asks = await visibleAsks(ctx, tenant, s.login);
     const forYou = asks.filter(
       (a) =>
         (a.state === "open" &&
@@ -357,11 +381,22 @@ export const shell = query({
           (a.to === s.login || a.to === "@all")) ||
         (a.state === "counter" && a.fromLogin === s.login),
     );
-    const unannounced = await unannouncedRows(ctx, now, s.login);
-    const people = await ctx.db.query("people").collect();
+    const membership = await loadTenantMembership(ctx, tenant, {
+      viewerLogin: s.login,
+      now,
+    });
+    const unannounced = await unannouncedRows(
+      ctx,
+      tenant,
+      now,
+      s.login,
+      membership.aliases,
+    );
     const landings = await ctx.db
       .query("landings")
-      .withIndex("by_landedAt", (q) => q.gte("landedAt", now - 7 * DAY_MS))
+      .withIndex("by_tenant_landedAt", (q) =>
+        q.eq("tenant", tenant).gte("landedAt", now - 7 * DAY_MS),
+      )
       .collect();
 
     const liveByLogin = new Map<string, number>();
@@ -373,7 +408,6 @@ export const shell = query({
     for (const l of landings) if (!repos.has(l.repo)) repos.set(l.repo, 0);
     for (const i of intents) if (!repos.has(i.repo)) repos.set(i.repo, 0);
 
-    const tenant = defaultWebTenant();
     const projectsData = await listProjectsCore(ctx, { tenant });
     for (const p of projectsData.projects) {
       for (const r of p.repos) if (!repos.has(r)) repos.set(r, 0);
@@ -384,7 +418,7 @@ export const shell = query({
 
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       viewer: { login: s.login, name: s.name, expiresAt: s.expiresAt },
       liveCount: live.length,
       asksForYou: forYou.length,
@@ -397,12 +431,12 @@ export const shell = query({
         open: p.counts.total - p.counts.done - p.counts.dropped,
         blocked: p.counts.blocked,
       })),
-      people: people
-        .map((p) => ({
-          login: p.login,
-          name: p.name,
-          live: liveByLogin.get(p.login) ?? 0,
-          isYou: p.login === s.login,
+      people: [...membership.authorizedLogins]
+        .map((login) => ({
+          login,
+          name: membership.nameOf.get(login) ?? login,
+          live: liveByLogin.get(login) ?? 0,
+          isYou: login === s.login,
         }))
         .sort(
           (a, b) =>
@@ -417,34 +451,45 @@ export const shell = query({
   },
 });
 
-/** The first screen: who is doing what, per person. */
+/** The first screen: who is doing what, per person, strictly scoped to the viewer's org. */
 export const now = query({
   args: { session: v.string() },
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const at = Date.now();
 
-    const intents = await loadIntentViews(ctx);
-    const people = await ctx.db.query("people").collect();
-    const actors = await ctx.db.query("actors").collect();
+    const intents = await loadIntentViews(ctx, tenant);
     const landings = (
       await ctx.db
         .query("landings")
-        .withIndex("by_landedAt", (q) => q.gte("landedAt", at - DAY_MS))
+        .withIndex("by_tenant_landedAt", (q) =>
+          q.eq("tenant", tenant).gte("landedAt", at - DAY_MS),
+        )
         .order("desc")
         .collect()
     ).map(toLandingView);
-    const aliases = await loadAliases(ctx);
-    const ownerOf = (author: string) =>
-      aliases.get(normalizeLogin(author)) ?? normalizeLogin(author);
-    const unannounced = await unannouncedRows(ctx, at, s.login, aliases);
-    const asks = await visibleAsks(ctx, s.login);
+    const membership = await loadTenantMembership(ctx, tenant, {
+      viewerLogin: s.login,
+      now: at,
+    });
+    const ownerOf = membership.ownerOf;
+    const unannounced = await unannouncedRows(
+      ctx,
+      tenant,
+      at,
+      s.login,
+      membership.aliases,
+    );
+    const asks = await visibleAsks(ctx, tenant, s.login);
 
     // Landings by other people in the repo since an intent began: "pull it in".
     const recentAll = await ctx.db
       .query("landings")
-      .withIndex("by_landedAt", (q) => q.gte("landedAt", at - 7 * DAY_MS))
+      .withIndex("by_tenant_landedAt", (q) =>
+        q.eq("tenant", tenant).gte("landedAt", at - 7 * DAY_MS),
+      )
       .collect();
     const pulls: Record<string, LandingView> = {};
     for (const i of intents.filter((x) => x.login === s.login)) {
@@ -458,48 +503,67 @@ export const now = query({
     }
 
     const logins = new Set<string>([
-      ...people.map((p) => p.login),
+      ...membership.authorizedLogins,
       ...intents.map((i) => i.login),
       ...landings.map((l) => l.login),
       ...unannounced.map((u) => ownerOf(u.author)),
     ]);
-    const nameOf = new Map(people.map((p) => [p.login, p.name]));
-    const rows = [...logins].map((login) => {
-      const mine = intents.filter((i) => i.login === login);
-      const agents = new Map<
-        string,
-        { agent: string; running: boolean; lastSeenAt: number }
-      >();
-      for (const a of actors.filter((x) => x.login === login)) {
-        if (a.agent === "web") continue;
-        agents.set(a.agent, {
-          agent: a.agent,
-          running: false,
-          lastSeenAt: a.lastSeenAt,
-        });
+    const nameOf = new Map(membership.nameOf);
+    for (const login of logins) {
+      if (!nameOf.has(login)) {
+        const p = await ctx.db
+          .query("people")
+          .withIndex("by_login", (q) => q.eq("login", login))
+          .first();
+        if (p) nameOf.set(login, p.name);
       }
-      for (const i of mine.filter((x) => x.state === "live")) {
-        const a = agents.get(i.agent);
-        if (a) a.running = true;
-        else agents.set(i.agent, { agent: i.agent, running: true, lastSeenAt: i.touchedAt });
-      }
-      return {
-        login,
-        name: nameOf.get(login) ?? login,
-        isYou: login === s.login,
-        agents: [...agents.values()].sort(
-          (a, b) => Number(b.running) - Number(a.running) || a.agent.localeCompare(b.agent),
-        ),
-        live: mine
-          .filter((i) => i.state === "live")
-          .sort((a, b) => b.touchedAt - a.touchedAt),
-        quiet: mine
-          .filter((i) => i.state === "quiet")
-          .sort((a, b) => b.touchedAt - a.touchedAt),
-        landed: landings.filter((l) => l.login === login),
-        unannounced: unannounced.filter((u) => ownerOf(u.author) === login),
-      };
-    });
+    }
+
+    const rows = await Promise.all(
+      [...logins].map(async (login) => {
+        const mine = intents.filter((i) => i.login === login);
+        const scopedActors = await loadTenantActorsForLogin(ctx, tenant, login);
+        const agents = new Map<
+          string,
+          { agent: string; running: boolean; lastSeenAt: number }
+        >();
+        for (const a of scopedActors) {
+          agents.set(a.agent, {
+            agent: a.agent,
+            running: false,
+            lastSeenAt: a.lastSeenAt,
+          });
+        }
+        for (const i of mine.filter((x) => x.state === "live")) {
+          const a = agents.get(i.agent);
+          if (a) a.running = true;
+          else
+            agents.set(i.agent, {
+              agent: i.agent,
+              running: true,
+              lastSeenAt: i.touchedAt,
+            });
+        }
+        return {
+          login,
+          name: nameOf.get(login) ?? login,
+          isYou: login === s.login,
+          agents: [...agents.values()].sort(
+            (a, b) =>
+              Number(b.running) - Number(a.running) ||
+              a.agent.localeCompare(b.agent),
+          ),
+          live: mine
+            .filter((i) => i.state === "live")
+            .sort((a, b) => b.touchedAt - a.touchedAt),
+          quiet: mine
+            .filter((i) => i.state === "quiet")
+            .sort((a, b) => b.touchedAt - a.touchedAt),
+          landed: landings.filter((l) => l.login === login),
+          unannounced: unannounced.filter((u) => ownerOf(u.author) === login),
+        };
+      }),
+    );
     const active = rows
       .filter(
         (r) =>
@@ -532,13 +596,13 @@ export const now = query({
     );
     const events = await ctx.db
       .query("events")
-      .withIndex("by_at")
+      .withIndex("by_tenant_at", (q) => q.eq("tenant", tenant))
       .order("desc")
       .first();
 
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       at,
       viewer: s.login,
       lastEventAt: events?.at ?? null,
@@ -564,16 +628,19 @@ export const intent = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const row = await ctx.db
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
       .first();
-    if (!row) return { ok: false as const, error: "not_found" as const };
+    if (!row || row.tenant !== tenant) {
+      return { ok: false as const, error: "not_found" as const };
+    }
 
-    const all = await loadActiveIntents(ctx);
+    const all = await loadActiveIntents(ctx, tenant);
     const byId = new Map(all.map((i) => [i.intentId, i]));
     byId.set(row.intentId, row);
-    const ovRows = [
+    const rawOvRows = [
       ...(await ctx.db
         .query("overlaps")
         .withIndex("by_a", (q) => q.eq("a", row.intentId))
@@ -583,39 +650,44 @@ export const intent = query({
         .withIndex("by_b", (q) => q.eq("b", row.intentId))
         .collect()),
     ].filter((o) => o.active);
-    // Other sides may no longer be active; fetch any missing.
-    for (const o of ovRows) {
+    // Other sides may no longer be active; fetch any missing within the same tenant.
+    for (const o of rawOvRows) {
       for (const id of [o.a, o.b]) {
         if (!byId.has(id)) {
           const other = await ctx.db
             .query("intents")
             .withIndex("by_intentId", (q) => q.eq("intentId", id))
             .first();
-          if (other) byId.set(id, other);
+          if (other && other.tenant === tenant) byId.set(id, other);
         }
       }
     }
+    const ovRows = rawOvRows.filter((o) => byId.has(o.a) && byId.has(o.b));
     const [view] = buildIntentViews([row], ovRows, byId);
 
-    const others = await ctx.db
-      .query("landings")
-      .withIndex("by_repo_landedAt", (q) =>
-        q.eq("repo", row.repo).gte("landedAt", row.createdAt),
-      )
-      .order("desc")
-      .collect();
+    const others = (
+      await ctx.db
+        .query("landings")
+        .withIndex("by_tenant_landedAt", (q) =>
+          q.eq("tenant", tenant).gte("landedAt", row.createdAt),
+        )
+        .order("desc")
+        .collect()
+    ).filter((l) => l.repo === row.repo);
     const landedSince = others
       .filter((l) => l.login !== row.login && l.intentId !== row.intentId)
       .map(toLandingView);
     const ownLanding = others.find((l) => l.intentId === row.intentId);
 
-    // History from the append-only log: events by this actor that name the
-    // intent, plus overlap events that name it on either side.
-    const recent = await ctx.db
-      .query("events")
-      .withIndex("by_actor_at", (q) => q.eq("actor", row.actor))
-      .order("desc")
-      .take(300);
+    // History from the append-only log: events by this actor in this tenant that name the
+    // intent, plus overlap events in this tenant that name it on either side.
+    const recent = (
+      await ctx.db
+        .query("events")
+        .withIndex("by_actor_at", (q) => q.eq("actor", row.actor))
+        .order("desc")
+        .take(300)
+    ).filter((e) => e.tenant === tenant);
     const overlapEvents: Doc<"events">[] = [];
     for (const o of ovRows) {
       const other = byId.get(o.a === row.intentId ? o.b : o.a);
@@ -625,7 +697,9 @@ export const intent = query({
         .withIndex("by_actor_at", (q) => q.eq("actor", other.actor))
         .order("desc")
         .take(100)) {
-        if (e.type === "overlap.seen") overlapEvents.push(e);
+        if (e.type === "overlap.seen" && e.tenant === tenant) {
+          overlapEvents.push(e);
+        }
       }
     }
     const history: Array<{ at: number; kind: string; text: string }> = [];
@@ -669,7 +743,7 @@ export const intent = query({
 
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       at: Date.now(),
       viewer: s.login,
       intent: view!,
@@ -685,25 +759,29 @@ export const person = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const login = normalizeLogin(args.login);
     const at = Date.now();
-    const p = await ctx.db
-      .query("people")
-      .withIndex("by_login", (q) => q.eq("login", login))
-      .first();
+    const membership = await loadTenantMembership(ctx, tenant, {
+      viewerLogin: s.login,
+      now: at,
+    });
+    if (!membership.authorizedLogins.has(login)) {
+      return { ok: false as const, error: "not_found" as const };
+    }
+    const p = membership.peopleByLogin.get(login);
     if (!p) return { ok: false as const, error: "not_found" as const };
 
-    const intents = (await loadIntentViews(ctx)).filter((i) => i.login === login);
-    const actors = (
-      await ctx.db
-        .query("actors")
-        .withIndex("by_login", (q) => q.eq("login", login))
-        .collect()
-    ).filter((a) => a.agent !== "web");
+    const intents = (await loadIntentViews(ctx, tenant)).filter(
+      (i) => i.login === login,
+    );
+    const actors = await loadTenantActorsForLogin(ctx, tenant, login);
     const landings = (
       await ctx.db
         .query("landings")
-        .withIndex("by_landedAt", (q) => q.gte("landedAt", at - 7 * DAY_MS))
+        .withIndex("by_tenant_landedAt", (q) =>
+          q.eq("tenant", tenant).gte("landedAt", at - 7 * DAY_MS),
+        )
         .order("desc")
         .collect()
     )
@@ -744,7 +822,7 @@ export const person = query({
     ]);
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       at,
       viewer: s.login,
       person: { login: p.login, name: p.name, isYou: p.login === s.login },
@@ -768,17 +846,23 @@ export const repo = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const repo = normalizeRepo(args.repo);
     const at = Date.now();
-    const intents = (await loadIntentViews(ctx)).filter((i) => i.repo === repo);
+    const intents = (await loadIntentViews(ctx, tenant)).filter(
+      (i) => i.repo === repo,
+    );
     const landings = (
       await ctx.db
         .query("landings")
-        .withIndex("by_repo_landedAt", (q) => q.eq("repo", repo))
+        .withIndex("by_tenant_landedAt", (q) => q.eq("tenant", tenant))
         .order("desc")
-        .take(12)
-    ).map(toLandingView);
-    const asks = (await visibleAsks(ctx, s.login))
+        .collect()
+    )
+      .filter((l) => l.repo === repo)
+      .slice(0, 12)
+      .map(toLandingView);
+    const asks = (await visibleAsks(ctx, tenant, s.login))
       .filter((a) => a.ref && a.ref.toLowerCase().includes(repo))
       .map((a) => toAskView(a, s.login));
     const overlapPairs = new Set<string>();
@@ -787,7 +871,6 @@ export const repo = query({
         overlapPairs.add([i.intentId, o.otherIntentId].sort().join("::"));
       }
     }
-    const tenant = defaultWebTenant();
     const repoProjects = (await listProjectsCore(ctx, { tenant, repo })).projects;
     const repoItems = (
       await listItemsCore(ctx, {
@@ -802,14 +885,16 @@ export const repo = query({
       landings.length > 0 ||
       repoProjects.length > 0 ||
       repoItems.length > 0 ||
-      (await ctx.db
-        .query("gh_activity")
-        .withIndex("by_repo", (q) => q.eq("repo", repo))
-        .first()) !== null;
+      (
+        await ctx.db
+          .query("gh_activity")
+          .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
+          .collect()
+      ).some((g) => g.repo === repo);
     if (!known) return { ok: false as const, error: "not_found" as const };
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       at,
       viewer: s.login,
       repo,
@@ -832,16 +917,19 @@ export const asks = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const at = Date.now();
-    const active = (await visibleAsks(ctx, s.login)).map((a) =>
+    const active = (await visibleAsks(ctx, tenant, s.login)).map((a) =>
       toAskView(a, s.login),
     );
-    // Closed asks from the last 14 days that involve the viewer.
+    // Closed asks from the last 14 days within this tenant that involve the viewer.
     const closed: AskView[] = [];
     for (const state of ["yes", "no", "done", "withdrawn"] as const) {
       for (const a of await ctx.db
         .query("asks")
-        .withIndex("by_state", (q) => q.eq("state", state))
+        .withIndex("by_tenant_state", (q) =>
+          q.eq("tenant", tenant).eq("state", state),
+        )
         .collect()) {
         if (
           at - a.updatedAt < 14 * DAY_MS &&
@@ -852,16 +940,24 @@ export const asks = query({
       }
     }
     closed.sort((a, b) => b.updatedAt - a.updatedAt);
-    const people = await ctx.db.query("people").collect();
-    const intents = await loadActiveIntents(ctx);
+    const membership = await loadTenantMembership(ctx, tenant, {
+      viewerLogin: s.login,
+      now: at,
+    });
+    const intents = await loadActiveIntents(ctx, tenant);
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       at,
       viewer: s.login,
       active,
       closed,
-      people: people.map((p) => ({ login: p.login, name: p.name })),
+      people: [...membership.authorizedLogins]
+        .sort((a, b) => a.localeCompare(b))
+        .map((login) => ({
+          login,
+          name: membership.nameOf.get(login) ?? login,
+        })),
       myIntents: intents
         .filter((i) => i.login === s.login)
         .map((i) => ({ intentId: i.intentId, what: i.what, repo: i.repo })),
@@ -874,25 +970,45 @@ export const unannounced = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const at = Date.now();
-    const rows = await unannouncedRows(ctx, at, s.login);
-    const people = await ctx.db.query("people").collect();
-    const all = await ctx.db.query("gh_activity").collect();
+    const membership = await loadTenantMembership(ctx, tenant, {
+      viewerLogin: s.login,
+      now: at,
+    });
+    const rows = await unannouncedRows(
+      ctx,
+      tenant,
+      at,
+      s.login,
+      membership.aliases,
+    );
+    const all = await ctx.db
+      .query("gh_activity")
+      .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
+      .collect();
     const ignoredThisWeek = all.filter(
       (r) => r.ignored && r.matchedIntentId === undefined && at - r.firstSeenAt < 7 * DAY_MS,
     ).length;
     const participation = await participationCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant,
       now: at,
     });
+    const names: Record<string, string> = {};
+    for (const [login, name] of membership.nameOf.entries()) {
+      names[login] = name;
+    }
+    for (const p of participation?.people ?? []) {
+      if (!names[p.login]) names[p.login] = p.name;
+    }
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       at,
       viewer: s.login,
       rows,
       ignoredThisWeek,
-      names: Object.fromEntries(people.map((p) => [p.login, p.name])),
+      names,
       participation,
     };
   },
@@ -909,6 +1025,7 @@ export const search = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
+    const tenant = s.tenant;
     const q = args.q.trim().toLowerCase().slice(0, 80);
     if (q.length < 2) {
       return {
@@ -924,20 +1041,23 @@ export const search = query({
     }
     const hit = (text: string) => text.toLowerCase().includes(q);
     const landings = (
-      await ctx.db.query("landings").withIndex("by_landedAt").order("desc").take(400)
+      await ctx.db
+        .query("landings")
+        .withIndex("by_tenant_landedAt", (q) => q.eq("tenant", tenant))
+        .order("desc")
+        .take(400)
     )
       .filter((l) => hit(l.whatExists) || hit(l.repo) || l.files.some(hit))
       .slice(0, 8)
       .map(toLandingView);
-    const intents = (await loadIntentViews(ctx))
+    const intents = (await loadIntentViews(ctx, tenant))
       .filter((i) => hit(i.what) || hit(i.repo) || i.areas.some(hit) || i.files.some(hit))
       .slice(0, 8);
-    const asks = (await visibleAsks(ctx, s.login))
+    const asks = (await visibleAsks(ctx, tenant, s.login))
       .filter((a) => hit(a.text))
       .slice(0, 6)
       .map((a) => toAskView(a, s.login));
     const kn = await searchCore(ctx, { q, limit: 8 });
-    const tenant = defaultWebTenant();
     const projectList = (await listProjectsCore(ctx, { tenant })).projects
       .filter(
         (p) =>
@@ -1034,10 +1154,11 @@ export const lookText = query({
     const data = await buildLook(ctx, {
       viewerActor: `${s.login}/web`,
       viewerLogin: s.login,
+      tenant: s.tenant,
       repo: args.repo,
       all: !args.repo && !args.me,
       me: args.me,
-      org: org(),
+      org: orgFor(s.tenant),
     });
     return { ok: true as const, text: renderLookText(data) };
   },
@@ -1071,7 +1192,7 @@ export const replyAsk = mutation({
       .query("asks")
       .withIndex("by_askId", (q) => q.eq("askId", args.askId))
       .first();
-    if (!ask) return fail("not_found");
+    if (!ask || ask.tenant !== me.tenant) return fail("not_found");
     const can = viewerCanAct(ask, me.login);
     if (args.decision === "withdrawn") {
       if (can !== "withdraw") return fail("forbidden");
@@ -1089,7 +1210,7 @@ export const replyAsk = mutation({
     await ctx.runMutation(internal.asks.replyAsk, {
       actor: `${me.login}/web`,
       login: me.login,
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       askId: args.askId,
       decision: args.decision,
       text: args.text,
@@ -1115,7 +1236,7 @@ export const createAsk = mutation({
     const ask: Doc<"asks"> = await ctx.runMutation(internal.asks.createAsk, {
       actor: `${me.login}/web`,
       login: me.login,
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       to: toRaw,
       text,
       ref: args.ref,
@@ -1141,12 +1262,12 @@ export const postIntent = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     if (args.intentId) {
-      // Refine: only your own live or quiet intent.
+      // Refine: only your own live or quiet intent in this tenant.
       const own = await ctx.db
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
-      if (!own) return fail("not_found");
+      if (!own || own.tenant !== me.tenant) return fail("not_found");
       if (own.login !== me.login) return fail("forbidden");
       if (own.state !== "live" && own.state !== "quiet") return fail("not_active");
     }
@@ -1155,7 +1276,7 @@ export const postIntent = mutation({
       {
       actor: `${me.login}/web`,
       login: me.login,
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       repo: args.repo,
       what: args.what,
       size: args.size,
@@ -1169,11 +1290,15 @@ export const postIntent = mutation({
     if (args.activityId) {
       const id = ctx.db.normalizeId("gh_activity", args.activityId);
       const row = id ? await ctx.db.get(id) : null;
-      const aliases = await loadAliases(ctx);
-      const owner = aliases.get(normalizeLogin(row?.author ?? "")) ?? normalizeLogin(row?.author ?? "");
-      if (row && owner === me.login) {
-        const intentId = posted.intent.intentId;
-        if (intentId) await ctx.db.patch(row._id, { matchedIntentId: intentId });
+      if (row && row.tenant === me.tenant) {
+        const membership = await loadTenantMembership(ctx, me.tenant, {
+          viewerLogin: me.login,
+        });
+        const owner = membership.ownerOf(row.author);
+        if (owner === me.login) {
+          const intentId = posted.intent.intentId;
+          if (intentId) await ctx.db.patch(row._id, { matchedIntentId: intentId });
+        }
       }
     }
     const intentId = posted.intent.intentId;
@@ -1190,12 +1315,12 @@ export const dropIntent = mutation({
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
       .first();
-    if (!row) return fail("not_found");
+    if (!row || row.tenant !== me.tenant) return fail("not_found");
     if (row.login !== me.login) return fail("forbidden");
     await ctx.runMutation(internal.intents.dropIntent, {
       actor: `${me.login}/web`,
       login: me.login,
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       intentId: args.intentId,
     });
     return { ok: true as const };
@@ -1209,7 +1334,7 @@ export const ignoreActivity = mutation({
     if (!me) return NOT_SIGNED_IN;
     const id = ctx.db.normalizeId("gh_activity", args.id);
     const row = id ? await ctx.db.get(id) : null;
-    if (!row) return fail("not_found");
+    if (!row || row.tenant !== me.tenant) return fail("not_found");
     // Hidden until its next push: github.processEvent clears `ignored` then.
     await ctx.db.patch(row._id, { ignored: true });
     return { ok: true as const };
@@ -1235,6 +1360,7 @@ export const ackOverlap = mutation({
           .first(),
       ),
     );
+    if (!sides.every((i) => i && i.tenant === me.tenant)) return fail("not_found");
     if (!sides.some((i) => i?.login === me.login)) return fail("forbidden");
     const at = Date.now();
     await ctx.db.patch(ov._id, { ackedAt: at, ackedBy: me.login });
@@ -1242,6 +1368,7 @@ export const ackOverlap = mutation({
       at,
       actor: `${me.login}/web`,
       type: "overlap.seen",
+      tenant: me.tenant,
       payload: { a: ov.a, b: ov.b, repo: ov.repo, reason: ov.reason, detail: ov.detail, acked: true },
     });
     return { ok: true as const };
@@ -1258,7 +1385,7 @@ export const writeLanding = mutation({
       .query("landings")
       .withIndex("by_landingId", (q) => q.eq("landingId", args.landingId))
       .first();
-    if (!row) return fail("not_found");
+    if (!row || row.tenant !== me.tenant) return fail("not_found");
     if (row.login !== me.login) return fail("forbidden");
     const line = sanitizeOneLine(args.whatExists, 120);
     if (!line) return fail("text_required");
@@ -1267,6 +1394,7 @@ export const writeLanding = mutation({
       at: Date.now(),
       actor: `${me.login}/web`,
       type: "landing",
+      tenant: me.tenant,
       payload: { landingId: row.landingId, repo: row.repo, edited: true },
     });
     return { ok: true as const };
@@ -1286,7 +1414,7 @@ export const projectsList = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
-    const tenant = defaultWebTenant();
+    const tenant = s.tenant;
     const list = await listProjectsCore(ctx, {
       tenant,
       status: args.status,
@@ -1306,7 +1434,7 @@ export const projectsList = query({
     }
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       at: Date.now(),
       viewer: s.login,
       ...list,
@@ -1322,7 +1450,7 @@ export const projectDetail = query({
   handler: async (ctx, args) => {
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
-    const tenant = defaultWebTenant();
+    const tenant = s.tenant;
     const detail = await showProjectCore(ctx, {
       tenant,
       projectId: args.projectId,
@@ -1347,7 +1475,7 @@ export const projectDetail = query({
     }
     return {
       ok: true as const,
-      org: org(),
+      org: orgFor(tenant),
       viewer: s.login,
       ...detail,
       onboarding,
@@ -1376,7 +1504,7 @@ export const saveProject = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return upsertProjectCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       projectId: args.projectId,
@@ -1405,7 +1533,7 @@ export const updateProjectVision = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return updateVisionCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       projectId: args.projectId,
@@ -1430,7 +1558,7 @@ export const saveMilestone = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return upsertMilestoneCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       projectId: args.projectId,
@@ -1463,7 +1591,7 @@ export const createWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return createItemCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       projectId: args.projectId,
@@ -1508,7 +1636,7 @@ export const updateWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return changeItemCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       itemId: args.itemId,
@@ -1547,7 +1675,7 @@ export const claimWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return claimItemCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       itemId: args.itemId,
@@ -1571,7 +1699,7 @@ export const releaseWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return releaseItemCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       itemId: args.itemId,
@@ -1598,7 +1726,7 @@ export const handoffWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return handoffItemCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       itemId: args.itemId,
@@ -1622,7 +1750,7 @@ export const importProject = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return syncProjectCore(ctx, {
-      tenant: defaultWebTenant(),
+      tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
       payload: args.payload as SyncPayloadInput,

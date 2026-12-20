@@ -194,6 +194,7 @@ export const processEvent = internalMutation({
           at: now,
           actor: ghActor,
           type: "gh.branch",
+          tenant,
           payload: { repo, branch: ev.branch, matchedIntentId: intent?.intentId },
         });
       }
@@ -229,6 +230,7 @@ export const processEvent = internalMutation({
           at: now,
           actor: ghActor,
           type: "gh.branch",
+          tenant,
           payload: { repo, branch: ev.branch, matchedIntentId: intent?.intentId },
         });
       }
@@ -286,6 +288,7 @@ export const processEvent = internalMutation({
         at: now,
         actor: ghActor,
         type: "gh.pr",
+        tenant,
         payload: { repo, pr, url: ev.url, action: "merged" },
       });
       return { handled: "pr_merged_landed" };
@@ -316,6 +319,7 @@ export const processEvent = internalMutation({
         at: now,
         actor: ghActor,
         type: "gh.pr",
+        tenant,
         payload: {
           repo,
           pr,
@@ -379,6 +383,7 @@ export const getCheckContext = internalQuery({
     author: v.string(),
     number: v.number(),
     prUrl: v.optional(v.string()),
+    tenant: v.optional(v.string()),
   },
   handler: async (ctx, args): Promise<CheckContext> => {
     const intent = await findLiveIntent(
@@ -387,6 +392,7 @@ export const getCheckContext = internalQuery({
       args.repo,
       args.branch,
       args.prUrl,
+      args.tenant,
     );
     const base: CheckContext = {
       repo: args.repo,
@@ -412,6 +418,9 @@ export const getCheckContext = internalQuery({
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", other))
         .first();
+      if (otherIntent && (otherIntent.tenant ?? undefined) !== (intent.tenant ?? undefined)) {
+        continue;
+      }
       overlaps.push({
         otherIntentId: other,
         otherLogin: otherIntent?.login,
@@ -465,6 +474,7 @@ export const postCheck = internalAction({
           author: args.author,
           number: args.number,
           prUrl: args.prUrl,
+          tenant: args.owner.trim().toLowerCase(),
         },
       );
       const body = buildCheckRun(args.headSha, context);

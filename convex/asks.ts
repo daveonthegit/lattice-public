@@ -44,6 +44,7 @@ export const createAsk = internalMutation({
       to,
       text,
       ref,
+      tenant,
       state: "open",
       createdAt: now,
       updatedAt: now,
@@ -54,6 +55,7 @@ export const createAsk = internalMutation({
       at: now,
       actor: args.actor,
       type: "ask",
+      tenant,
       payload: {
         askId,
         to,
@@ -93,7 +95,7 @@ export const replyAsk = internalMutation({
       .withIndex("by_askId", (q) => q.eq("askId", args.askId))
       .first();
 
-    if (!existing) {
+    if (!existing || (existing.tenant ?? undefined) !== tenant) {
       return null;
     }
 
@@ -127,6 +129,7 @@ export const replyAsk = internalMutation({
       at: now,
       actor: args.actor,
       type: "ask.reply",
+      tenant,
       payload: {
         askId: updated.askId,
         decision: args.decision,

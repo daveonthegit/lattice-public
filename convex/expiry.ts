@@ -25,6 +25,7 @@ export const sweepIntents = internalMutation({
           at: now,
           actor: "system/expiry",
           type: "intent.expired",
+          tenant: intent.tenant,
           payload: { intentId: intent.intentId, repo: intent.repo },
         });
         expired++;
@@ -34,6 +35,7 @@ export const sweepIntents = internalMutation({
           at: now,
           actor: "system/expiry",
           type: "intent.quieted",
+          tenant: intent.tenant,
           payload: { intentId: intent.intentId, repo: intent.repo },
         });
         quieted++;
@@ -54,6 +56,7 @@ export const sweepIntents = internalMutation({
           at: now,
           actor: "system/expiry",
           type: "intent.expired",
+          tenant: intent.tenant,
           payload: { intentId: intent.intentId, repo: intent.repo },
         });
         expired++;

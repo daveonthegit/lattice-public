@@ -103,10 +103,12 @@ export default defineSchema({
     actor: v.string(),
     type: eventTypeValidator,
     payloadJson: v.string(),
+    tenant: v.optional(v.string()),
   })
     .index("by_at", ["at"])
     .index("by_type_at", ["type", "at"])
-    .index("by_actor_at", ["actor", "at"]),
+    .index("by_actor_at", ["actor", "at"])
+    .index("by_tenant_at", ["tenant", "at"]),
 
   people: defineTable({
     login: v.string(),
@@ -222,6 +224,7 @@ export default defineSchema({
     to: v.string(), // login or "@all"
     text: v.string(),
     ref: v.optional(v.string()),
+    tenant: v.optional(v.string()),
     state: askStateValidator,
     replyText: v.optional(v.string()),
     counterText: v.optional(v.string()),
@@ -232,7 +235,10 @@ export default defineSchema({
     .index("by_askId", ["askId"])
     .index("by_state", ["state"])
     .index("by_to_state", ["to", "state"])
-    .index("by_fromLogin_state", ["fromLogin", "state"]),
+    .index("by_fromLogin_state", ["fromLogin", "state"])
+    .index("by_tenant_state", ["tenant", "state"])
+    .index("by_tenant_to_state", ["tenant", "to", "state"])
+    .index("by_tenant_fromLogin_state", ["tenant", "fromLogin", "state"]),
 
   gh_activity: defineTable({
     repo: v.string(),

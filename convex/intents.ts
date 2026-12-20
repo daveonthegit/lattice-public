@@ -103,8 +103,8 @@ export const postIntent = internalMutation({
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
-      // Never update another tenant's intent through an explicit id.
-      if (existing && tenant && existing.tenant && existing.tenant !== tenant) {
+      // Never update another tenant's (or mismatched-scope) intent through an explicit id.
+      if (existing && (existing.tenant ?? undefined) !== tenant) {
         throw new Error("intent belongs to another tenant");
       }
     } else if (branch !== undefined && source !== "steward") {
@@ -122,7 +122,7 @@ export const postIntent = internalMutation({
           (c) =>
             (c.state === "live" || c.state === "quiet") &&
             c.source !== "steward" &&
-            !(tenant && c.tenant && c.tenant !== tenant),
+            (c.tenant ?? undefined) === tenant,
         ) ?? null;
     }
 
@@ -155,6 +155,7 @@ export const postIntent = internalMutation({
         at: now,
         actor: args.actor,
         type: "intent.posted",
+        tenant,
         payload: {
           intentId: updated.intentId,
           repo,
@@ -212,6 +213,7 @@ export const postIntent = internalMutation({
       at: now,
       actor: args.actor,
       type: "intent.posted",
+      tenant,
       payload: {
         intentId,
         repo,
@@ -273,6 +275,9 @@ export const touchIntent = internalMutation({
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
+      if (target && (target.tenant ?? undefined) !== tenant) {
+        target = null;
+      }
     } else if (args.repo && args.branch) {
       const repo = normalizeRepo(args.repo);
       const branch = sanitizeOneLine(args.branch, 120);
@@ -283,8 +288,11 @@ export const touchIntent = internalMutation({
         )
         .collect();
       target =
-        candidates.find((c) => c.state === "live" || c.state === "quiet") ??
-        null;
+        candidates.find(
+          (c) =>
+            (c.state === "live" || c.state === "quiet") &&
+            (c.tenant ?? undefined) === tenant,
+        ) ?? null;
     }
 
     if (!target) {
@@ -327,6 +335,7 @@ export const touchIntent = internalMutation({
       at: now,
       actor: args.actor,
       type: "intent.touched",
+      tenant: updated.tenant,
       payload: {
         intentId: updated.intentId,
         filesAdded: addedFiles,
@@ -362,7 +371,7 @@ export const dropIntent = internalMutation({
       .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
       .first();
 
-    if (!target) {
+    if (!target || (target.tenant ?? undefined) !== tenant) {
       return null;
     }
 
@@ -376,6 +385,7 @@ export const dropIntent = internalMutation({
         at: now,
         actor: args.actor,
         type: "intent.dropped",
+        tenant: target.tenant,
         payload: {
           intentId: target.intentId,
           repo: target.repo,

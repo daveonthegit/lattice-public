@@ -57,10 +57,17 @@ export const recordLanding = internalMutation({
     let closedIntentId: string | undefined;
     let targetIntent = null;
     if (args.intentId) {
-      targetIntent = await ctx.db
+      const candidate = await ctx.db
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
+      if (
+        candidate &&
+        ((candidate.tenant ?? undefined) === requestedTenant ||
+          (auto && requestedTenant !== undefined && candidate.tenant === undefined))
+      ) {
+        targetIntent = candidate;
+      }
     } else {
       const liveInRepo = await ctx.db
         .query("intents")
@@ -71,7 +78,7 @@ export const recordLanding = internalMutation({
       const mine = liveInRepo.filter(
         (i) =>
           i.actor === args.actor &&
-          !(requestedTenant && i.tenant && i.tenant !== requestedTenant),
+          (i.tenant ?? undefined) === requestedTenant,
       );
       targetIntent =
         mine.find((i) => i.prUrl === prUrl) ??
@@ -129,6 +136,7 @@ export const recordLanding = internalMutation({
       at: now,
       actor: args.actor,
       type: "landing",
+      tenant,
       payload: {
         landingId,
         repo,

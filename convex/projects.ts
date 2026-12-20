@@ -983,6 +983,7 @@ export async function showProjectCore(
       .first();
     if (
       row &&
+      row.tenant === tenant &&
       (row.to === "@all" || row.to === viewerLogin || row.fromLogin === viewerLogin)
     ) {
       linkedAsks.push({
@@ -1345,6 +1346,7 @@ export async function upsertProjectCore(
       at: now,
       actor: args.actor,
       type: "project.saved",
+      tenant,
       payload: {
         tenant,
         projectId: slug,
@@ -1395,6 +1397,7 @@ export async function upsertProjectCore(
     at: now,
     actor: args.actor,
     type: "project.saved",
+    tenant,
     payload: { tenant, projectId: slug, created: true, repos, hasVision },
   });
   return {
@@ -1482,6 +1485,7 @@ export async function updateVisionCore(
     at: now,
     actor: args.actor,
     type: "project.vision.updated",
+    tenant,
     payload: {
       tenant,
       projectId: slug,
@@ -1590,6 +1594,7 @@ export async function upsertMilestoneCore(
       at: now,
       actor: args.actor,
       type: "project.milestone.saved",
+      tenant,
       payload: { tenant, projectId: projectSlug, milestoneId, created: false },
     });
     const items = enrichItems(
@@ -1641,6 +1646,7 @@ export async function upsertMilestoneCore(
     at: now,
     actor: args.actor,
     type: "project.milestone.saved",
+    tenant,
     payload: { tenant, projectId: projectSlug, milestoneId, created: true },
   });
   const [view] = toMilestoneViews([created], []);
@@ -1834,6 +1840,7 @@ export async function createItemCore(
     at: now,
     actor: args.actor,
     type: "project.item.created",
+    tenant,
     payload: {
       tenant,
       projectId: projectSlug,
@@ -2112,6 +2119,7 @@ export async function changeItemCore(
     at: now,
     actor: args.actor,
     type: "project.item.updated",
+    tenant,
     payload: {
       tenant,
       projectId: item.projectId,
@@ -2298,6 +2306,7 @@ export async function claimItemCore(
         at: now,
         actor: args.actor,
         type: "intent.posted",
+        tenant,
         payload: {
           intentId,
           repo,
@@ -2331,6 +2340,7 @@ export async function claimItemCore(
     at: now,
     actor: args.actor,
     type: "project.item.claimed",
+    tenant,
     payload: {
       tenant,
       projectId: item.projectId,
@@ -2451,6 +2461,7 @@ export async function releaseItemCore(
     at: now,
     actor: args.actor,
     type: "project.item.released",
+    tenant,
     payload: {
       tenant,
       projectId: item.projectId,
@@ -2607,6 +2618,7 @@ export async function handoffItemCore(
     at: now,
     actor: args.actor,
     type: "project.item.handoff",
+    tenant,
     payload: {
       tenant,
       projectId: item.projectId,
@@ -3282,6 +3294,7 @@ export async function syncProjectCore(
     at: now,
     actor: args.actor,
     type: "project.synced",
+    tenant,
     payload: {
       tenant,
       projectId: projectSlug,

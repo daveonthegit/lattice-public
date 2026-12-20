@@ -360,7 +360,7 @@ http.route({
   path: "/api/intents/touch",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
+    const auth = await authenticateProject(ctx, request);
     if (auth instanceof Response) return auth;
 
     const body = await parseJsonBody(request);
@@ -431,7 +431,7 @@ http.route({
   path: "/api/intents/drop",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
+    const auth = await authenticateProject(ctx, request);
     if (auth instanceof Response) return auth;
 
     const body = await parseJsonBody(request);
@@ -467,7 +467,7 @@ http.route({
   path: "/api/look",
   method: "GET",
   handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
+    const auth = await authenticateProject(ctx, request);
     if (auth instanceof Response) return auth;
 
     const url = new URL(request.url);
@@ -479,6 +479,7 @@ http.route({
     const data = await ctx.runQuery(internal.look.getLook, {
       viewerActor: auth.actor,
       viewerLogin: auth.login,
+      tenant: auth.tenant,
       repo: repo || undefined,
       all,
       me,
@@ -639,7 +640,7 @@ http.route({
   path: "/api/asks",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
+    const auth = await authenticateProject(ctx, request);
     if (auth instanceof Response) return auth;
 
     const body = await parseJsonBody(request);
@@ -675,7 +676,7 @@ http.route({
   path: "/api/asks/reply",
   method: "POST",
   handler: httpAction(async (ctx, request) => {
-    const auth = await authenticate(ctx, request);
+    const auth = await authenticateProject(ctx, request);
     if (auth instanceof Response) return auth;
 
     const body = await parseJsonBody(request);
