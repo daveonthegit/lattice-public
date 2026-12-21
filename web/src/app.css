@@ -11,6 +11,9 @@
 .side .foot-s { cursor: default; }
 .side .foot-s button { margin-left: auto; background: none; border: 0; color: var(--fg-3); cursor: pointer; padding: 2px; display: inline-flex; }
 .side .foot-s button:hover { color: var(--fg); }
+.side .foot-s a { margin-left: auto; color: var(--fg-3); padding: 2px; display: inline-flex; }
+.side .foot-s a + button { margin-left: 0; }
+.side .foot-s a:hover, .side .foot-s a[aria-current] { color: var(--fg); }
 .side .foot-s .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .btn.icon { padding: 0; width: 28px; }
 .tabs button { height: 34px; padding: 0 10px; color: var(--fg-2); font: 500 13px var(--font); border: 0; border-bottom: 1.5px solid transparent; margin-bottom: -1px; display: inline-flex; gap: 6px; align-items: center; background: none; cursor: pointer; white-space: nowrap; }

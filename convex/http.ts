@@ -259,6 +259,47 @@ http.route({
   }),
 });
 
+// GET /api/signins — the caller's own machine sign-ins (tenant-scoped).
+// POST /api/signins/revoke {id, confirm:true} — revoke one of them.
+http.route({
+  path: "/api/signins",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const signIns = await ctx.runQuery(internal.machineSignIns.listForToken, {
+      login: auth.login,
+      tenant: auth.tenant,
+      tokenHash: auth.tokenHash,
+    });
+    return jsonResponse({ ok: true, account: auth.login, signIns });
+  }),
+});
+
+http.route({
+  path: "/api/signins/revoke",
+  method: "POST",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    const body = await parseJsonBody(request);
+    const id = body ? asOptionalString(body.id) : undefined;
+    if (!id) return jsonResponse({ ok: false, error: "id_required" }, 400);
+    const result = await ctx.runMutation(internal.machineSignIns.revokeForToken, {
+      login: auth.login,
+      tenant: auth.tenant,
+      tokenHash: auth.tokenHash,
+      signInId: id,
+      confirm: body?.confirm === true,
+    });
+    if (result.ok) return jsonResponse(result);
+    return jsonResponse(
+      result,
+      result.error === "not_found" ? 404 : result.error === "unauthorized" ? 401 : 400,
+    );
+  }),
+});
+
 // POST /api/intents — lattice post
 http.route({
   path: "/api/intents",
