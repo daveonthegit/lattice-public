@@ -88,6 +88,29 @@ Revokes the caller's current Lattice bearer token immediately.
 
 ---
 
+### `GET /api/signins`
+
+Lists the caller's own machine sign-ins (unrevoked Lattice tokens for the same login in the same organization). Other accounts in the organization, and the same login in other organizations, are never listed. Secrets are never returned.
+
+**Response (`200`):**
+```json
+{ "ok": true, "account": "alex-demo", "signIns": [
+  { "id": "<id>", "machine": "work-mac", "ref": "3fa91c", "account": "alex-demo",
+    "createdAt": 1781000000000, "lastUsedAt": 1781000100000, "current": true }
+] }
+```
+`current` is true only for the credential that made the request. Machines may share a name; use `id` or `ref` to tell them apart.
+
+### `POST /api/signins/revoke`
+
+Revokes one of the caller's own sign-ins. Takes effect on that credential's next request; other sign-ins are untouched.
+
+**Request:** `{ "id": "<id>", "confirm": true }`. Without `confirm: true` the call is refused (`400 confirmation_required`).
+
+**Response (`200`):** `{ "ok": true, "revoked": true, "target": { ...sign-in view } }`. An id that is not yours, is in another organization, or is already revoked returns `404 not_found` (indistinguishable by design).
+
+---
+
 ### `POST /api/intents` (`lattice post`)
 
 Creates a live intent, or refreshes an existing active (`live`/`quiet`) intent for the same `(actor, repo, branch)` (or explicit `intentId`). Runs overlap detection against other active intents in the same repo.

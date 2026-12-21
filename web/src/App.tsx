@@ -15,6 +15,7 @@ import { PersonPage } from "./pages/Person";
 import { ProjectDetailPage } from "./pages/ProjectDetail";
 import { ProjectsPage } from "./pages/Projects";
 import { RepoPage } from "./pages/Repo";
+import { SignInsPage } from "./pages/SignIns";
 import { UnannouncedPage } from "./pages/Unannounced";
 
 export function App() {
@@ -46,6 +47,7 @@ export function App() {
                 <Route path="unannounced" element={<UnannouncedPage />} />
                 <Route path="knowledge" element={<KnowledgePage />} />
                 <Route path="knowledge/*" element={<KnowledgeDocPage />} />
+                <Route path="signins" element={<SignInsPage />} />
                 <Route path="text" element={<AsText />} />
                 <Route path="*" element={<div className="loading">Nothing here. <a className="lnk" href="/">Back to Now</a></div>} />
               </Routes>

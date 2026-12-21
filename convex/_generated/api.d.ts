@@ -30,6 +30,7 @@ import type * as lib_projects from "../lib/projects.js";
 import type * as lib_sanitize from "../lib/sanitize.js";
 import type * as lib_session from "../lib/session.js";
 import type * as look from "../look.js";
+import type * as machineSignIns from "../machineSignIns.js";
 import type * as projects from "../projects.js";
 import type * as seed from "../seed.js";
 import type * as sessions from "../sessions.js";
@@ -65,6 +66,7 @@ declare const fullApi: ApiFromModules<{
   "lib/sanitize": typeof lib_sanitize;
   "lib/session": typeof lib_session;
   look: typeof look;
+  machineSignIns: typeof machineSignIns;
   projects: typeof projects;
   seed: typeof seed;
   sessions: typeof sessions;

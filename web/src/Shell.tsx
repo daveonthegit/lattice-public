@@ -19,6 +19,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/unannounced/, "Coverage"],
   [/^\/knowledge/, "Knowledge"],
   [/^\/text/, "As text"],
+  [/^\/signins/, "Your sign-ins"],
 ];
 
 export function Shell({
@@ -121,6 +122,7 @@ export function Shell({
           <div className="foot-s">
             <span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span>
             <span className="who">{viewer}</span>
+            <NavLink to="/signins" aria-label="Your sign-ins" title="Your sign-ins"><Icon name="login-3" size="sm" /></NavLink>
             <button onClick={doSignOut} aria-label="Sign out" title="Sign out"><Icon name="logout-2" size="sm" /></button>
           </div>
         </aside>
@@ -155,6 +157,7 @@ export function Shell({
             <h2>{viewer} · {org}</h2>
             <div className="btnrow">
               <button className="btn" onClick={() => setAccount(false)}>Close</button>
+              <Link className="btn" to="/signins" onClick={() => setAccount(false)}>Your sign-ins</Link>
               <button className="btn" onClick={doSignOut}>Sign out</button>
             </div>
           </div>
