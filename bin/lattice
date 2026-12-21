@@ -18,7 +18,8 @@ offline() { echo "lattice: offline, nothing posted"; exit 0; }
 usage() {
   cat <<'USAGE'
 usage: lattice <command> [args]
-  login --url URL --org ORG       exchange `gh auth token` for a Lattice token
+  identity list|status|use <name>|unset|logout [--all|--identity NAME]   named per-org sign-ins
+  login [--url URL] [--org ORG] [--identity NAME] [--force]   exchange `gh auth token` for a Lattice token (reuses a working sign-in)
   post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID] [--item ID]
   look [--repo R | --all | --me] [--json]
   land <pr-url> "<what now exists>" [--intent ID] [--item ID]
@@ -36,7 +37,7 @@ usage: lattice <command> [args]
   wait --asks [--timeout SEC]     wait for an ask addressed to you (never blocks work)
   init [--force]                  write LATTICE.md, AGENTS.md stanza and repo hook config
   hooks install                   git pre-push hook (chains to an existing one)
-env: LATTICE_ORG LATTICE_URL LATTICE_AGENT LATTICE_TASK LATTICE_QUIET LATTICE_STEWARD_MANAGED
+env: LATTICE_ORG LATTICE_IDENTITY LATTICE_URL LATTICE_AGENT LATTICE_TASK LATTICE_QUIET LATTICE_STEWARD_MANAGED
 USAGE
 }
 
@@ -51,10 +52,40 @@ parse_origin() { # $1=url -> sets ORIGIN_OWNER ORIGIN_REPO
   local rest="${u%[/:]*}"
   ORIGIN_OWNER="${rest##*[/:]}"
 }
+# A remote with no host: filesystem path or file:// (a clone of a local checkout).
+# Its "owner" would be a directory name, never a real GitHub org.
+is_local_remote() { # $1=url
+  case "$1" in
+    file://*|/*|./*|../*|~*) return 0;;
+    *://*|*:*) return 1;;
+    *) return 0;;
+  esac
+}
+# For a local-path origin, follow it (bounded) to the source checkout's own origin.
+# Echoes a non-local url or nothing. Never invents an owner.
+follow_local_origin() { # $1=local url, $2=base dir
+  local u="$1" base="$2" hops=0 dir next
+  while [ "$hops" -lt 3 ] && is_local_remote "$u"; do
+    dir="${u#file://}"; dir="${dir/#\~/$HOME}"
+    case "$dir" in /*) ;; *) dir="$base/$dir";; esac
+    [ -d "$dir" ] || return 0
+    next="$(git -C "$dir" remote get-url origin 2>/dev/null)" || return 0
+    [ -n "$next" ] || return 0
+    u="$next"; base="$dir"; hops=$((hops+1))
+  done
+  is_local_remote "$u" || echo "$u"
+}
 detect_repo() {
-  REPO=""; ORIGIN_OWNER=""; ORIGIN_REPO=""
+  REPO=""; ORIGIN_OWNER=""; ORIGIN_REPO=""; ORIGIN_LOCAL=0
   local u; u="$(origin_url)"
-  if [ -n "$u" ]; then parse_origin "$u"; REPO="$ORIGIN_REPO"
+  if [ -n "$u" ]; then
+    if is_local_remote "$u"; then
+      ORIGIN_LOCAL=1
+      local top; top="$(git rev-parse --show-toplevel 2>/dev/null)" || top="$PWD"
+      local up; up="$(follow_local_origin "$u" "$top")"
+      if [ -n "$up" ]; then parse_origin "$up"; REPO="$ORIGIN_REPO"
+      else parse_origin "$u"; REPO="$ORIGIN_REPO"; ORIGIN_OWNER=""; fi
+    else parse_origin "$u"; REPO="$ORIGIN_REPO"; fi
   else
     local top; top="$(git rev-parse --show-toplevel 2>/dev/null)" && REPO="$(basename "$top")"
   fi
@@ -63,14 +94,34 @@ current_branch() { git symbolic-ref --short -q HEAD 2>/dev/null; }
 
 # ---- config ---------------------------------------------------------------
 cfg_file_for() { echo "$CONFIG_DIR/$1.json"; }
-# Find $CONFIG_DIR/<org>.json, matching the org case-insensitively (GitHub owners are).
-find_cfg_ci() { # $1=org -> echoes path or nothing
-  local want f base; want="$(printf '%s' "$1" | tr 'A-Z' 'a-z')"
+lc() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+# Identities are machine-local files in $CONFIG_DIR: <org>.json is the "default"
+# identity (every pre-existing config), <org>+<name>.json is a named one. Orgs and
+# names match case-insensitively (GitHub owners are). Nothing here reads a token.
+# list_identities ORG -> lines "name<TAB>path" for that org only.
+list_identities() {
+  local want f base o n; want="$(lc "$1")"
   for f in "$CONFIG_DIR"/*.json; do
     [ -f "$f" ] || continue
     base="$(basename "$f" .json)"
-    [ "$(printf '%s' "$base" | tr 'A-Z' 'a-z')" = "$want" ] && { echo "$f"; return; }
+    case "$base" in *+*) o="${base%%+*}"; n="${base#*+}";; *) o="$base"; n="default";; esac
+    [ "$(lc "$o")" = "$want" ] && printf '%s\t%s\n' "$n" "$f"
+  done | LC_ALL=C sort
+}
+find_identity() { # $1=org $2=name -> path or nothing
+  local n f; n="$(lc "$2")"
+  list_identities "$1" | while IFS="$(printf '\t')" read -r name f; do
+    [ "$(lc "$name")" = "$n" ] && { echo "$f"; return; }
   done
+}
+cfg_file_for_identity() { # $1=org $2=name (name may be empty/default)
+  case "$(lc "${2:-default}")" in default) echo "$CONFIG_DIR/$1.json";; *) echo "$CONFIG_DIR/$1+$2.json";; esac
+}
+valid_ident() { [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; }
+# The identity asked for: LATTICE_IDENTITY, else this repo's `git config lattice.identity`.
+wanted_identity() {
+  if [ -n "${LATTICE_IDENTITY:-}" ]; then echo "$LATTICE_IDENTITY"; return; fi
+  git config --local --get lattice.identity 2>/dev/null || true
 }
 # Strict owner routing: the org is LATTICE_ORG or the origin owner, and only that
 # org's config is ever used. No fallback to a lone config: a repo with a missing,
@@ -89,16 +140,28 @@ resolve_config() {
     want="$ORIGIN_OWNER"
     [[ "$want" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { CFG_WHY="no usable git origin owner; set LATTICE_ORG"; return; }
   fi
-  CFG="$(find_cfg_ci "$want")"
-  [ -n "$CFG" ] || CFG_WHY="not logged in to org '$want'"
-  RESOLVED_ORG="$want"
+  RESOLVED_ORG="$want"; IDENT_NAME=""
+  local pick; pick="$(wanted_identity)"
+  if [ -n "$pick" ]; then
+    valid_ident "$pick" || { CFG_WHY="bad identity name"; return; }
+    CFG="$(find_identity "$want" "$pick")"
+    [ -n "$CFG" ] && IDENT_NAME="$pick" || CFG_WHY="not logged in to org '$want' as identity '$pick'"
+    return
+  fi
+  local ids n; ids="$(list_identities "$want")"
+  n="$(printf '%s' "$ids" | grep -c . || true)"
+  if [ "$n" = 0 ]; then CFG_WHY="not logged in to org '$want'"
+  elif [ "$n" = 1 ]; then CFG="${ids#*$(printf '\t')}"; IDENT_NAME="${ids%%$(printf '\t')*}"
+  else
+    CFG_WHY="several identities for org '$want' ($(printf '%s' "$ids" | cut -f1 | paste -sd, - | sed 's/,/, /g')); choose one with LATTICE_IDENTITY=<name> or: lattice identity use <name>"
+  fi
 }
 load_config() {
   resolve_config
   if [ -z "$CFG" ]; then
     [ "$IN_HOOK" = 1 ] && exit 0
     case "$CFG_WHY" in
-      "not logged in"*) die "$CFG_WHY (run: lattice login --url URL --org ${RESOLVED_ORG:-ORG})";;
+      "not logged in"*) die "$CFG_WHY (run: lattice login --url ${LATTICE_URL:-URL} --org ${RESOLVED_ORG:-ORG}$(wi="$(wanted_identity)"; [ -z "$wi" ] || echo " --identity $wi"); with a different HOME or config dir this needs its own login)";;
       *) die "refusing to pick a config: $CFG_WHY";;
     esac
   fi
@@ -148,7 +211,11 @@ fail_resp() {
   [ "$IN_HOOK" = 1 ] && exit 0
   local e; e="$(jq -r '.error // empty' "$BODY_FILE" 2>/dev/null)"
   [ -z "$e" ] && e="HTTP $HTTP_CODE"
-  [ "$HTTP_CODE" = 401 ] && e="$e (run: lattice login)"
+  [ "$HTTP_CODE" = 401 ] && e="$e (run: lattice login${IDENT_NAME:+ --identity $IDENT_NAME})"
+  case "$e" in
+    tenant_required) e="$e (this login predates org scoping; run: lattice login --org ${RESOLVED_ORG:-ORG}. The server's org must match; carry on and tell the human once)";;
+    tenant_mismatch) e="$e (this repo routes to org '${RESOLVED_ORG:-?}', which is not the server's org. Check the git origin or LATTICE_ORG; do not log in under another name)";;
+  esac
   echo "lattice: error: $e" >&2
   exit 1
 }
@@ -161,36 +228,157 @@ call_msg() { # METHOD PATH BODY
 enc() { jq -rn --arg v "$1" '$v|@uri'; }
 
 # ---- commands -------------------------------------------------------------
+# Probe a saved config against the server. Echoes the HTTP code (000 = unreachable).
+probe_cfg() { # $1=config file $2=org
+  local u t; u="$(jq -r '.url // empty' "$1" 2>/dev/null)"; t="$(jq -r '.token // empty' "$1" 2>/dev/null)"
+  [ -n "$u" ] && [[ "$t" =~ ^[A-Za-z0-9._~+/-]+$ ]] || { echo 000; return; }
+  mktmp
+  local cfg="$TMP/probe.cfg"
+  (umask 077; { echo "header = \"Authorization: Bearer $t\""; echo "header = \"X-Lattice-Tenant: $2\""; } >"$cfg")
+  curl -sS -K "$cfg" -o /dev/null -w '%{http_code}' --connect-timeout 2 --max-time 5 "${u%/}/api/projects?format=json" 2>/dev/null || echo 000
+}
 cmd_login() {
-  local url="${LATTICE_URL:-}" org="${LATTICE_ORG:-}" label="${HOSTNAME:-cli}"
+  local url="${LATTICE_URL:-}" org="${LATTICE_ORG:-}" label="${HOSTNAME:-cli}" force=0 ident="$(wanted_identity)"
   while [ $# -gt 0 ]; do
     case "$1" in
       --url) [ $# -ge 2 ] || die "$1 requires a value"; url="$2"; shift 2;;
       --org) [ $# -ge 2 ] || die "$1 requires a value"; org="$2"; shift 2;;
       --label) [ $# -ge 2 ] || die "$1 requires a value"; label="$2"; shift 2;;
+      --identity) [ $# -ge 2 ] || die "$1 requires a value"; ident="$2"; shift 2;;
+      --force) force=1; shift;;
       *) die "login: unknown argument $1";;
     esac
   done
-  [ -n "$url" ] || die "login: --url (or LATTICE_URL) required"
   if [ -z "$org" ]; then detect_repo; org="$ORIGIN_OWNER"; fi
   [ -n "$org" ] || die "login: --org (or LATTICE_ORG) required"
-  [[ "$org" =~ ^[A-Za-z0-9._-]+$ ]] || die "login: bad org name"
-  need gh
+  [[ "$org" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "login: bad org name"
+  [ -z "$ident" ] || valid_ident "$ident" || die "login: bad identity name"
+  [ "$(lc "$ident")" != default ] || ident=""
+  # This identity's saved config: reuse its url, and skip a new login while it still works.
+  local prev prev_login="" prev_url=""
+  prev="$(find_identity "$org" "${ident:-default}")"
+  if [ -n "$prev" ]; then
+    prev_login="$(jq -r '.login // empty' "$prev" 2>/dev/null)"; prev_url="$(jq -r '.url // empty' "$prev" 2>/dev/null)"
+    [ -n "$url" ] || url="$prev_url"
+  fi
+  [ -n "$url" ] || die "login: --url (or LATTICE_URL) required"
+  if [ -n "$prev" ] && [ "$force" = 0 ] && [ "${prev_url%/}" = "${url%/}" ]; then
+    local pc; pc="$(probe_cfg "$prev" "$org")"
+    if [[ "$pc" == 2* ]]; then echo "ok ${prev_login:-signed in} (already signed in to org '$org'; --force for a new token)"; return 0; fi
+  fi
+  command -v gh >/dev/null 2>&1 || die "login: gh is not installed, so there is no GitHub identity to use (install gh and run: gh auth login)"
   local gt; gt="$(gh auth token 2>/dev/null)" || true
   [ -n "$gt" ] || die "login: no GitHub token (run: gh auth login)"
   URL="${url%/}"; TOKEN=""
   local body; body="$(jq -n --arg t "$gt" --arg a "${LATTICE_AGENT:-cli}" --arg l "$label" \
     '{githubToken:$t,agent:$a,label:$l}')"
   api POST /api/login "$body" 0
-  http_ok || fail_resp
-  local tok login
+  if ! http_ok; then
+    local e; e="$(jq -r '.error // empty' "$BODY_FILE" 2>/dev/null)"
+    case "$e" in
+      not_org_member) die "login: the active gh account is not a member of the server's org (check: gh auth status; lattice never switches gh accounts, switch yourself with gh auth switch)";;
+      invalid_github_token) die "login: gh's token was rejected (run: gh auth login)";;
+    esac
+    fail_resp
+  fi
+  local tok login tenant
   tok="$(jq -r '.token // empty' "$BODY_FILE")"; login="$(jq -r '.login // empty' "$BODY_FILE")"
+  tenant="$(jq -r '.tenant // empty' "$BODY_FILE")"
   [[ "$tok" =~ ^[A-Za-z0-9._~+/-]+$ ]] || die "login: server returned no usable token"
+  # The server says which org it serves; a config saved under any other name is refused
+  # by every later request (403 tenant_mismatch), so save nothing.
+  if [ -n "$tenant" ] && [ "$(printf '%s' "$tenant" | tr 'A-Z' 'a-z')" != "$(printf '%s' "$org" | tr 'A-Z' 'a-z')" ]; then
+    die "login: this server serves org '$tenant', not '$org'; nothing saved (run: lattice login --url $URL --org $tenant)"
+  fi
   mkdir -p "$CONFIG_DIR" && chmod 700 "$CONFIG_DIR" 2>/dev/null
-  local f; f="$(cfg_file_for "$org")"
+  local f; f="${prev:-$(cfg_file_for_identity "$org" "$ident")}"
   ( umask 077; jq -n --arg u "$URL" --arg t "$tok" --arg o "$org" --arg l "$login" \
       '{url:$u,token:$t,org:$o,login:$l}' >"$f.tmp" && chmod 600 "$f.tmp" && mv "$f.tmp" "$f" )
   jq -r '.message // "ok"' "$BODY_FILE"
+  if [ -n "$prev_login" ] && [ -n "$login" ] && [ "$prev_login" != "$login" ]; then
+    echo "note: signed in as $login; this org's saved login was $prev_login (replaced)"
+  fi
+}
+
+# lattice identity list|status|use|unset|logout. Always scoped to one org (LATTICE_ORG or the
+# origin owner) unless `list --all`; never prints tokens; never switches anything implicitly.
+cmd_identity() {
+  local sub="${1:-}"; [ $# -gt 0 ] && shift
+  local all=0 name="" json=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --all) all=1; shift;;
+      --json) json=1; shift;;
+      --identity) [ $# -ge 2 ] || die "$1 requires a value"; name="$2"; shift 2;;
+      -*) die "identity: unknown option $1";;
+      *) name="$1"; shift;;
+    esac
+  done
+  [ -z "$name" ] || valid_ident "$name" || die "identity: bad identity name"
+  local f n o l u sel
+  case "$sub" in
+    list)
+      resolve_config
+      if [ "$all" = 1 ]; then
+        for f in "$CONFIG_DIR"/*.json; do
+          [ -f "$f" ] || continue
+          o="$(basename "$f" .json)"; n=default; case "$o" in *+*) n="${o#*+}"; o="${o%%+*}";; esac
+          printf '%s\t%s\t%s\t%s\n' "$o" "$n" "$(jq -r '.login // "?"' "$f" 2>/dev/null)" "$(jq -r '.url // "?"' "$f" 2>/dev/null)"
+        done | if [ "$json" = 1 ]; then jq -R -s 'split("\n")|map(select(length>0)|split("\t")|{org:.[0],identity:.[1],login:.[2],url:.[3]})'; else cat; fi
+        return 0
+      fi
+      [ -n "${RESOLVED_ORG:-}" ] || die "identity: no org (set LATTICE_ORG or use a repo with an origin, or: identity list --all)"
+      sel="${name:-$(wanted_identity)}"
+      list_identities "$RESOLVED_ORG" | while IFS="$(printf '\t')" read -r n f; do
+        l="$(jq -r '.login // "?"' "$f" 2>/dev/null)"; u="$(jq -r '.url // "?"' "$f" 2>/dev/null)"
+        printf '%s\t%s\t%s\t%s\n' "$RESOLVED_ORG" "$n" "$l" "$u"
+      done | if [ "$json" = 1 ]; then jq -R -s --arg sel "$sel" 'split("\n")|map(select(length>0)|split("\t")|{org:.[0],identity:.[1],login:.[2],url:.[3],selected:(($sel|ascii_downcase)==(.[1]|ascii_downcase))})'; else cat; fi
+      return 0;;
+    status)
+      [ -z "$name" ] || LATTICE_IDENTITY="$name"
+      resolve_config
+      [ -n "$CFG" ] || { echo "lattice identity: org ${RESOLVED_ORG:-none}: ${CFG_WHY}"; exit 1; }
+      local code; code="$(probe_cfg "$CFG" "$RESOLVED_ORG")"
+      local st="ok"; [[ "$code" == 2* ]] || st="HTTP $code"; [ "$code" = 401 ] && st="revoked or invalid (run: lattice login --identity ${IDENT_NAME:-default} --force)"; [ "$code" = 000 ] && st="offline"
+      echo "org: $RESOLVED_ORG | identity: ${IDENT_NAME:-default} | login: $(jq -r '.login // "?"' "$CFG") | server: $st"
+      [[ "$code" == 2* ]] || exit 1;;
+    use)
+      [ -n "$name" ] || die "identity use: usage: lattice identity use <name>"
+      detect_repo
+      git rev-parse --show-toplevel >/dev/null 2>&1 || die "identity use: not in a git repository (use LATTICE_IDENTITY instead)"
+      resolve_config_org_only
+      [ -n "$(find_identity "$RESOLVED_ORG" "$name")" ] || die "identity use: no identity '$name' for org '$RESOLVED_ORG' (see: lattice identity list)"
+      git config --local lattice.identity "$name"
+      echo "ok: this repo uses identity '$name' for org '$RESOLVED_ORG'";;
+    unset)
+      git config --local --unset lattice.identity 2>/dev/null; echo "ok: this repo no longer pins an identity";;
+    logout)
+      [ -z "$name" ] || LATTICE_IDENTITY="$name"
+      resolve_config
+      [ -n "$CFG" ] || die "identity logout: $CFG_WHY"
+      # Only the selected identity: revoke its token server-side, then remove its file.
+      load_config
+      local revoked="no"
+      mktmp; BODY_FILE="$TMP/resp"; : >"$BODY_FILE"
+      local cfg="$TMP/lo.cfg"
+      (umask 077; { echo "header = \"Authorization: Bearer $TOKEN\""; echo "header = \"X-Lattice-Tenant: $RESOLVED_ORG\""; } >"$cfg")
+      HTTP_CODE="$(curl -sS -K "$cfg" -o "$BODY_FILE" -w '%{http_code}' --connect-timeout 2 --max-time 5 -X POST "$URL/api/tokens/revoke" 2>/dev/null)" || HTTP_CODE=000
+      [[ "$HTTP_CODE" == 2* ]] && revoked="yes"; [ "$HTTP_CODE" = 401 ] && revoked="already invalid"
+      rm -f "$CFG"
+      echo "ok: removed identity '${IDENT_NAME:-default}' for org '$RESOLVED_ORG' (token revoked on server: $revoked)"
+      [ "$revoked" != no ] || echo "note: the server could not be reached, so the token was not revoked there";;
+    *) die "identity: usage: lattice identity list [--all] [--json] | status | use <name> | unset | logout";;
+  esac
+}
+# Org only (no config lookup): used by `identity use`.
+resolve_config_org_only() {
+  detect_repo
+  local want="${LATTICE_ORG:-}"
+  if [ -n "$want" ]; then
+    [ -z "$ORIGIN_OWNER" ] || [ "$(lc "$ORIGIN_OWNER")" = "$(lc "$want")" ] || die "origin owner '$ORIGIN_OWNER' does not match LATTICE_ORG '$want'"
+  else want="$ORIGIN_OWNER"; fi
+  [[ "$want" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "no usable git origin owner; set LATTICE_ORG"
+  RESOLVED_ORG="$want"
 }
 
 cmd_post() {
@@ -906,7 +1094,12 @@ cmd_doctor() {
     if [ "$logged_in" = 1 ]; then echo "  auth: ok ($CFG)"
     else echo "  auth: missing ($CFG_WHY) -> run: lattice login --url <URL> --org ${RESOLVED_ORG:-<ORG>}"; fi
     if [ "$server_ok" = 1 ]; then echo "  server: reachable & authorized ($URL)"
-    elif [ "$logged_in" = 1 ]; then echo "  server: $server_err ($URL)"; fi
+    elif [ "$logged_in" = 1 ]; then echo "  server: $server_err ($URL)"
+      case "$server_err" in
+        tenant_required) echo "  next: lattice login --org ${RESOLVED_ORG:-<ORG>}   (login predates org scoping)";;
+        tenant_mismatch) echo "  next: this repo routes to '${RESOLVED_ORG:-?}', not the server's org; fix the git origin or LATTICE_ORG instead of logging in under another name";;
+      esac
+    fi
     echo "  hooks: claude=$([ "$has_claude" = 1 ] && echo ok || echo missing) codex=$([ "$has_codex" = 1 ] && echo ok || echo missing) pre-push=$([ "$has_prepush" = 1 ] && echo ok || echo missing)"
     if [ "$has_claude" = 0 ] || [ "$has_codex" = 0 ]; then echo "  next: lattice init"; fi
     if [ "$has_prepush" = 0 ]; then echo "  next: lattice hooks install"; fi
@@ -1296,6 +1489,7 @@ case "$cmd" in
   project|projects) cmd_project "$@";;
   item|items) cmd_item "$@";;
   onboard) cmd_onboard "$@";;
+  identity) cmd_identity "$@";;
   doctor) cmd_doctor "$@";;
   know) cmd_know "$@";;
   init) cmd_init "$@";;

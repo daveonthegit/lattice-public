@@ -43,6 +43,10 @@ lattice login --url https://<deployment>.convex.site --org <github-org>
 
 `login` sends `gh auth token` to the server once and stores the returned revocable Lattice token in `~/.config/lattice/<org>.json` (mode 0600; the GitHub token is never stored). The org is picked for later commands from `LATTICE_ORG`, or the owner of the `origin` remote, never a fallback: a missing, unparseable or other-org origin (or an `LATTICE_ORG` that disagrees with the origin owner) is refused instead of using whatever config exists.
 
+Local copies: a clone of a local checkout (`origin` is a filesystem path or `file://`) takes the org from the source checkout's own origin. If the source has none, set `LATTICE_ORG=<org>`; it is refused only when a real GitHub owner conflicts. `login` refuses to save a config under an org name other than the one the server serves, and a repeat `login` reuses a still-working sign-in (`--force` for a new token). `login` uses the active `gh` account via `gh auth token`; it never stores that token and never switches `gh` accounts.
+
+Several logins: each org can hold several named identities on this machine (`lattice login --org acme --identity bob` writes `acme+bob.json`; the plain `acme.json` is the `default` identity). With more than one identity for an org, pick one with `LATTICE_IDENTITY=<name>` or pin it per repo with `lattice identity use <name>`; otherwise commands refuse rather than guess. `lattice identity list|status|logout` act on the selected org and identity only (`list --all` shows every org's names and logins, never tokens). `logout` revokes that identity's token on the server and removes only its file.
+
 ### Use
 
 ```text
@@ -63,7 +67,7 @@ lattice wait --asks [--timeout S] # wait for an ask addressed to you
 lattice hook session-start|prompt|git|stop [--json]   # internal, for hooks (Phase 3)
 ```
 
-The repo name comes from the `origin` remote (falling back to the directory name). Environment: `LATTICE_AGENT` (actor suffix, default `cli`), `LATTICE_TASK` (task id on posts), `LATTICE_STEWARD_MANAGED=1` (Steward-managed session: Steward posts the intent at dispatch, so the git hook never posts or touches one), `LATTICE_QUIET=1` (session-start hook prints only when an overlap exists; no waiter), `LATTICE_WAIT=1` (opt in: the Stop hook waits up to `LATTICE_WAIT_TIMEOUT` seconds, default 20, for an ask), `LATTICE_CONFIG_DIR`, `LATTICE_CACHE_DIR`.
+The repo name comes from the `origin` remote (falling back to the directory name). Environment: `LATTICE_AGENT` (actor suffix, default `cli`), `LATTICE_TASK` (task id on posts), `LATTICE_STEWARD_MANAGED=1` (Steward-managed session: Steward posts the intent at dispatch, so the git hook never posts or touches one), `LATTICE_QUIET=1` (session-start hook prints only when an overlap exists; no waiter), `LATTICE_WAIT=1` (opt in: the Stop hook waits up to `LATTICE_WAIT_TIMEOUT` seconds, default 20, for an ask), `LATTICE_IDENTITY` (named sign-in), `LATTICE_CONFIG_DIR`, `LATTICE_CACHE_DIR`.
 
 **Failure rule:** if the server cannot be reached, every command prints `lattice: offline, nothing posted` and exits 0; `hook` subcommands always exit 0, print at most a few lines, and stay silent on any error. Lattice never stops work.
 

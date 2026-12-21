@@ -33,7 +33,7 @@ check() { # name, condition-result
 nreq0() { reqs | wc -l | tr -d " "; }
 reqs() { cat "$MOCK/requests.jsonl" 2>/dev/null; }
 last() { tail -1 "$MOCK/requests.jsonl"; }
-reset() { rm -f "$MOCK/requests.jsonl" "$MOCK/force_status" "$MOCK/look.json" "$MOCK/overlap"; rm -rf "$W/cache"; }
+reset() { rm -f "$MOCK/requests.jsonl" "$MOCK/force_status" "$MOCK/look.json" "$MOCK/overlap" "$MOCK/force_error" "$MOCK/login_tenant" "$MOCK/login_login" "$MOCK/login_ok" "$MOCK/revoked"; rm -rf "$W/cache"; }
 jqlast() { last | jq -e "$1" >/dev/null 2>&1; }
 write_cfg() { # url
   mkdir -p "$LATTICE_CONFIG_DIR"
@@ -393,6 +393,159 @@ check "tenant header sent" "$(jqlast '.tenant=="Gamma-Org"' && echo 0 || echo 1)
 # acme repo never uses the Gamma-Org config
 reset; ( cd "$REPO" && "$LATTICE" post x >/dev/null )
 check "acme repo uses acme token" "$(jqlast '.auth=="Bearer lat_'$(printf 'a%.0s' $(seq 64))'"' && echo 0 || echo 1)" "$(last)"
+
+# =================== sign-in friction: local clones, wrong team, reuse, recovery ===================
+reset; write_cfg "$URL"
+# local clone of an acme checkout: org follows the source checkout's own origin
+CL="$W/work/clone1"; rm -rf "$CL"; git clone -q "$REPO" "$CL"
+reset; out="$(cd "$CL" && "$LATTICE" post x 2>&1)"; rc=$?
+check "local clone of acme checkout routes to acme (no bogus dir-name org)" "$([ $rc = 0 ] && jqlast '.tenant=="acme"' && echo 0 || echo 1)" "rc=$rc $out"
+reset; out="$(cd "$CL" && LATTICE_ORG=acme "$LATTICE" post x 2>&1)"; rc=$?
+check "local clone: LATTICE_ORG=acme agrees with source owner" "$([ $rc = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+reset; out="$(cd "$CL" && LATTICE_ORG=beta "$LATTICE" post x 2>&1)"; rc=$?
+check "local clone: LATTICE_ORG=beta cannot override source owner" "$([ $rc = 1 ] && [[ "$out" == *"does not match"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+reset; out="$(cd "$W/work" && rm -rf clone2 && git clone -q "file://$REPO" clone2 && cd clone2 && "$LATTICE" post x 2>&1)"; rc=$?
+check "file:// clone routes to acme" "$([ $rc = 0 ] && jqlast '.tenant=="acme"' && echo 0 || echo 1)" "rc=$rc $out"
+reset; out="$(cd "$W/work" && rm -rf clone3 && git clone -q "$CL" clone3 && cd clone3 && "$LATTICE" post x 2>&1)"; rc=$?
+check "clone of a clone (two hops) routes to acme" "$([ $rc = 0 ] && jqlast '.tenant=="acme"' && echo 0 || echo 1)" "rc=$rc $out"
+# source with no origin: no owner; LATTICE_ORG now works
+SRC0="$W/work/src0"; rm -rf "$SRC0"; mkdir -p "$SRC0"; git -C "$SRC0" init -q; git -C "$SRC0" -c user.name=t -c user.email=t@t commit -q --allow-empty -m i
+CL0="$W/work/clone0"; rm -rf "$CL0"; git clone -q "$SRC0" "$CL0"
+reset; out="$(cd "$CL0" && "$LATTICE" post x 2>&1)"; rc=$?
+check "ownerless local clone: asks for LATTICE_ORG, no network" "$([ $rc = 1 ] && [[ "$out" == *"set LATTICE_ORG"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+reset; out="$(cd "$CL0" && LATTICE_ORG=acme "$LATTICE" post x 2>&1)"; rc=$?
+check "ownerless local clone: LATTICE_ORG=acme works" "$([ $rc = 0 ] && jqlast '.tenant=="acme"' && echo 0 || echo 1)" "rc=$rc $out"
+reset; out="$(cd "$CL0" && LATTICE_ORG=src0 "$LATTICE" post x 2>&1)"; rc=$?
+check "ownerless local clone: unknown org still not logged in" "$([ $rc = 1 ] && [[ "$out" == *"not logged in to org 'src0'"* ]] && echo 0 || echo 1)" "rc=$rc $out"
+# fork with a real conflicting owner is still refused
+FK="$W/work/fork"; rm -rf "$FK"; mkdir -p "$FK"; git -C "$FK" init -q; git -C "$FK" remote add origin git@github.com:other-user/tool.git; git -C "$FK" remote add upstream git@github.com:acme/api-server.git
+reset; out="$(cd "$FK" && LATTICE_ORG=acme "$LATTICE" post x 2>&1)"; rc=$?
+check "fork: LATTICE_ORG cannot override a real owner" "$([ $rc = 1 ] && [[ "$out" == *"does not match"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+reset; for i in 1 2 3; do (cd "$CL" && "$LATTICE" look >/dev/null 2>&1); done
+check "repeated launches use one config, no login exchange" "$([ "$(reqs | jq -r .path | sort -u)" = /api/look ] && echo 0 || echo 1)" "$(reqs)"
+reset; out="$(cd "$REPO" && LATTICE_CONFIG_DIR="$W/otherhome/lattice" "$LATTICE" look 2>&1)"; rc=$?
+check "alternate config dir: not logged in with own-login hint" "$([ $rc = 1 ] && [[ "$out" == *"not logged in to org 'acme'"* && "$out" == *"own login"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "$out"
+jq -n --arg u "$URL" '{url:$u,token:("lat_"+("a"*64)),org:"acme"}' >"$LATTICE_CONFIG_DIR/acme.json"
+reset; out="$(cd "$REPO" && "$LATTICE" look 2>&1)"; rc=$?
+check "legacy config without login field works" "$([ $rc = 0 ] && echo 0 || echo 1)" "$out"
+write_cfg "$URL"
+
+# --- login: wrong team, reuse, gh absent, account mismatch, recovery
+rm -rf "$LATTICE_CONFIG_DIR"; reset
+echo acme >"$MOCK/login_tenant"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" --org beta 2>&1)"; rc=$?
+check "login under wrong team refused" "$([ $rc = 1 ] && [[ "$out" == *"serves org 'acme', not 'beta'"* ]] && echo 0 || echo 1)" "$out"
+check "wrong-team login saved nothing" "$([ ! -e "$LATTICE_CONFIG_DIR/beta-labs.json" ] && echo 0 || echo 1)"
+reset; echo acme >"$MOCK/login_tenant"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" 2>&1)"; rc=$?
+check "login with origin-derived org and matching tenant saves" "$([ $rc = 0 ] && [ -f "$LATTICE_CONFIG_DIR/acme.json" ] && echo 0 || echo 1)" "$out"
+check "login did not store gh token" "$(grep -rq gho_ "$LATTICE_CONFIG_DIR" && echo 1 || echo 0)"
+reset; echo acme >"$MOCK/login_tenant"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" 2>&1)"; rc=$?
+check "second login reuses working sign-in, no gh exchange" "$([ $rc = 0 ] && [[ "$out" == *"already signed in"* ]] && ! reqs | jq -e 'select(.path=="/api/login")' >/dev/null && echo 0 || echo 1)" "$out $(reqs)"
+reset; echo acme >"$MOCK/login_tenant"
+out="$(cd "$REPO" && "$LATTICE" login 2>&1)"; rc=$?
+check "login with no --url reuses this org's saved url" "$([ $rc = 0 ] && echo 0 || echo 1)" "$out"
+reset; echo acme >"$MOCK/login_tenant"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" --force 2>&1)"; rc=$?
+check "login --force exchanges again" "$([ $rc = 0 ] && reqs | jq -e 'select(.path=="/api/login")' >/dev/null && echo 0 || echo 1)" "$out"
+reset; echo 403 >"$MOCK/force_status"; echo tenant_required >"$MOCK/force_error"
+out="$(cd "$REPO" && "$LATTICE" look 2>&1)"; rc=$?
+check "tenant_required message is actionable" "$([ $rc = 1 ] && [[ "$out" == *"predates org scoping"* && "$out" == *"lattice login --org acme"* ]] && echo 0 || echo 1)" "$out"
+out="$(cd "$REPO" && "$LATTICE" doctor 2>&1)"
+check "doctor: tenant_required next step" "$([[ "$out" == *"lattice login --org acme"* ]] && echo 0 || echo 1)" "$out"
+# recovery: the legacy token fails its probe, so plain login (no --force) exchanges again
+reset; echo acme >"$MOCK/login_tenant"; echo 403 >"$MOCK/force_status"; echo tenant_required >"$MOCK/force_error"; : >"$MOCK/login_ok"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" 2>&1)"; rc=$?
+check "legacy token recovery: login exchanges again without --force" "$([ $rc = 0 ] && [[ "$out" != *"already signed in"* ]] && reqs | jq -e 'select(.path=="/api/login")' >/dev/null && echo 0 || echo 1)" "$out"
+reset; echo tenant_mismatch >"$MOCK/force_error"; echo 403 >"$MOCK/force_status"
+out="$(cd "$REPO" && "$LATTICE" look 2>&1)"; rc=$?
+check "tenant_mismatch message is actionable" "$([ $rc = 1 ] && [[ "$out" == *"not the server's org"* && "$out" == *"do not log in under another name"* ]] && echo 0 || echo 1)" "$out"
+reset; rm -rf "$LATTICE_CONFIG_DIR"; echo 403 >"$MOCK/force_status"; echo not_org_member >"$MOCK/force_error"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" 2>&1)"; rc=$?
+check "account mismatch: clear message, nothing saved" "$([ $rc = 1 ] && [[ "$out" == *"not a member"* && "$out" == *"never switches"* ]] && [ ! -e "$LATTICE_CONFIG_DIR/acme.json" ] && echo 0 || echo 1)" "$out"
+reset; write_cfg "$URL"; echo bob >"$MOCK/login_login"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" --force 2>&1)"
+check "relogin as a different account is noted" "$([[ "$out" == *"saved login was alice"* ]] && echo 0 || echo 1)" "$out"
+rm -rf "$LATTICE_CONFIG_DIR"; reset
+NOGH="$W/nogh"; mkdir -p "$NOGH"; for t in jq curl git bash env tr cat basename dirname mktemp rm mkdir chmod mv stat sed grep awk head tail sort wc; do p="$(command -v $t)" && ln -sf "$p" "$NOGH/$t"; done
+out="$(cd "$REPO" && PATH="$NOGH" "$LATTICE" login --url "$URL" 2>&1)"; rc=$?
+check "gh absent: clear message, no request" "$([ $rc = 1 ] && [[ "$out" == *"gh is not installed"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+reset; write_cfg "$URL"
+
+# =================== named identities: two orgs, two logins in one org, switch, revoke, isolation ===================
+TA="lat_$(printf 'a%.0s' $(seq 64))"; TB="lat_$(printf 'b%.0s' $(seq 64))"; TC="lat_$(printf 'c%.0s' $(seq 64))"
+mkcfg() { jq -n --arg u "$URL" --arg t "$2" --arg o "$3" --arg l "$4" '{url:$u,token:$t,org:$o,login:$l}' >"$LATTICE_CONFIG_DIR/$1.json"; }
+rm -rf "$LATTICE_CONFIG_DIR"; mkdir -p "$LATTICE_CONFIG_DIR"; reset
+mkcfg acme "$TA" acme alice          # existing single-login file = default identity
+mkcfg beta-labs "$TC" beta-labs carol
+# single identity: unchanged behavior, no selection needed
+out="$(cd "$REPO" && "$LATTICE" look 2>&1)"; rc=$?
+check "single identity: works unchanged" "$([ $rc = 0 ] && jqlast '.auth=="Bearer '$TA'"' && echo 0 || echo 1)" "$out"
+mkcfg "acme+bob" "$TB" acme bob     # second login in the same org
+reset; out="$(cd "$REPO" && "$LATTICE" look 2>&1)"; rc=$?
+check "two identities in one org, no selection: refused, no request" "$([ $rc = 1 ] && [[ "$out" == *"several identities"* && "$out" == *"bob, default"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "rc=$rc $out"
+check "ambiguity message leaks no token" "$([[ "$out" != *"$TA"* && "$out" != *"$TB"* ]] && echo 0 || echo 1)"
+reset; out="$(cd "$REPO" && "$LATTICE" hook session-start 2>&1)"; rc=$?
+check "ambiguous: hook silent, no network" "$([ $rc = 0 ] && [ -z "$out" ] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "$out"
+reset; out="$(cd "$REPO" && LATTICE_IDENTITY=bob "$LATTICE" look 2>&1)"; rc=$?
+check "LATTICE_IDENTITY=bob uses bob's token only" "$([ $rc = 0 ] && jqlast '.auth=="Bearer '$TB'" and .tenant=="acme"' && echo 0 || echo 1)" "$out $(last)"
+reset; out="$(cd "$REPO" && LATTICE_IDENTITY=default "$LATTICE" look 2>&1)"
+check "LATTICE_IDENTITY=default uses the original file" "$(jqlast '.auth=="Bearer '$TA'"' && echo 0 || echo 1)" "$(last)"
+reset; out="$(cd "$REPO" && LATTICE_IDENTITY=BOB "$LATTICE" look 2>&1)"
+check "identity name matches case-insensitively" "$(jqlast '.auth=="Bearer '$TB'"' && echo 0 || echo 1)" "$(last)"
+reset; out="$(cd "$REPO" && LATTICE_IDENTITY=dave "$LATTICE" look 2>&1)"; rc=$?
+check "unknown identity: refused, never falls back to another account" "$([ $rc = 1 ] && [[ "$out" == *"as identity 'dave'"* ]] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "$out"
+# org isolation: acme identities never reach beta and vice versa
+BETA="$W/work/beta-app"; rm -rf "$BETA"; mkdir -p "$BETA"; git -C "$BETA" init -q; git -C "$BETA" remote add origin git@github.com:beta-labs/app.git
+reset; out="$(cd "$BETA" && "$LATTICE" look 2>&1)"
+check "beta repo uses beta's lone identity, not acme's" "$(jqlast '.auth=="Bearer '$TC'" and .tenant=="beta-labs"' && echo 0 || echo 1)" "$(last)"
+reset; out="$(cd "$BETA" && LATTICE_IDENTITY=bob "$LATTICE" look 2>&1)"; rc=$?
+check "beta repo cannot select acme's identity" "$([ $rc = 1 ] && [ "$(nreq0)" = 0 ] && echo 0 || echo 1)" "$out"
+# per-repo selection, then switching
+out="$(cd "$REPO" && "$LATTICE" identity use bob 2>&1)"; rc=$?
+check "identity use pins bob for this repo" "$([ $rc = 0 ] && [ "$(git -C "$REPO" config --local lattice.identity)" = bob ] && echo 0 || echo 1)" "$out"
+reset; (cd "$REPO" && "$LATTICE" look >/dev/null 2>&1)
+check "pinned identity reused with no env" "$(jqlast '.auth=="Bearer '$TB'"' && echo 0 || echo 1)" "$(last)"
+reset; (cd "$REPO" && LATTICE_IDENTITY=default "$LATTICE" look >/dev/null 2>&1)
+check "env overrides the repo pin (switch)" "$(jqlast '.auth=="Bearer '$TA'"' && echo 0 || echo 1)" "$(last)"
+out="$(cd "$REPO" && "$LATTICE" identity use dave 2>&1)"; rc=$?
+check "identity use rejects unknown name" "$([ $rc = 1 ] && [[ "$out" == *"no identity 'dave'"* ]] && echo 0 || echo 1)" "$out"
+out="$(cd "$BETA" && "$LATTICE" identity use bob 2>&1)"; rc=$?
+check "identity use cannot pin another org's identity" "$([ $rc = 1 ] && echo 0 || echo 1)" "$out"
+# list / status, scoped
+out="$(cd "$REPO" && "$LATTICE" identity list 2>&1)"
+check "list shows only this org's identities, no tokens" "$([[ "$out" == *$'acme\tdefault\talice'* && "$out" == *$'acme\tbob\tbob'* && "$out" != *beta* && "$out" != *lat_* ]] && echo 0 || echo 1)" "$out"
+out="$(cd "$REPO" && "$LATTICE" identity list --all 2>&1)"
+check "list --all is explicit and includes beta" "$([[ "$out" == *beta* && "$out" != *lat_* ]] && echo 0 || echo 1)" "$out"
+reset; out="$(cd "$REPO" && "$LATTICE" identity status 2>&1)"; rc=$?
+check "status of pinned identity" "$([ $rc = 0 ] && [[ "$out" == *"identity: bob"* && "$out" == *"login: bob"* && "$out" == *"server: ok"* ]] && echo 0 || echo 1)" "$out"
+# revocation: bob revoked server-side; alice unaffected; hint names bob
+echo "$TB" >"$MOCK/revoked"
+out="$(cd "$REPO" && "$LATTICE" look 2>&1)"; rc=$?
+check "revoked identity: 401 with identity-specific recovery" "$([ $rc = 1 ] && [[ "$out" == *"lattice login --identity bob"* ]] && echo 0 || echo 1)" "$out"
+out="$(cd "$REPO" && "$LATTICE" identity status 2>&1)"; rc=$?
+check "status reports revoked" "$([ $rc = 1 ] && [[ "$out" == *"revoked"* ]] && echo 0 || echo 1)" "$out"
+reset; (cd "$REPO" && LATTICE_IDENTITY=default "$LATTICE" look >/dev/null 2>&1)
+check "other identity still works after bob revoked" "$(jqlast '.auth=="Bearer '$TA'"' && echo 0 || echo 1)" "$(last)"
+rm -f "$MOCK/revoked"
+# logout is scoped to the selected identity: revokes only its token, removes only its file
+reset; out="$(cd "$REPO" && "$LATTICE" identity logout --identity bob 2>&1)"; rc=$?
+check "logout bob revokes bob's token only" "$([ $rc = 0 ] && jqlast '.path=="/api/tokens/revoke" and .auth=="Bearer '$TB'"' && [[ "$out" == *"revoked on server: yes"* ]] && echo 0 || echo 1)" "$out $(last)"
+check "logout removed only bob's file" "$([ ! -e "$LATTICE_CONFIG_DIR/acme+bob.json" ] && [ -f "$LATTICE_CONFIG_DIR/acme.json" ] && [ -f "$LATTICE_CONFIG_DIR/beta-labs.json" ] && echo 0 || echo 1)"
+out="$(cd "$REPO" && LATTICE_IDENTITY= "$LATTICE" identity logout 2>&1)"; rc=$?
+check "logout with one identity left and a stale pin: refuses to pick another" "$([ $rc = 1 ] && [[ "$out" == *"as identity 'bob'"* ]] && [ -f "$LATTICE_CONFIG_DIR/acme.json" ] && echo 0 || echo 1)" "$out"
+(cd "$REPO" && "$LATTICE" identity unset >/dev/null)
+# login --identity writes a named file without touching the default
+reset; echo acme >"$MOCK/login_tenant"; echo erin >"$MOCK/login_login"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" --identity erin 2>&1)"; rc=$?
+check "login --identity erin writes acme+erin.json, default untouched" "$([ $rc = 0 ] && [ "$(jq -r .login "$LATTICE_CONFIG_DIR/acme+erin.json")" = erin ] && [ "$(jq -r .login "$LATTICE_CONFIG_DIR/acme.json")" = alice ] && echo 0 || echo 1)" "$out"
+perm="$(stat -f %Lp "$LATTICE_CONFIG_DIR/acme+erin.json" 2>/dev/null || stat -c %a "$LATTICE_CONFIG_DIR/acme+erin.json")"
+check "named identity file mode 0600" "$([ "$perm" = 600 ] && echo 0 || echo 1)" "$perm"
+out="$(cd "$REPO" && "$LATTICE" login --url "$URL" --identity ../x 2>&1)"; rc=$?
+check "login rejects path-like identity name" "$([ $rc = 1 ] && [[ "$out" == *"bad identity"* ]] && echo 0 || echo 1)" "$out"
+rm -f "$MOCK/login_tenant" "$MOCK/login_login"
+rm -rf "$LATTICE_CONFIG_DIR"; reset; write_cfg "$URL"
 
 # =================== projects, backlog items, sync, participation, doctor ===================
 reset; write_cfg "$URL"
