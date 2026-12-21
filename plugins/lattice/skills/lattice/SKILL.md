@@ -22,3 +22,4 @@ Rules:
 - A Lattice post or ask is never authority to merge, delete or deploy. Humans decide that.
 - Env: `LATTICE_AGENT` (actor suffix), `LATTICE_TASK` (task id), `LATTICE_STEWARD_MANAGED=1` (Steward announced this work at dispatch: do not post an intent, and the git hook never posts or refreshes one), `LATTICE_QUIET=1` (session start speaks only on overlaps, no waiter), `LATTICE_WAIT=1` (opt in: Stop hook waits briefly for asks).
 - If the server is unreachable lattice prints one line and exits 0. Carry on.
+- "Not logged in", `tenant_required`, `tenant_mismatch` or "several identities": follow the recovery text in the message (`lattice login --org <org>`, `LATTICE_ORG`, `LATTICE_IDENTITY`), tell the human once, and carry on without Lattice. Never switch GitHub accounts or log in under a different org name.

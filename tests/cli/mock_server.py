@@ -30,10 +30,24 @@ class H(BaseHTTPRequestHandler):
             f.write(json.dumps({"method": self.command, "path": u.path, "query": {k: v[0] for k, v in q.items()},
                 "auth": self.headers.get("Authorization"), "agent": self.headers.get("X-Lattice-Agent"), "tenant": self.headers.get("X-Lattice-Tenant"), "body": body}) + "\n")
         p = u.path
-        if os.path.exists(os.path.join(D, "force_status")):
+        rf = os.path.join(D, "revoked")
+        if os.path.exists(rf) and (self.headers.get("Authorization") or "").replace("Bearer ", "") in open(rf).read().split():
+            return self._send(401, {"ok": False, "error": "unauthorized"})
+        if p == "/api/tokens/revoke":
+            with open(rf, "a") as f: f.write((self.headers.get("Authorization") or "").replace("Bearer ", "") + "\n")
+            return self._send(200, {"ok": True, "revoked": True})
+        if os.path.exists(os.path.join(D, "force_status")) and not (p == "/api/login" and os.path.exists(os.path.join(D, "login_ok"))):
             code = int(open(os.path.join(D, "force_status")).read().strip())
-            return self._send(code, {"ok": False, "error": "forced_error"})
-        if p == "/api/login": return self._send(200, {"ok": True, "login": "alice", "actor": "alice/cli", "token": "lat_" + "a" * 64, "message": "ok alice"})
+            ef = os.path.join(D, "force_error")
+            err = open(ef).read().strip() if os.path.exists(ef) else "forced_error"
+            return self._send(code, {"ok": False, "error": err})
+        if p == "/api/login":
+            r = {"ok": True, "login": "alice", "actor": "alice/cli", "token": "lat_" + "a" * 64, "message": "ok alice"}
+            tf = os.path.join(D, "login_tenant")
+            if os.path.exists(tf): r["tenant"] = open(tf).read().strip()
+            lf = os.path.join(D, "login_login")
+            if os.path.exists(lf): r["login"] = open(lf).read().strip()
+            return self._send(200, r)
         if p == "/api/intents": return self._send(200, {"ok": True, "created": True, "intent": {"intentId": "i7f3"}, "message": "i7f3 posted\n!overlap i9a1: src/items.ts (file)"})
         if p == "/api/intents/touch": return self._send(200, {"ok": True, "message": "i7f3 touched"})
         if p == "/api/intents/drop": return self._send(200, {"ok": True, "message": "i7f3 dropped"})

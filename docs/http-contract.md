@@ -67,9 +67,11 @@ Exchanges a GitHub token once for a revocable Lattice token. Requires `LATTICE_G
   "login": "alice",
   "actor": "alice/cli",
   "token": "lat_<64-hex-chars>",
+  "tenant": "acme",
   "message": "ok alice"
 }
 ```
+`tenant` (lowercased `LATTICE_GITHUB_ORG`) is present when the server is org-scoped. Clients should refuse to store a login under a different org name, since every later request with that name gets `403 tenant_mismatch`. Older servers omit it.
 
 **Errors:** `400 github_token_required`, `401 invalid_github_token`, `403 not_org_member`, `503 org_not_configured`.
 

@@ -52,9 +52,11 @@ describe("HTTP API endpoints", () => {
       login: string;
       actor: string;
       token: string;
+      tenant?: string;
       message: string;
     };
     expect(body.ok).toBe(true);
+    expect(body.tenant).toBe("acme-org");
     expect(body.login).toBe("alicedev");
     expect(body.actor).toBe("alicedev/claude");
     expect(body.token).toMatch(/^lat_[0-9a-f]{64}$/);

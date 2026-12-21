@@ -9,6 +9,12 @@ lattice login --url https://<deployment>.convex.site --org <github-org>
 lattice doctor --json
 ```
 
+If a sign-in is missing or refused, do not ask the human to sign in repeatedly:
+- `not logged in to org 'X'`: run `lattice login --org X` once (the saved URL is reused). In a local clone with no GitHub origin, set `LATTICE_ORG=X`.
+- `tenant_required`: the login predates org scoping; run `lattice login --org X` again.
+- `tenant_mismatch`: the repo's org is not the server's org; fix the origin or `LATTICE_ORG`, never log in under another name.
+- `several identities for org X`: choose with `LATTICE_IDENTITY=<name>` (see `lattice identity list`); never pick one for the human.
+
 For raw HTTP clients, send:
 - `Authorization: Bearer <lattice_token>`
 - `X-Lattice-Agent: <agent-name>` (e.g. `claude`, `codex`, `ci-bot`, `my-agent`)

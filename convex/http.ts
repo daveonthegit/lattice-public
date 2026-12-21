@@ -238,6 +238,7 @@ http.route({
       login: issued.login,
       actor: issued.actor,
       token: rawToken,
+      ...(requiredOrg ? { tenant: requiredOrg.toLowerCase() } : {}),
       message: `ok ${issued.login}`,
     });
   }),
