@@ -50,6 +50,7 @@ import type * as machineSignIns from "../machineSignIns.js";
 import type * as ops from "../ops.js";
 import type * as projects from "../projects.js";
 import type * as seed from "../seed.js";
+import type * as seedTeam from "../seedTeam.js";
 import type * as sessions from "../sessions.js";
 import type * as vaultSync from "../vaultSync.js";
 import type * as web from "../web.js";
@@ -104,6 +105,7 @@ declare const fullApi: ApiFromModules<{
   ops: typeof ops;
   projects: typeof projects;
   seed: typeof seed;
+  seedTeam: typeof seedTeam;
   sessions: typeof sessions;
   vaultSync: typeof vaultSync;
   web: typeof web;

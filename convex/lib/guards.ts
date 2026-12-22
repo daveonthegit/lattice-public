@@ -47,7 +47,7 @@ export function missingFor(g: Pick<Guard, "level" | "trial" | "rule" | "command"
   const out: string[] = [];
   if (!g.rule && !g.command) return at === 0 ? [] : ["This is written advice. It has nothing to run, so it can only be shown."];
   if (at <= from) return []; // doing less never needs proof
-  if (at - from > 1 && !(to === "block" && g.level === "advise")) out.push(`Go one step at a time: ${LEVEL_NAME[LEVELS[from + 1]!].toLowerCase()} comes first.`);
+  if (at - from > 1 && !(to === "block" && g.level === "advise")) out.push(`“${LEVEL_NAME[LEVELS[from + 1]!]}” comes first.`);
   if (to === "fix" && !g.rule?.fix) out.push("It has no replacement with a single right answer, so it cannot fix anything by itself.");
   if (at >= 1) {
     const t = g.trial;

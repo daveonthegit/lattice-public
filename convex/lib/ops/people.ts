@@ -2,6 +2,7 @@
 // nobody announced.
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
+import { exceptionsFor } from "./guards";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { UNANNOUNCED_GRACE_MS } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
@@ -33,7 +34,7 @@ async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">) {
   const args = JSON.parse(a.argsJson) as Record<string, any>;
   if (typeof args.page === "string" && !(await openPage(ctx, c, args.page))) return null;
   if (typeof args.repo === "string" && args.repo && (await shutRepos(ctx, c)).has(args.repo)) return null;
-  return { id: a.approvalId, op: a.op, text: a.text, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note };
+  return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note };
 }
 
 export async function needsYou(ctx: QueryCtx, c: Caller) {
@@ -50,6 +51,7 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
   const about = (id?: string) => { const i = id ? see.get(id) : undefined; return i && { id: i.itemId, title: i.title }; };
   const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a)))).filter((a) => a !== null);
   return {
+    exceptions: await exceptionsFor(ctx, c),
     asks: [...mineAsks, ...asks].map((a) => ({ ...askView(a, c.login), about: about(a.ref) })).filter((a) => a.can === "answer" || a.can === "settle"),
     requests: requests.filter((r) => see.has(r.itemId) && (c.person || !r.toActor || r.toActor === c.actor))
       .map((r) => ({ id: r.requestId, kind: r.kind, text: r.text, path: r.path, about: about(r.itemId), from: r.fromLogin, late: r.lateAt !== undefined, at: r.createdAt })),
@@ -64,7 +66,7 @@ export const PEOPLE: Op[] = [
     name: "inbox.list", title: "See what needs you", core: true, args: {},
     run: async (ctx, c) => {
       const n = await needsYou(ctx, c);
-      return { ok: true, at: c.now, ...n, count: n.asks.length + n.requests.length + n.offers.length + (c.person ? n.approvals.filter((a) => a.mine).length : 0), unread: n.notices.filter((x) => !x.read).length };
+      return { ok: true, at: c.now, ...n, count: n.asks.length + n.requests.length + n.offers.length + (c.person ? n.approvals.filter((a) => a.mine).length + n.exceptions.length : 0), unread: n.notices.filter((x) => !x.read).length };
     },
   }),
   write({
@@ -153,6 +155,7 @@ export const PEOPLE: Op[] = [
   }),
   write({
     name: "auto.set", title: "Turn something automatic on or off", person: true, typed: ["key", "on"], args: { key: pick("Which one", Object.keys(AUTOMATIONS)), on: yes("On or off") },
+    ask: async (_ctx, _c, a) => ({ text: `Should “${AUTOMATIONS[a.key as AutomationKey][0]}” be turned ${a.on ? "on" : "off"}?`, why: AUTOMATIONS[a.key as AutomationKey][a.on ? 1 : 2], link: "/automations" }),
     run: async (ctx, c, a) => {
       const key = a.key as AutomationKey;
       const row = await ctx.db.query("automations").withIndex("by_key", (q) => q.eq("tenant", c.tenant).eq("key", key)).first();
@@ -227,14 +230,16 @@ export const PEOPLE: Op[] = [
 ];
 
 /** Records an agent's call to a person-only action, once. */
-export async function askForApproval(ctx: MutationCtx, c: Caller, op: Op, args: Record<string, unknown>, why?: string) {
+export async function askForApproval(ctx: MutationCtx, c: Caller, op: Op, args: Record<string, unknown>) {
   const argsJson = JSON.stringify(args);
   const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
   const same = open.find((x) => x.op === op.name && x.argsJson === argsJson && x.byLogin === c.login);
   if (same) return { ok: true as const, asked: same.approvalId, say: `Already asked ${c.login}. Not decided yet.` };
-  const approvalId = newId("p");
-  const about = Object.entries(args).filter(([, v]) => typeof v !== "object").map(([k, v]) => `${k} ${v}`).join(", ");
-  await ctx.db.insert("approvals", { tenant: c.tenant, approvalId, op: op.name, argsJson, text: sanitizeOneLine(`${op.title}: ${about}${why ? `. ${why}` : ""}`, 400), byActor: c.actor, byLogin: c.login, state: "open", at: c.now });
-  await notify(ctx, c, c.login, { kind: "approval", needsYou: true, evenSelf: true, link: `/approvals/${approvalId}`, text: `Your agent asks you to decide: ${op.title.toLowerCase()} (${about}).` });
+  const question = op.ask ? await op.ask(ctx, c, args) : { text: `${op.title}?` };
+  // Nobody should be asked to decide about something that is not there.
+  if (!question) return fail(404, "not_found", "That does not exist, or you cannot open it.");
+  const approvalId = newId("p"), text = sanitizeOneLine(question.text, 300);
+  await ctx.db.insert("approvals", { tenant: c.tenant, approvalId, op: op.name, argsJson, text, why: question.why && sanitizeOneLine(question.why, 600), link: question.link, byActor: c.actor, byLogin: c.login, state: "open", at: c.now });
+  await notify(ctx, c, c.login, { kind: "approval", needsYou: true, evenSelf: true, link: `/approvals/${approvalId}`, text: `Your agent asks you to decide: ${text}` });
   return { ok: true as const, asked: approvalId, pending: true, say: `A person decides this. Asked ${c.login}; nothing changed yet.` };
 }

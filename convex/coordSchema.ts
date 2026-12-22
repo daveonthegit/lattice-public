@@ -122,6 +122,8 @@ export const coordTables = {
     op: v.string(),
     argsJson: v.string(),
     text: v.string(),
+    why: v.optional(v.string()),
+    link: v.optional(v.string()),
     byActor: v.string(),
     byLogin: v.string(),
     state: v.union(v.literal("open"), v.literal("agreed"), v.literal("refused")),

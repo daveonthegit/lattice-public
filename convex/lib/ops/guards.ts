@@ -199,6 +199,11 @@ export const GUARDS: Op[] = [
   }),
   write({
     name: "guard.level", title: "Decide what a safeguard may do", person: true, typed: ["guard", "level"], args: { guard: GUARD, level: pick("How much it may do", [...LEVELS, "retired"]), why: opt(str("Reason", 200)) },
+    ask: async (ctx, c, a) => {
+      const g = await findGuard(ctx, c, a.guard);
+      const what: Record<string, string> = { observe: "start counting, without interrupting anyone", advise: "advise agents", fix: "fix lines by itself", block: "block changes", retired: "be switched off" };
+      return g && { text: `Should “${g.title}” ${what[a.level]}?`, why: a.why ?? g.rootCause, link: `/safeguards/${g.guardId}` };
+    },
     run: async (ctx, c, a) => {
       const g = await findGuard(ctx, c, a.guard);
       if (!g) return noGuard(a.guard);
@@ -237,12 +242,17 @@ export const GUARDS: Op[] = [
       if (same) return { ok: true, id: same.exceptionId, state: same.state, say: same.state === "asked" ? "Already asked. Not decided yet." : "There is already an exception for this file." };
       const exceptionId = newId("e"), days = Math.min(90, Math.max(1, Math.round(a.days ?? 30)));
       await ctx.db.insert("guard_exceptions", { tenant: c.tenant, exceptionId, guardId: g.guardId, repo, path, why: sanitizeOneLine(a.why, 280), until: c.now + days * DAY_MS, by: c.actor, state: "asked", at: c.now });
-      await notify(ctx, c, c.login, { kind: "exception", needsYou: true, evenSelf: true, link: `/safeguards/${g.guardId}`, text: `An exception to “${g.title}” is asked for ${path}: ${a.why}` });
+      const deciders = (await ctx.db.query("repo_access").withIndex("by_repo", (q) => q.eq("tenant", c.tenant).eq("repo", repo)).collect()).filter((r) => atLeast(r.level, "maintain")).map((r) => r.login);
+      for (const to of deciders.length ? deciders : [c.login]) await notify(ctx, c, to, { kind: "exception", needsYou: true, evenSelf: true, link: `/safeguards/${g.guardId}`, text: `An exception to “${g.title}” is asked for ${path}: ${a.why}` });
       return { ok: true, id: exceptionId, state: "asked", say: `Asked for ${days} days. The safeguard still applies until a person agrees.` };
     },
   }),
   write({
     name: "guard.decide", title: "Decide about an exception", person: true, typed: ["exception", "answer"], args: { exception: str("Exception id", 40), answer: pick("Decision", ["agree", "refuse"]) },
+    ask: async (ctx, c, a) => {
+      const e = await ctx.db.query("guard_exceptions").withIndex("by_exceptionId", (q) => q.eq("tenant", c.tenant).eq("exceptionId", a.exception)).first(), g = e && (await findGuard(ctx, c, e.guardId));
+      return g ? { text: `Should ${e!.path} be ${a.answer === "agree" ? "excepted from" : "refused an exception to"} “${g.title}”?`, why: e!.why, link: `/safeguards/${g.guardId}` } : null;
+    },
     run: async (ctx, c, a) => {
       const e = await ctx.db.query("guard_exceptions").withIndex("by_exceptionId", (q) => q.eq("tenant", c.tenant).eq("exceptionId", a.exception)).first();
       if (!e) return fail(404, "not_found", "There is no such exception.");
@@ -274,6 +284,7 @@ export const GUARDS: Op[] = [
   write({
     name: "guard.set", title: "Change what a repository expects", person: true, typed: ["repo"],
     args: { repo: opt(str("Repository name; the organization’s defaults if left out", 100)), check: opt(pick("A built-in check", BUILTINS.map((b) => b.id))), level: opt(pick("How much it may do", ["observe", "advise", "block"])), commands: opt(list("Commands that must pass", 300)), bounds: opt(rows("Boundaries: {from, never, why}")), risk: opt(rows("Risky places: {path, why}")), debt: opt(list("Known debt, in plain words", 300)) },
+    ask: async (_ctx, _c, a) => ({ text: a.check ? `Should “${BUILTINS.find((b) => b.id === a.check)!.name}” ${({ observe: "only count", advise: "advise", block: "block" } as Record<string, string>)[a.level] ?? "change"} in ${a.repo || "every repository without its own choice"}?` : `Should what ${a.repo || "every repository"} expects be changed?`, why: a.commands ? `Commands that must pass: ${a.commands.join(", ")}` : undefined, link: `/safeguards/repos/${a.repo ?? ""}` }),
     run: async (ctx, c, a) => {
       const repo = a.repo ? normalizeRepo(a.repo) : "";
       const no = await mayDecide(ctx, c, repo ? [repo] : []);
@@ -405,5 +416,11 @@ export const GUARDS: Op[] = [
     },
   }),
 ];
+
+/** Exceptions this person may decide about. */
+export async function exceptionsFor(ctx: QueryCtx, c: Caller) {
+  const [asked, can, guards] = await Promise.all([ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect(), accessOf(ctx, c), guardsOf(ctx, c)]);
+  return asked.filter((e) => e.state === "asked" && atLeast(can.get(e.repo), "maintain")).map((e) => ({ ...exceptionView(e), title: guards.find((g) => g.guardId === e.guardId)?.title ?? "a safeguard" }));
+}
 
 const exceptionView = (e: Doc<"guard_exceptions">) => ({ id: e.exceptionId, guard: e.guardId, repo: e.repo, path: e.path, why: e.why, until: e.until, by: e.by, state: e.state, decidedBy: e.decidedBy });

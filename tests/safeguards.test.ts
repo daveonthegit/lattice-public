@@ -63,6 +63,8 @@ describe("what a safeguard may do", () => {
     const h = await setup(), id = await proposed(h);
     expect((await h.alex.read("guard.show", { guard: id })).guard).toMatchObject({ level: "proposed", enforcement: { real: false } });
     expect(await h.alexAgent.act("guard.level", { guard: id, level: "observe" })).toMatchObject({ pending: true });
+    expect((await h.alex.read("inbox.list")).approvals).toMatchObject([{ text: "Should “Dates go through showDate” start counting, without interrupting anyone?", why: PROPOSAL.rootCause, link: `/safeguards/${id}` }]);
+    expect(await h.alexAgent.act("guard.level", { guard: "gnone", level: "observe" })).toMatchObject({ ok: false, error: "not_found" });
     expect((await h.alex.read("guard.show", { guard: id })).guard.level).toBe("proposed");
   });
 
@@ -135,6 +137,8 @@ describe("old places and exceptions", () => {
     const h = await setup(), id = await proposed(h), open = async (now?: number) => (await h.alexAgent.read("guard.bundle", { repo: REPO }, { now })).guards[0].exceptions.length;
     const e = await h.jordanAgent.act("guard.except", { guard: id, repo: REPO, path: "src/log.ts", why: "Logs use server time", days: 400 });
     expect([e.state, await open()]).toEqual(["asked", 0]);
+    expect((await h.alex.read("inbox.list")).exceptions).toMatchObject([{ id: e.id, path: "src/log.ts" }]);
+    expect((await h.jordan.read("inbox.list")).exceptions).toHaveLength(0);
     expect(await h.jordan.act("guard.decide", { exception: e.id, answer: "agree" })).toMatchObject({ error: "not_allowed" });
     await h.alex.act("guard.decide", { exception: e.id, answer: "agree" });
     expect(await open()).toBe(1);

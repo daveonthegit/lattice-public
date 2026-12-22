@@ -103,7 +103,7 @@ export async function searchPages(ctx: QueryCtx, c: Caller, q: string, kind?: st
     if (found < 0.5) return [];
     const title = coverage(words(q), words(page.title));
     const good = { verified: 0.3, inferred: 0.1, proposed: 0, stale: -0.2, superseded: -0.6 }[page.status];
-    return [{ page, snippet: makeSnippet(h.body, terms), score: found * 2 + title * 2 + good, text: h }];
+    return [{ page, snippet: makeSnippet(h.body.replace(/^\s*#\s+.*\n+/, "").replace(/^```mermaid[\s\S]*?^```/gm, ""), terms) || page.lead, score: found * 2 + title * 2 + good, text: h }];
   }).sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
@@ -270,6 +270,7 @@ export const KNOW: Op[] = [
   }),
   write({
     name: "know.check", title: "Say a page is right", person: true, typed: ["page"], args: { page: PAGE },
+    ask: async (ctx, c, a) => { const p = await openPage(ctx, c, a.page); return p && { text: `Is “${p.title}” still right?`, why: p.why, link: `/knowledge/page/${encodeURIComponent(p.pageId)}` }; },
     run: async (ctx, c, a) => {
       const p = await openPage(ctx, c, a.page);
       if (!p) return noPage(a.page);

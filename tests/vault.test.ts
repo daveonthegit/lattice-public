@@ -41,6 +41,10 @@ describe("reading files", () => {
     expect(pageFrom("reader-app", "docs/adr/0001-table.md", ADR, new Set())).toMatchObject({ kind: "decision", status: "superseded", replacedBy: "docs/adr/0002-sqlite.md" });
   });
 
+  it("introduces a decision with what was decided, not with its status line", () => {
+    expect(pageFrom("reader-app", "docs/adr/0002-sqlite.md", ADR2, new Set()).lead).toBe("One file is easier to move between phones than many small ones.");
+  });
+
   it("quotes the passage that answers a question and stays silent when none does", () => {
     const pages = [{ pageId: "a", title: "How offline reading works", body: OFFLINE }];
     expect(passagesFor("Why are articles stored in a table?", pages)[0]!.text).toContain("table");

@@ -109,7 +109,7 @@ export function sectionsOf(body: string): Section[] {
   return out.map((s) => ({ ...s, text: s.text.trim() })).filter((s) => s.id !== "top" || s.text);
 }
 
-const isProse = (p: string) => !!p.trim() && !/^\s*(```|~~~|\||[-*+]\s|\d+[.)]\s|#|>|!\[|\[!|<)/.test(p);
+const isProse = (p: string) => !!p.trim() && !/^\s*\**(status|date|deciders?|owners?)\**\s*:/i.test(p) && !/^\s*(```|~~~|\||[-*+]\s|\d+[.)]\s|#|>|!\[|\[!|<)/.test(p);
 export function firstSentence(text: string, max = 240): string {
   const para = withoutCode(text).split(/\n\s*\n/).find(isProse);
   if (!para) return "";
