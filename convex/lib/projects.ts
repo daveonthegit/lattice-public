@@ -7,6 +7,7 @@ import {
   sanitizeMultiLine,
   sanitizeOneLine,
 } from "./sanitize";
+import { MAX_DESCRIPTION } from "./constants";
 
 export const PROJECT_CONTRACT_VERSION = "lattice-project/1";
 export const PROJECT_SCHEMA_REVISION = "1.1.0";
@@ -194,7 +195,7 @@ export function normalizeDescription(raw?: string): string | undefined {
   if (!raw) return undefined;
   const cleaned = sanitizeMultiLine(raw).trim();
   if (!cleaned) return undefined;
-  return cleaned.length > 4000 ? `${cleaned.slice(0, 3999)}…` : cleaned;
+  return cleaned.length > MAX_DESCRIPTION ? `${cleaned.slice(0, MAX_DESCRIPTION - 1)}…` : cleaned;
 }
 
 export function normalizeUrlList(urls?: string[]): string[] {

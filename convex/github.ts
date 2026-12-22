@@ -16,8 +16,9 @@ import {
   type ParsedGithubEvent,
 } from "./lib/github";
 import { automationOn, finish, getItem, notify, prRef } from "./lib/coord";
+import { coverageFor, some, unshown } from "./lib/coverage";
 import { isClosedState } from "./lib/projects";
-import { normalizeLogin, normalizeRepo } from "./lib/sanitize";
+import { normalizeLogin, normalizeRepo, sanitizeOneLine } from "./lib/sanitize";
 import type { GithubSignal, PullRequestEvent } from "./lib/github";
 
 const CHECK_ACTIONS = new Set([
@@ -245,7 +246,7 @@ async function trackPr(
   }
 }
 
-/** After a merge: the assignment is done, unless it still has another open pull request. */
+/** After a merge: the assignment is done, unless it has another open pull request or a part nobody showed. */
 async function finishMerged(ctx: MutationCtx, tenant: string, ev: PullRequestEvent, now: number): Promise<void> {
   const row = await ctx.db
     .query("pull_requests")
@@ -264,6 +265,15 @@ async function finishMerged(ctx: MutationCtx, tenant: string, ev: PullRequestEve
     await ctx.db.patch(item._id, { linkedPrUrls: [...item.linkedPrUrls, ev.url] });
   }
   const fresh = (await getItem(ctx, tenant, item.itemId))!;
+  const covered = await coverageFor(ctx, fresh);
+  if (covered.unresolved.length && !isClosedState(fresh.state)) {
+    const what = unshown(covered) ? `${some(unshown(covered), covered.parts.length)} unresolved` : "the request is unresolved";
+    const c = { tenant, login: normalizeLogin(ev.author), actor: `${normalizeLogin(ev.author)}/github`, now }, text = `${prRef(ev.url)} merged; ${what}`;
+    if (fresh.progress?.text === text) return; // the same delivery again
+    await ctx.db.patch(fresh._id, { ...(fresh.state === "in_review" ? { state: "in_progress" as const } : {}), progress: { text, by: c.actor, at: now }, updatedAt: now });
+    await notify(ctx, c, fresh.ownerLogin, { kind: "unresolved", itemId: fresh.itemId, needsYou: true, evenSelf: true, text: `${prRef(ev.url)} merged, but “${sanitizeOneLine(fresh.title, 60)}” stays open: ${what}. See lattice item show ${fresh.itemId}, then item done with evidence.` });
+    return;
+  }
   await finish(ctx, { tenant, login: "lattice", actor: "lattice/auto", now }, fresh, { kind: "merged", ref: ev.url }, ev.title);
 }
 

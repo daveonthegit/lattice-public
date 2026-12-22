@@ -14,6 +14,7 @@ import {
   parseGithubSignal,
   verifyWebhookSignature,
 } from "./lib/github";
+import { MAX_ASK_LENGTH } from "./lib/constants";
 import { renderLookText } from "./lib/lookRenderer";
 import { isOrgMember } from "./lib/membership";
 import {
@@ -757,6 +758,7 @@ http.route({
     if (!to || !text) {
       return jsonResponse({ ok: false, error: "to_and_text_required" }, 400);
     }
+    if (text.length > MAX_ASK_LENGTH) return jsonResponse({ ok: false, error: "text_too_long", max: MAX_ASK_LENGTH }, 400);
 
     const ask = await ctx.runMutation(internal.asks.createAsk, {
       actor: auth.actor,
@@ -811,6 +813,7 @@ http.route({
         400,
       );
     }
+    if (text && text.length > MAX_ASK_LENGTH) return jsonResponse({ ok: false, error: "text_too_long", max: MAX_ASK_LENGTH }, 400);
 
     const ask = await ctx.runMutation(internal.asks.replyAsk, {
       actor: auth.actor,

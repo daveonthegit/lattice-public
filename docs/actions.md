@@ -25,6 +25,29 @@ lattice item done w7k2p "Text size and margins are kept" --pr https://github.com
 
 `next` and `item start` answer with everything needed to begin: the project's goal, what the assignment waits for, who is changing its files, what to read first and which safeguards apply. `item context` gives the same without starting.
 
+## Done means every part
+
+A brief that lists two or more things, or names a screen, is closed part by part. `item show`, `item context`, `item start` and `next` return the numbered `parts`, what is `unresolved`, and `followUps`: the questions about the assignment that you are part of, with their answers.
+
+```text
+- Shelf: the add button stays in reach while scrolling
+- Friends: the add button moves into the tab bar
+```
+
+```bash
+lattice item report w7k2p "Add works on both" --evidence '[
+  {"part":1,"where":"Shelf","shows":"The button stays above the tab bar at the end of the list"},
+  {"part":2,"where":"Friends","shows":"The tab bar has the button","ref":"https://github.com/acme/reader-app/pull/12"}]'
+```
+
+- **What counts as a part:** each entry of a list, once for each screen on a `Screen:` line above it. Words before a colon name the place (`Shelf: …`). A `Screen:` line with no list makes one part. An indented entry belongs to the one above it. Lists under Steps, Repro, Sources, Related, Links, Background, Out of scope or Not goals are left out.
+- **What is unresolved:** a part with no evidence, evidence from another place, evidence that names several of the places, evidence with something `left`, an open question about the assignment, and a brief that was cut because it was longer than 4,000 characters. For a part that names no place, `where` must use words from the part.
+- **What then happens:** `item done` is refused with `409 parts_unresolved` and says what is missing. `lattice item update --state done` does the same, and a synced file leaves the assignment open and lists it under `heldOpen`. A merge is linked, but the assignment stays open and its owner is told. Evidence can be given before the merge, and then the merge finishes it.
+- **Changed words:** evidence is kept with the words of its part. When those change, or the assignment is opened again, it has to be given again.
+- **A person** can still close it in the web app. The answer says what was unresolved.
+
+One thing without a list or a `Screen:` line is finished as before. Lattice compares places by name. It does not look at pictures or judge whether the evidence is true, and it cannot find several requests inside plain sentences: write them as a list.
+
 ## Ownership does not stop work
 
 The responsible person is a contact, not a lock.
@@ -89,7 +112,7 @@ The common actions are tools. `lattice_actions` lists the rest and `lattice_do` 
 
 ## What happens by itself
 
-`lattice auto list`, or **What happens by itself** in the web app, shows each automatic step and what happens when it is off: agents take the next assignment, share files safely, pick up work that went silent, finish work when its pull request merges, notice missing answers, and keep knowledge up to date. A person can switch any of them off for the organization.
+`lattice auto list`, or **What happens by itself** in the web app, shows each automatic step and what happens when it is off: agents take the next assignment, share files safely, pick up work that went silent, finish work when its pull request merges and every part of it was shown, notice missing answers, and keep knowledge up to date. A person can switch any of them off for the organization.
 
 ## Who may see what
 

@@ -16,7 +16,7 @@ interface Shown {
   at: number; item: ItemView; history: Array<{ at: number; by: string; text: string; said?: boolean }>;
   files: Array<{ path: string; state: "planned" | "holding" | "waiting"; waitsFor?: string; editedAt?: number; unplanned: boolean }>;
   requests: Array<{ id: string; kind: string; to: string; from: string; text: string; state: string; late: boolean; at: number; answer?: string; mine: boolean; itemId: string }>;
-  prs: Array<{ ref: string; url: string; state: string }>;
+  prs: Array<{ ref: string; url: string; state: string }>; unresolved?: string[];
   reading: Array<PageRef & { because: string }>; readingMinutes: number; guards: Array<{ id: string; title: string; remedy: string; level: string }>;
 }
 type Mode = "offer" | "give" | "release" | "takeover" | "join" | "edit" | "wait" | "split" | "merge" | "done" | "drop" | "ask" | "reopen" | null;
@@ -217,7 +217,7 @@ function ModeForm({ mode, d, items, done }: { mode: Exclude<Mode, null>; d: Show
     wait: { title: "Make it wait", says: "It starts by itself when the other one is done.", op: "item.wait", fields: [{ name: "on", label: "Wait for", kind: "item" }], submit: "Wait for it" },
     split: { title: "Split off a part", says: "The part becomes its own assignment, right below this one.", op: "item.split", fields: [{ name: "title", label: "The part", max: 160 }, { name: "paths", label: "Files that go with it, one on each line", kind: "lines", optional: true }, { name: "after", label: "It waits until this one is done", kind: "check" }], submit: "Split it off" },
     merge: { title: "Fold it into another", says: "Its notes, files and pull requests move along. Its people become helpers.", op: "item.merge", fields: [{ name: "into", label: "The assignment that stays", kind: "item" }], submit: "Fold it in" },
-    done: { title: "Mark it done", says: d.prs.some((p) => p.state === "open") ? "Its pull request is still open. When it merges, this is done by itself." : "Without a merged pull request, it is shown as done with no proof.", op: "item.done", fields: [{ name: "summary", label: "What now exists", max: 280 }], submit: "Mark it done" },
+    done: { title: "Mark it done", says: d.prs.some((p) => p.state === "open") ? `Its pull request is still open. When it merges, ${d.unresolved ? "this stays open until every part has evidence" : "this is done by itself"}.` : "Without a merged pull request, it is shown as done with no proof.", op: "item.done", fields: [{ name: "summary", label: "What now exists", max: 280 }], submit: "Mark it done" },
     drop: { title: "Drop it", says: i.holdingUp.length ? `${count(i.holdingUp.length, "assignment waits", "assignments wait")} for this and will be able to start.` : "It leaves the list. You can open it again.", op: "item.drop", fields: [{ name: "why", label: "Reason", max: 200 }], submit: "Drop it", danger: true },
     reopen: { title: "Open it again", op: "item.reopen", fields: [{ name: "why", label: "Reason", max: 200 }], submit: "Open it again" },
     ask: { title: "Ask about it", says: "The answer stays with this assignment.", op: "ask.send", args: { item: i.id }, fields: [{ name: "to", label: "Who", kind: "person", value: i.owner && i.owner !== viewer ? i.owner : "" }, { name: "text", label: "Question", kind: "text", max: 280 }], submit: "Ask" },

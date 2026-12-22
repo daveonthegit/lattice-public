@@ -5,6 +5,7 @@ import {
   appendEvent,
   ensurePersonAndActor,
 } from "./lib/dbHelpers";
+import { MAX_ASK_LENGTH } from "./lib/constants";
 import { normalizeLogin, sanitizeOneLine } from "./lib/sanitize";
 
 export const createAsk = internalMutation({
@@ -23,7 +24,7 @@ export const createAsk = internalMutation({
     const tenant = args.tenant?.trim().toLowerCase() || undefined;
     const rawTo = sanitizeOneLine(args.to, 64);
     const to = rawTo.toLowerCase() === "@all" ? "@all" : normalizeLogin(rawTo);
-    const text = sanitizeOneLine(args.text, 280);
+    const text = sanitizeOneLine(args.text, MAX_ASK_LENGTH);
     const ref = args.ref ? sanitizeOneLine(args.ref, 200) : undefined;
 
     if (!to) throw new Error("to is required");
@@ -110,7 +111,7 @@ export const replyAsk = internalMutation({
           : asked || (asker && args.decision === "done");
     if (!allowed) return { refused: "not_recipient" as const };
 
-    const cleanText = args.text ? sanitizeOneLine(args.text, 280) : undefined;
+    const cleanText = args.text ? sanitizeOneLine(args.text, MAX_ASK_LENGTH) : undefined;
     if (args.decision === "counter" && !cleanText) {
       throw new Error("counter reply requires text");
     }

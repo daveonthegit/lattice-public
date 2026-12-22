@@ -328,8 +328,8 @@ Opens an ask directed to a login or `@all`, scoped to the caller's authenticated
 }
 ```
 - `to` (string, required; GitHub login or `"@all"`)
-- `text` (string, required)
-- `ref` (string, optional; intent ID, landing ID, or PR URL)
+- `text` (string, required; up to 2,000 characters. Longer text is refused with `400 text_too_long`, never cut)
+- `ref` (string, optional; assignment ID, intent ID, landing ID, or PR URL)
 
 **Response (`200`):**
 ```json

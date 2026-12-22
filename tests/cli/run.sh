@@ -191,6 +191,27 @@ rm -f "$W/cache/"*.stamp
 out="$("$LATTICE" hook prompt)"
 check "hook prompt does not repeat seen items" "$([ -z "$out" ] && echo 0 || echo 1)" "$out"
 
+# text that does not fit is said to be cut, with where the rest is; more lines than shown are counted
+long="$(printf 'Shelf needs the add button. %.0s' $(seq 1 12))Friends too."
+rest='… [cut; before you act on it, read all of it: lattice ask list --json]'
+reset
+jq -n --arg t "$long" '{ok:true,viewerActor:"alice/cli",intents:[],asksForYou:([{askId:"a12x",fromActor:"bob/codex",state:"open",text:$t}]+[range(6)|{askId:"b\(.)",fromActor:"bob/codex",state:"open",text:"Short"}])}' >"$MOCK/look.json"
+out="$("$LATTICE" hook prompt)"
+check "hook prompt says a request was cut and where the rest is" "$([[ "$out" == *"a12x from bob/codex: ${long:0:280}$rest"* ]] && [[ "$out" == *"b0 from bob/codex: Short"$'\n'* ]] && echo 0 || echo 1)" "$out"
+check "hook prompt counts what it did not show" "$([[ "$out" == *"[lattice] 2 more not shown: lattice inbox"* ]] && echo 0 || echo 1)" "$out"
+out="$("$LATTICE" wait --asks --timeout 0)"
+check "wait --asks says the same" "$([[ "$out" == *"${long:0:280}$rest"* ]] && [[ "$out" == *"[lattice] 4 more not shown: lattice ask list"* ]] && echo 0 || echo 1)" "$out"
+reset
+jq -n --arg t "${long:0:300}" '{ok:true,requests:[{id:"r_1",itemId:"w7k2p",text:$t}],news:[]}' >"$MOCK/hear.json"
+out="$("$LATTICE" hook prompt)"; rm -f "$MOCK/hear.json"
+check "hook prompt shows a request between agents whole" "$([[ "$out" == *"${long:0:300} (lattice request answer r_1"* ]] && echo 0 || echo 1)" "$out"
+reset
+"$LATTICE" item report w7k2p "Shelf works" --evidence '[{"part":1,"where":"Shelf","shows":"It stays"}]' >/dev/null
+check "evidence for each part is sent as it is" "$(jqlast '.body.op=="item.report" and .body.args.evidence==[{part:1,where:"Shelf",shows:"It stays"}]' && echo 0 || echo 1)" "$(last)"
+reset; echo 409 >"$MOCK/force_status"; echo parts_unresolved >"$MOCK/force_error"
+out="$("$LATTICE" item update w7k2p --state done 2>&1)"; rc=$?
+check "the older update says how to give evidence" "$([ $rc = 1 ] && [[ "$out" == *"parts_unresolved"*"lattice item report <id>"*'"part":1'* ]] && echo 0 || echo 1)" "$out"
+
 # --- offline: every command one line exit 0; hooks silent exit 0
 reset; write_cfg "$DEAD"
 for c in 'post x' 'look' 'look --json' 'land u w' 'ask bob hi' 'reply a1 yes' 'drop i1'; do

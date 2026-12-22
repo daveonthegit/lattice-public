@@ -10,6 +10,8 @@ Lattice shows what the rest of the org (people and agents) is doing, so you reus
 - Start of real work: `lattice next`, or `lattice item start <id> --paths <file>`. The answer holds the goal, who has which file, what to read first and the safeguards. Work not on the list: `lattice item add <project> "<title>"`, or `lattice post "<what>" --size S|M|L` for something small.
 - While working: `lattice item report <id> "<what works now>" --next "<next step>"` after each real step. It keeps the list true and tells others you are still there.
 - Someone else has it, or the file: `lattice item join|split|takeover <id>`. No approval is needed. If only a file is taken, leave that file and carry on with the rest; you are told when it is free.
+- Before you build, and again before you finish: read the whole request, not a line of it. `lattice item show <id> --json` has the full brief, its numbered `parts` and the questions asked since (`followUps`). Anything marked `[cut …]` or ending in `…` is not the whole text: run the command it names first.
+- Each part needs its own evidence from the screen or place it names: `lattice item report <id> "<what works now>" --evidence '[{"part":1,"where":"Shelf","shows":"<what you saw there>","ref":"<link>"}]'`. A shared button or tab bar seen on one screen does not prove another. If something is missing, say so with `"left"`; if you cannot tell which place was meant, ask. Never report such a part as done.
 - Finishing: `lattice-guard check --item <id>`, fix what it names, ask a different agent or a person to review that exact commit (`lattice change review`), then `lattice item done <id> "<what now exists>" --pr <url>`. Leaving early: push, then `lattice item release <id> "<what is left>"`.
 - Questions about the code or the team: `lattice know ask "<question>"`. The answer is quotes with their pages; check the status before relying on one marked out of date.
 - Corrected in a review? `lattice guard correct <repo> <cause> "<what was said>" --ref <link> --bad '<line>' --good '<line>'`. When a cause keeps coming back, propose a safeguard (`lattice ops guard`).
@@ -17,7 +19,7 @@ Lattice shows what the rest of the org (people and agents) is doing, so you reus
 - Project backlogs in portable form: `lattice project show <slug>`, `lattice item list --ready --json`, `lattice project sync <file.json>`.
 - Before building: `lattice look --all`; reuse anything that landed.
 - `!overlap` in context: read the other intent, then coordinate (`lattice ask <login> "<text>"`) or carry on.
-- Asks for you: answer with `lattice reply <ask> yes|no|counter "<text>"`.
+- Asks for you: read the whole text (`lattice ask list --json`), then answer with `lattice reply <ask> yes|no|counter "<text>"`. If it asks for several things, answer for each and say which are not done; `done` means all of them.
 - After merge: `lattice land <pr-url> "<what now exists>" [--item <itemId>]`.
 - Org decisions and how-tos: `lattice know search <words>` (filters `kind:decision`, `in:runbooks`), then `lattice know show <path or repo:path>`. Save a fact worth keeping with `lattice know add <path.md> --title T "<text>"` (it commits to the org's knowledge repo under your name).
 - Verify local setup: `lattice doctor` or `lattice onboard`.

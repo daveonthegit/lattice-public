@@ -22,6 +22,7 @@ import type * as legacyOrgLabel from "../legacyOrgLabel.js";
 import type * as lib_access from "../lib/access.js";
 import type * as lib_constants from "../lib/constants.js";
 import type * as lib_coord from "../lib/coord.js";
+import type * as lib_coverage from "../lib/coverage.js";
 import type * as lib_dbHelpers from "../lib/dbHelpers.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_guards from "../lib/guards.js";
@@ -79,6 +80,7 @@ declare const fullApi: ApiFromModules<{
   "lib/access": typeof lib_access;
   "lib/constants": typeof lib_constants;
   "lib/coord": typeof lib_coord;
+  "lib/coverage": typeof lib_coverage;
   "lib/dbHelpers": typeof lib_dbHelpers;
   "lib/github": typeof lib_github;
   "lib/guards": typeof lib_guards;
