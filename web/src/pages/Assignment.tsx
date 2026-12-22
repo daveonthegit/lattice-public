@@ -73,7 +73,11 @@ function Body({ d, items }: { d: Shown; items: ItemView[] }) {
         </dl>
       )}
       <Callouts d={d} setMode={setMode} />
-      {mode ? <ModeForm mode={mode} d={d} items={items} done={() => setMode(null)} /> : <Actions i={i} setMode={setMode} closed={closed} />}
+      {mode ? <ModeForm mode={mode} d={d} items={items} done={() => {
+        // Whoever just got the work reads on from its top: what exists, and what to do next.
+        if (mode === "takeover") requestAnimationFrame(() => document.querySelector(".detail .dtop")?.scrollIntoView({ block: "start" }));
+        setMode(null);
+      }} /> : <Actions i={i} setMode={setMode} closed={closed} />}
 
       {d.reading.length && !closed ? <section className="dsec"><h3>Read first <span>{d.readingMinutes} min</span></h3><p className="hint">The agent that takes this gets the same pages.</p>{d.reading.map((p) => <PageRow key={p.id} p={p} because={p.because} />)}</section> : null}
       <Checks d={d} />
@@ -94,18 +98,20 @@ function Closed({ i, now, onReopen }: { i: ItemView; now: number; onReopen: () =
 function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
   const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, mine = i.owner === viewer;
   if (i.state === "done" || i.state === "dropped") return null;
+  // The card about the earlier agent already says this one.
+  const stop = i.earlier ? d.requests.find((r) => r.kind === "stop" && r.state === "open") : undefined;
   return (
     <>
       {i.offer ? <div className="note-card"><p className="nt"><Icon name="users-group-rounded" />{who(i.offer.by, "You")} offered this to {who(i.offer.to, "you")}</p>{i.offer.note ? <p>{i.offer.note}</p> : null}<p className="quiet">It stays with {who(i.owner, "you")} until then. After a day without an answer the offer ends.</p><div className="btnrow">{i.offer.to === viewer ? <><Do op="item.accept" args={{ id: i.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: i.id, pass: true }}>Pass</Do></> : <Do op="item.unoffer" args={{ id: i.id }}>Take the offer back</Do>}</div></div> : null}
       {i.note ? <div className="note-card"><p className="nt"><Icon name="document-text" />Note from {who(i.note.by, "you")}</p><p>{i.note.text}</p></div> : null}
       {i.presence === "silent" ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take it over</button>}</div></div> : null}
       {mine && i.presence === "none" ? <><PickUp d={d} /><StartAgent i={i} /></> : null}
-      {i.earlier ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed. Its files are left alone until then.</p>{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : null}</div> : null}
+      {i.earlier ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed. Its files are left alone until then.</p>{stop?.late ? <div className="btnrow"><Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do></div> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : null}</div> : null}
       {i.shared.map((s) => <SharedCard key={s.path} s={s} i={i} />)}
       {i.closeTo.length ? <CloseCard i={i} /> : null}
       {i.waitsOn.length ? <div className="note-card"><p className="nt"><Icon name="hourglass" />{i.waitsOn.some((r) => r.dropped) ? "It waits for work that was dropped" : `Starts by itself when ${i.waitsOn.length === 1 ? "this is" : "these are"} done`}</p><ul className="plain">{i.waitsOn.map((r) => <li key={r.id}><ItemLink r={r} /><Do op="item.unwait" args={{ id: i.id, on: r.id }} undo={{ op: "item.wait", args: { id: i.id, on: r.id } }} kind="ghost sm">Do not wait</Do></li>)}</ul></div> : null}
       {i.holdingUp.length ? <div className="note-card slim"><p className="nt"><Icon name="routing-2" />{count(i.holdingUp.length, "assignment starts", "assignments start")} when this is done</p><ul className="plain">{i.holdingUp.map((r) => <li key={r.id}><ItemLink r={r} /></li>)}</ul></div> : null}
-      {d.requests.filter((r) => r.state === "open" && r.from === viewer && !r.mine).map((r) => <div key={r.id} className="note-card slim"><p className="nt"><Icon name="chat-round-line" />Asked {who(r.to, false)}: {named(r.text)}</p><p>{r.late ? "No answer yet, and it is late." : "Not confirmed yet."}</p><div className="btnrow">{r.late ? <Do op="request.withdraw" args={{ request: r.id, again: true }}>Ask again</Do> : null}<Do op="request.withdraw" args={{ request: r.id }} kind={r.late ? "ghost" : ""}>Withdraw the request</Do></div></div>)}
+      {d.requests.filter((r) => r.state === "open" && r.from === viewer && !r.mine && r !== stop).map((r) => <div key={r.id} className="note-card slim"><p className="nt"><Icon name="chat-round-line" />Asked {who(r.to, false)}: {named(r.text)}</p><p>{r.late ? "No answer yet, and it is late." : "Not confirmed yet."}</p><div className="btnrow">{r.late ? <Do op="request.withdraw" args={{ request: r.id, again: true }}>Ask again</Do> : null}<Do op="request.withdraw" args={{ request: r.id }} kind={r.late ? "ghost" : ""}>Withdraw the request</Do></div></div>)}
       {d.requests.filter((r) => r.state === "cannot" && now - r.at < 3 * 86_400_000).slice(0, 1).map((r) => <div key={r.id} className="note-card slim"><p className="nt"><Icon name="danger-triangle" />{who(r.to)} cannot do this: {named(r.text)}</p><p>{r.answer}</p></div>)}
     </>
   );

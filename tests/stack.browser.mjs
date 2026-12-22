@@ -151,8 +151,11 @@ try {
     });
 
     await check("whoever takes over by hand sees what to start from, and the message covers nothing", size, (ids) => `/a/${ids.flash}`, async ({ page }) => {
-      await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click();
+      await button(page, "Take over").click(); await page.waitForTimeout(400); await page.evaluate(() => scrollTo(0, 250)); await page.locator(".modeform .btn.primary").first().click();
       const card = page.locator(".note-card", { hasText: "Continue from what exists" }); await card.waitFor();
+      await page.waitForTimeout(500); // the page has come to rest
+      assert.ok((await page.locator(".dtitle").boundingBox()).y >= 0, "reading starts at the top of the assignment");
+      assert.equal(await page.locator(".note-card", { hasText: "has not confirmed" }).count(), 1); assert.equal(await page.getByText("Not confirmed yet.").count(), 0);
       assert.match(await card.innerText(), /last commit on\s+work\/flash, not main/); assert.match(await card.innerText(), /src\/paywall\/gate\.ts/);
       const box = async (sel) => page.locator(sel).first().boundingBox(), toast = await box(".toast"), keep = await box(size === "phone" ? ".backbtn" : ".barcta");
       assert.ok(toast.y >= keep.y + keep.height || toast.y + toast.height <= keep.y, "the message is not over the way back");
