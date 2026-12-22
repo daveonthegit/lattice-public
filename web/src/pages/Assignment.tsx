@@ -30,18 +30,18 @@ export function useAlone() {
 
 export function Assignment({ id, onClose, total, items }: { id: string; onClose: () => void; total: number; items: ItemView[] }) {
   const data = useSteady(useRead<Shown>("item.show", { id })), head = useRef<HTMLHeadingElement>(null);
-  const { toast } = useApp(), Title = useAlone() ? "h1" : "h2";
+  const { toast, from } = useApp(), Title = useAlone() ? "h1" : "h2";
   useTitle(data?.ok ? data.item.title : "Assignment");
   const ready = !!data;
   useEffect(() => { if (ready) head.current?.focus({ preventScroll: true }); }, [ready]);
   if (!data) return <div className="detail"><Waiting rows={6} label="Loading the assignment" /></div>;
-  if (!data.ok) return <div className="detail"><div className="blank"><Title>This assignment cannot be shown</Title><p>{data.say}</p><button className="btn" onClick={onClose}>Back to the list</button></div></div>;
+  if (!data.ok) return <div className="detail"><div className="blank"><Title>This assignment cannot be shown</Title><p>{data.say}</p><button className="btn" onClick={onClose}>Back to {from?.name ?? "the list"}</button></div></div>;
   const i = data.item;
   return (
     <article className="detail">
       <header className="dtop">
-        <button className="btn ghost icon backbtn" aria-label="Back to the list" onClick={onClose}><Icon name="arrow-left" /></button>
-        <span>{i.n ? <><b>#{i.n}</b> of {total || i.n} · </> : null}<Link className="lnk0" to={`/projects/${i.projectId}`}>{i.project}</Link></span>
+        {from ? <button className="btn ghost backto" aria-label={`Back to ${from.name}`} onClick={onClose}><Icon name="arrow-left" size="sm" /><span>{from.name}</span></button> : <button className="btn ghost icon backbtn" aria-label="Back to the list" onClick={onClose}><Icon name="arrow-left" /></button>}
+        <span>{i.n ? <><b>#{i.n}</b> of {total || i.n}{from?.to === `/projects/${i.projectId}` ? null : " · "}</> : null}{from?.to === `/projects/${i.projectId}` ? null : <Link className="lnk0" to={`/projects/${i.projectId}`}>{i.project}</Link>}</span>
         <button className="idbtn mono" aria-label={`Copy the id ${i.id}`} title="Copy the id" onClick={() => void copyText(i.id).then((ok) => toast(ok ? `Copied ${i.id}` : "Could not copy it"))}>{i.id}<Icon name="copy" size="sm" /></button>
         <button className="btn ghost icon closebtn" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
       </header>
@@ -106,13 +106,14 @@ function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
   if (i.state === "done" || i.state === "dropped") return null;
   // The card about the earlier agent already says this one.
   const stop = i.earlier ? d.requests.find((r) => r.kind === "stop" && r.state === "open") : undefined;
+  const begin = mine && i.presence === "none";
   return (
     <>
       {i.offer ? <div className="note-card"><p className="nt"><Icon name="users-group-rounded" />{who(i.offer.by, "You")} offered this to {who(i.offer.to, "you")}</p>{i.offer.note ? <p>{i.offer.note}</p> : null}<p className="quiet">It stays with {who(i.owner, "you")} until then. After a day without an answer the offer ends.</p><div className="btnrow">{i.offer.to === viewer ? <><Do op="item.accept" args={{ id: i.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: i.id, pass: true }}>Pass</Do></> : <Do op="item.unoffer" args={{ id: i.id }}>Take the offer back</Do>}</div></div> : null}
       {i.note ? <div className="note-card"><p className="nt"><Icon name="document-text" />Note from {who(i.note.by, "you")}</p><p>{i.note.text}</p></div> : null}
-      {i.presence === "silent" ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take it over</button>}</div></div> : null}
-      {mine && i.presence === "none" ? <StartAgent i={i} leave={i.earlier ? changed.map((f) => file(f.path)) : undefined} /> : null}
-      {i.earlier ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed.{mine ? changed.length ? changed.length === d.files.length ? <> Its change to <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> may not be pushed yet. Read what exists now, and change it once the agent has stopped.</> : <> You can start now. Only leave <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> until it has stopped, so that no change is lost.</> : " You can start now: it has not changed a file yet." : " The files it changed are left alone until then."}</p>{stop?.late && !mine ? <div className="btnrow"><Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do></div> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : mine ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{stop?.late ? <Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do> : null}<Do op="item.return" args={{ id: i.id }}>Give it back</Do></div> : null}</div> : null}
+      {i.presence === "silent" ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take over</button>}</div></div> : null}
+      {begin ? <StartAgent i={i} leave={i.earlier ? changed.map((f) => file(f.path)) : []} late={stop?.late ? stop.id : undefined} /> : null}
+      {i.earlier && !begin ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed.{mine ? changed.length ? changed.length === d.files.length ? <> Its change to <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> may not be pushed yet. Read what exists now, and change it once the agent has stopped.</> : <> You can start now. Only leave <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> until it has stopped, so that no change is lost.</> : " You can start now: it has not changed a file yet." : " The files it changed are left alone until then."}</p>{stop?.late && !mine ? <div className="btnrow"><Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do></div> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : mine ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{stop?.late ? <Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do> : null}<Do op="item.return" args={{ id: i.id }}>Give it back</Do></div> : null}</div> : null}
       {mine && i.presence === "none" ? <PickUp d={d} /> : null}
       {i.shared.map((s) => <SharedCard key={s.path} s={s} i={i} />)}
       {i.closeTo.length ? <CloseCard i={i} /> : null}
@@ -138,9 +139,11 @@ function PickUp({ d }: { d: Shown }) {
 }
 
 /** What to say to an agent, so nobody has to know a command. */
-function StartAgent({ i, leave }: { i: ItemView; leave?: string[] }) {
-  const { toast } = useApp(), whose = useWhose(), text = `Work on Lattice assignment ${i.id}`;
-  return <div className="note-card"><p className="nt"><Icon name="code-square" />Start your agent</p>{leave?.length ? <p className="warnish">Until {whose(i.earlier!.actor)} {i.earlier!.actor.split("/")[1]} stops, leave <span className="mono">{leave.join(", ")}</span> to it.</p> : null}<p>Tell it this. It gets what works, what is next, the files to stay out of and the pages to read.</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div></div>;
+function StartAgent({ i, leave, late }: { i: ItemView; leave: string[]; late?: string }) {
+  const { toast, viewer } = useApp(), whose = useWhose(), text = `Work on Lattice assignment ${i.id}`, old = i.earlier ? `${whose(i.earlier.actor)} ${i.earlier.actor.split("/")[1]}` : "";
+  return <div className="note-card"><p className="nt"><Icon name="code-square" />Start your agent</p><p>Tell it this. It gets what works, what is next, the files to stay out of and the pages to read.</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div>
+    {i.earlier ? <div className="stillon"><p><Icon name="history" size="sm" /><span><b>{old} may still be working on this.</b> It was asked to stop and has not confirmed. {leave.length ? <>Until {old} stops, leave <span className="mono">{leave.join(", ")}</span> to it: its last change may not be pushed yet.</> : "It has not changed a file yet, so you can start now."}</span></p>
+      <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{late ? <Do op="request.withdraw" args={{ request: late, again: true }}>Ask again</Do> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? null : <Do op="item.return" args={{ id: i.id }}>Give it back</Do>}</div></div> : null}</div>;
 }
 
 const WAYS: Array<[string, string, string]> = [
@@ -206,7 +209,7 @@ function ModeForm({ mode, d, items, done }: { mode: Exclude<Mode, null>; d: Show
     offer: { title: "Offer it to a teammate", says: "It stays yours until they accept.", op: "item.offer", fields: [{ name: "to", label: "Teammate", kind: "person" }, note], submit: "Offer it" },
     give: { title: "Give it to someone", says: "They are told at once. Any of their agents can start.", op: "item.give", fields: [{ name: "to", label: "Person", kind: "person" }], submit: "Give it" },
     release: { title: "Release it", says: "Any agent can then take it. Your notes stay with it.", op: "item.release", fields: [note], submit: "Release it" },
-    takeover: { title: "Take it over", says: `${who(i.owner, false)} is told, and ${i.agent ? `${i.agent} is asked to stop` : "nothing is lost"}. ${i.agent && i.branch ? `You go on from ${i.branch}, on a branch of your own. What ${i.agent} has not pushed is not there yet. ` : ""}You do not need permission.`, op: "item.takeover", args: { version: i.version }, fields: [{ name: "why", label: "Reason they will see", optional: true, max: 200 }], submit: "Take it over" },
+    takeover: { title: "Take over", says: `${who(i.owner, false)} is told, and ${i.agent ? `${i.agent} is asked to stop` : "nothing is lost"}. ${i.agent && i.branch ? `You go on from ${i.branch}, on a branch of your own. What ${i.agent} has not pushed is not there yet. ` : ""}You do not need permission.`, op: "item.takeover", args: { version: i.version }, fields: [{ name: "why", label: "Reason they will see", optional: true, max: 200 }], submit: "Take over" },
     join: { title: "Help with it", says: `${who(i.owner, false)} stays responsible.`, op: "item.join", fields: [{ name: "part", label: "The part you will do", optional: true, max: 160 }], submit: "Join" },
     edit: { title: "Change it", op: "item.edit", fields: [{ name: "title", label: "What should exist when it is done", value: i.title, max: 160 }, { name: "brief", label: "What done looks like", kind: "text", optional: true, value: i.brief, max: 4000 }, { name: "next", label: "Next step", optional: true, max: 160, value: i.next.kind === "do" ? i.next.text : "" }], submit: "Save" },
     wait: { title: "Make it wait", says: "It starts by itself when the other one is done.", op: "item.wait", fields: [{ name: "on", label: "Wait for", kind: "item" }], submit: "Wait for it" },

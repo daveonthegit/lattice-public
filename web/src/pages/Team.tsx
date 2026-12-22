@@ -105,7 +105,7 @@ export function LogPage() {
   const groups: Array<{ day: string; rows: Array<Log["log"][number] & { also: string[] }> }> = [];
   for (const e of r?.ok ? r.log : []) {
     const d = day(e.at) === day(r!.at) ? "Today" : day(e.at), g = groups.at(-1)?.day === d ? groups.at(-1)! : (groups.push({ day: d, rows: [] }), groups.at(-1)!), last = g.rows.at(-1);
-    if (last && last.by === e.by && last.item.id === e.item.id) last.also.push(e.text); else g.rows.push({ ...e, also: [] });
+    if (last && last.by === e.by && last.item.id === e.item.id) { if (!(e.text === "Took it" && /started$/i.test(last.also.at(-1) ?? last.text))) last.also.push(e.text); } else g.rows.push({ ...e, also: [] });
   }
   return (
     <main className="wide even">

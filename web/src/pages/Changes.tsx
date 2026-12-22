@@ -6,6 +6,7 @@ import { useWho } from "../ctx";
 import { useRead, useTitle } from "../ops";
 import { Icon } from "../ui";
 import { useState } from "react";
+import { GuardNav } from "./Safeguards";
 
 interface Need { id: string; name: string; state: "ok" | "open" | "failed" | "note"; text: string }
 export interface Change {
@@ -46,9 +47,9 @@ export function ChangeCheck({ c, brief }: { c: Change; brief?: boolean }) {
 
 export function ChangePage() {
   const { repo = "", sha = "" } = useParams(), r = useRead<{ changes: Change[] }>("change.show", { repo, sha }), who = useWho();
-  useTitle("Checks");
+  useTitle(r?.ok && r.changes[0] ? r.changes[0].title ?? `${repo} ${sha.slice(0, 7)}` : "Checks");
   if (!r) return <main className="wide"><Waiting /></main>;
   const c = r.ok ? r.changes[0] : undefined;
   if (!c) return <main className="wide"><Empty title="Nothing was reported for this revision"><p>Run <span className="mono">lattice-guard check</span> on it.</p></Empty></main>;
-  return <main className="wide"><nav className="crumbs"><Link to="/safeguards">Safeguards</Link><Icon name="alt-arrow-right" size="sm" /><Link to="/safeguards/changes">Changes</Link></nav><div className="phead"><h1>{c.title ?? `${c.repo} ${c.sha.slice(0, 7)}`}</h1><p><span className="mono">{c.repo} {c.sha.slice(0, 7)}</span> · {RISK[c.risk]} · by {who(c.by, "you")}{c.pr ? <> · <a className="lnk" href={c.pr.url} target="_blank" rel="noreferrer">{c.pr.ref}</a></> : null}{c.itemId ? <> · <Link className="lnk" to={`/a/${c.itemId}`}>Open the assignment</Link></> : null}</p></div><ChangeCheck c={c} /></main>;
+  return <main className="wide"><GuardNav /><div className="phead"><h1>{c.title ?? `${c.repo} ${c.sha.slice(0, 7)}`}</h1><p><span className="mono">{c.repo} {c.sha.slice(0, 7)}</span> · {RISK[c.risk]} · by {who(c.by, "you")}{c.pr ? <> · <a className="lnk" href={c.pr.url} target="_blank" rel="noreferrer">{c.pr.ref}</a></> : null}{c.itemId ? <> · <Link className="lnk" to={`/a/${c.itemId}`}>Open the assignment</Link></> : null}</p></div><ChangeCheck c={c} /></main>;
 }

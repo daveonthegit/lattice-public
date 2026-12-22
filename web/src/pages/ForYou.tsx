@@ -21,6 +21,7 @@ export interface Inbox {
 }
 
 export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean }) {
+  const { names } = useApp();
   const inbox = useSteady(useRead<Inbox>("inbox.list")), start = useRead("start.show");
   if (!inbox) return compact ? null : <div className="you"><h2>For you</h2><Waiting rows={3} label="Loading what needs you" /></div>;
   if (!inbox.ok) return null;
@@ -32,7 +33,7 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
   const start1 = todo ? <Link className="startline" to="/start"><span className="ring" style={{ ["--p" as string]: `${(100 * steps!.filter((s) => s.done).length) / steps!.length}%` }} /><span><b>First steps</b><span className="quiet">{compact ? `${steps!.filter((s) => s.done).length}/${steps!.length}` : `Next: ${todo.title.toLowerCase()}`}</span></span><Icon name="alt-arrow-right" size="sm" /></Link> : null;
   return (
     <div className={`you${compact ? " compact" : ""}`}>
-      <div className="yhead"><h2>For you{n ? <>{" "}<span className="n">{n}</span></> : null}</h2><span className="ylinks">{compact ? <a className="quiet lnk0" href="#work">Active work<Icon name="alt-arrow-down" size="sm" /></a> : null}<Link className="quiet lnk0" to="/asks?new=1">{compact ? "Ask" : "Ask a teammate"}</Link></span></div>
+      <div className="yhead"><h2>For you{n ? <>{" "}<span className="n">{n}</span></> : null}</h2><span className="ylinks">{compact ? <a className="quiet lnk0" href="#work">Active work<Icon name="alt-arrow-down" size="sm" /></a> : null}{Object.keys(names ?? {}).length > 1 ? <Link className="quiet lnk0" to="/asks?new=1">{compact ? "Ask" : "Ask a teammate"}</Link> : null}</span></div>
       {n === 0 ? <p className="calm" tabIndex={-1}><Icon name="check-circle" size="sm" />Nothing waits for you.</p> : null}
       <Cards one={!!compact} cards={[
         ...inbox.offers.map((o) => [o.id, o.title, <Offer key={o.id} o={o} now={inbox.at} />] as const),

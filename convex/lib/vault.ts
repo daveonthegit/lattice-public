@@ -110,15 +110,16 @@ export function sectionsOf(body: string): Section[] {
 }
 
 const isProse = (p: string) => !!p.trim() && !/^\s*\**(status|date|deciders?|owners?)\**\s*:/i.test(p) && !/^\s*(```|~~~|\||[-*+]\s|\d+[.)]\s|#|>|!\[|\[!|<)/.test(p);
-export function firstSentence(text: string, max = 240): string {
+/** `code` keeps names of files and functions marked, for a page that is drawn. */
+export function firstSentence(text: string, max = 240, code = false): string {
   const para = withoutCode(text).split(/\n\s*\n/).find(isProse);
   if (!para) return "";
-  const flat = plain(para);
+  const flat = plain(para, code);
   const m = /^.{20,}?[.!?](?=\s|$)/.exec(flat);
   return sanitizeOneLine(m ? m[0] : flat, max);
 }
-export const plain = (md: string) => sanitizeOneLine(
-  md.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[*_`]/g, "").replace(/^\s*[>#-]+\s*/gm, ""),
+export const plain = (md: string, code = false) => sanitizeOneLine(
+  md.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(code ? /(`[^`]*`)|[*_]/g : /[*_`]/g, code ? "$1" : "").replace(/^\s*[>#-]+\s*/gm, ""),
 );
 function withoutCode(text: string): string {
   let fenced = false;
@@ -136,7 +137,7 @@ export function atDepth(p: { lead: string; body: string; detail?: string; articl
   if (depth === "technical") return stripFront(p.body);
   const parts = sectionsOf(p.body).filter((s) => s.level <= (depth === "overview" ? 2 : 6)).map((s) => {
     // A diagram is part of the explanation, not code to skip.
-    const text = depth === "overview" ? firstSentence(s.text) : foldCode(s.text);
+    const text = depth === "overview" ? firstSentence(s.text, 240, true) : foldCode(s.text);
     return s.title ? (s.level === 1 ? `# ${s.title}` : `${"#".repeat(s.level)} ${s.title}`) + (text ? `\n\n${text}` : "") : text;
   });
   return parts.join("\n\n");

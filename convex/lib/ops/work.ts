@@ -144,9 +144,9 @@ export async function chooseNext(ctx: QueryCtx, c: Caller, w: World, f: { projec
     if (i.ownerLogin && !mineWaiting && !(silent && resume && i.state === "in_progress")) continue;
     if (i.state === "blocked") { passed.push({ item: i, why: i.blockedReason ?? "blocked" }); continue; }
     const deps = unmetDeps(i, w.byId);
-    if (deps.length) { passed.push({ item: i, why: `waits for ${deps.filter((d) => w.byId.has(d)).join(", ") || "other work"}` }); continue; }
+    if (deps.length) { passed.push({ item: i, why: `waits for ${deps.flatMap((d) => (w.byId.has(d) ? `“${w.byId.get(d)!.title}”` : [])).join(", ") || "other work"}` }); continue; }
     const twin = closeTo(i, w.stack.filter((o) => agentOf(o.ownerActor)))[0];
-    if (twin && !silent) { passed.push({ item: i, why: `looks like ${twin.item.itemId}, already under way` }); continue; }
+    if (twin && !silent) { passed.push({ item: i, why: `looks like “${twin.item.title}”, already under way` }); continue; }
     const files = w.files.filter((x) => x.itemId === i.itemId);
     if (i.repo && files.length) {
       const has = await whoHas(ctx, c.tenant, i.repo, files.map((x) => x.path), i.itemId);
@@ -555,7 +555,7 @@ export const WORK: Op[] = [
     },
   }),
   write({
-    name: "item.takeover", title: "Take it over", core: true, typed: ["id", "why"], args: { id: ID, why: opt(str("Reason, shown to the person who had it", 200)), branch: opt(str("Branch you will work on")), version: opt(num("Claim number you last saw; refused if it changed")) },
+    name: "item.takeover", title: "Take over", core: true, typed: ["id", "why"], args: { id: ID, why: opt(str("Reason, shown to the person who had it", 200)), branch: opt(str("Branch you will work on")), version: opt(num("Claim number you last saw; refused if it changed")) },
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;

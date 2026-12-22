@@ -108,6 +108,8 @@ export function Form({ op, args = {}, fields, submit, onDone, onCancel, danger, 
     const r = await act(op, { ...args, ...(map ? map(given) : given) });
     if (r.ok) onDone(r); else setErr({ text: r.say ?? "That did not work." });
   });
+  // Grey until everything needed is there. Pressing it then says what is missing.
+  const short = fields.some((f) => !f.optional && f.kind !== "check" && !v[f.name]?.trim());
   return (
     <form className="form" onSubmit={(e) => { e.preventDefault(); void send(); }} onKeyDown={(e) => { if (e.key === "Escape" && onCancel) { e.stopPropagation(); onCancel(); } if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}>
       {fields.map((f, n) => {
@@ -127,7 +129,7 @@ export function Form({ op, args = {}, fields, submit, onDone, onCancel, danger, 
         );
       })}
       {err && !err.name ? <p className="errline" role="alert">{err.text}</p> : null}
-      <div className="btnrow"><button type="submit" className={`btn ${danger ? "warnbtn" : "primary"}`} aria-disabled={busy}>{submit}</button>{onCancel ? <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button> : null}</div>
+      <div className="btnrow"><button type="submit" className={`btn ${short ? "short" : danger ? "warnbtn" : "primary"}`} aria-disabled={busy}>{submit}</button>{onCancel ? <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button> : null}</div>
     </form>
   );
 }

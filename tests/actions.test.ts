@@ -105,6 +105,7 @@ describe("taking work", () => {
     expect(got.id).toBe(free);
     expect(got.passed.map((p: any) => p.id)).toEqual([after, twin]);
     expect(got.passed[1].why).toContain("already under way");
+    for (const x of got.passed) expect(x.why).toMatch(/“.+”/); // named by title, never by an id
   });
 
   it("returns an agent to its own work instead of collecting more", async () => {

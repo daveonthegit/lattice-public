@@ -10,6 +10,10 @@ export interface AppCtx {
   openNew?: (defaults?: { title?: string; project?: string; milestone?: string; repo?: string }) => void;
   /** Login to the name people use. */
   names?: Record<string, string>;
+  /** Tells the bar above what this page is called. */
+  titled?: (title: string) => void;
+  /** Where the open assignment was opened, when that was not the list. */
+  from?: { to: string; name: string };
 }
 
 export const Ctx = createContext<AppCtx | null>(null);

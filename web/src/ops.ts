@@ -68,5 +68,6 @@ export function useBusy() {
 }
 
 export function useTitle(title?: string) {
-  useEffect(() => { if (title) document.title = `${title} · Lattice`; }, [title]);
+  const { titled } = useApp(), path = window.location.pathname;
+  useEffect(() => { if (title) { document.title = `${title} · Lattice`; titled?.(title); } }, [title, titled, path]);
 }

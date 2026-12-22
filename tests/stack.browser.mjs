@@ -141,7 +141,7 @@ try {
   for (const size of ["desktop", "phone"]) {
     await check("a press on the handle moves an assignment without a drag", size, "/", async ({ page, read }) => {
       const grip = page.locator(".grip").nth(3); await grip.waitFor(); const before = await titles(read);
-      await (size === "phone" ? grip.tap() : grip.click()); await page.getByRole("button", { name: "Move up", exact: true }).click();
+      await (size === "phone" ? grip.tap() : grip.click()); await page.getByRole("button", { name: /^Move up to #/ }).click();
       await until(async () => (await titles(read))[2] === before[3], "one place up");
     });
     await check("adding work points out what is already there, then goes to the end", size, "/", async ({ page, read }) => {
@@ -174,6 +174,7 @@ try {
       if (size === "desktop") assert.ok(toast.y + toast.height <= (await box(".bar")).y + (await box(".bar")).height, "the message covers nothing on the page");
       assert.match(await page.locator(".note-card", { hasText: "Start your agent" }).innerText(), /Until Sam’s gemini stops, leave gate\.ts to it/);
       assert.ok(toast.x >= 0 && toast.x + toast.width <= page.viewportSize().width, "the message fits");
+      assert.equal(await page.locator(".detail .note-card", { hasText: "gemini" }).count(), 1, "one card about the earlier agent");
     });
     await check("a takeover can be undone while the earlier agent has not stopped, and the focus stays in the assignment", size, (ids) => `/a/${ids.flash}`, async ({ page, read, seed }) => {
       await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click();
@@ -295,6 +296,43 @@ try {
       await page.getByRole("region", { name: "Answer" }).waitFor(); await page.keyboard.press("Escape"); await page.locator(".spanel").waitFor({ state: "detached" });
       await until(async () => ask.evaluate((e) => e === document.activeElement), "the focus on Ask");
       await page.locator(".barcta").click(); await page.getByRole("dialog").waitFor(); await page.keyboard.press("Escape"); await until(async () => page.locator(".barcta").evaluate((e) => e === document.activeElement), "the focus on New assignment");
+    });
+    await check("an assignment closes to the page it was opened from", size, "/projects/offline-reader", async ({ page, seed }) => {
+      const open = () => page.locator("#held-up").getByRole("link", { name: /Fetch new articles/ }).click();
+      await open(); await page.waitForURL(`**/a/${seed.ids.fetch}`); await button(page, "Back to Offline reader").click(); await page.waitForURL("**/projects/offline-reader");
+      await until(async () => page.evaluate((id) => document.activeElement?.getAttribute("href") === `/a/${id}`, seed.ids.fetch), "the focus on what was opened");
+      await open(); await page.locator(".detail .dtitle").waitFor(); await page.keyboard.press("Escape"); await page.waitForURL("**/projects/offline-reader");
+      // Opened from the list, it closes to the list.
+      await page.goto(base + "/"); await page.locator(`#i-${seed.ids.fetch}`).click(); await page.locator(".detail .dtitle").waitFor(); await page.keyboard.press("Escape"); await page.waitForURL(base + "/");
+    });
+    await check("the bar is the path to a page, and leads back up", size, "/projects/offline-reader", async ({ page }) => {
+      const bar = page.locator(".bar .crumb"); await bar.getByText("Offline reader").waitFor(); await bar.getByRole("link", { name: "Projects" }).click(); await page.waitForURL("**/projects");
+      await page.goto(base + "/people/jordan-demo"); await bar.getByText("Jordan").waitFor(); assert.match(await bar.innerText(), /People/);
+    });
+    await check("undoing a long move brings the row back into view and marks it", size, "/", async ({ page, read }) => {
+      const id = (await read("stack.list")).items[9].id, row = page.locator(`[data-id="${id}"]`); await row.locator(".grip").click(); await button(page, "Move to the top").click();
+      await until(async () => (await read("stack.list")).items[0].id === id, "it is first"); await page.waitForTimeout(1800); assert.equal(await page.locator(".justmoved").count(), 0); await page.evaluate(() => scrollTo(0, 0));
+      await page.locator(".toast").getByRole("button", { name: "Undo" }).click(); await page.locator(`.justmoved[data-id="${id}"]`).waitFor(); await page.waitForTimeout(200);
+      const at = await row.boundingBox(), say = await page.locator(".toast").boundingBox(), high = page.viewportSize().height;
+      assert.ok(at.y >= 0 && at.y + at.height <= (size === "phone" ? say.y : high), "the row is in view");
+    });
+    await check("taking power from a blocking safeguard says first that the way back is longer", size, "/safeguards", async ({ page, read }) => {
+      const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Dates are shown with showDate").level;
+      await page.getByRole("link", { name: /^Dates are shown/ }).first().click(); await button(page, "Only count…").click(); await page.getByText("There is no way straight back").waitFor(); assert.equal(await level(), "block");
+      await button(page, "Only count").click(); await until(async () => (await level()) === "observe", "it counts");
+      // Each step up is offered in its own row.
+      await button(page.locator(".ladder"), "Let it advise").click(); await until(async () => (await level()) === "advise", "it advises");
+    });
+    await check("a row says all that works, and does not repeat that it waits for you", size, "/", async ({ page, seed }) => {
+      const cut = page.locator(`[data-id="${seed.ids.pages}"] .did .cut`); await cut.waitFor(); assert.ok(await cut.evaluate((e) => e.scrollHeight <= e.clientHeight + 1), "the whole report is in sight");
+      const asked = page.locator(".srow", { hasText: "Waits for your answer" }); await asked.waitFor(); assert.equal(await asked.locator(".youtag").count(), 0);
+    });
+    await check("small links take a finger, and a proposed safeguard says what to do with it", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
+      const links = page.locator("section", { hasText: "Work it helps with" }).last().locator(".ilink"); await links.first().waitFor();
+      if (size === "phone") for (const a of await links.all()) assert.ok((await a.boundingBox()).height >= 40, "room for a finger");
+      await button(page, /^Overview/).click(); await page.locator("article code", { hasText: "src/store/articles.ts" }).first().waitFor();
+      await page.goto(base + "/safeguards"); const card = page.locator(".ycard.link", { hasText: "Pages never talk to the network" }); await card.getByText("Proposed").waitFor(); await card.getByText("See the evidence and decide").waitFor();
+      await page.goto(base + "/"); await page.locator(".grip").nth(3).click(); await button(page, "Move up to #3").waitFor(); await button(page, "Move down to #5").waitFor();
     });
     await check("letting a safeguard block shows first what that does", size, "/safeguards", async ({ page, read }) => {
       const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;

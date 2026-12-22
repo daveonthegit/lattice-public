@@ -13,12 +13,11 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/(a\/.+)?$/, "Now"],
   [/^\/activity/, "Activity"],
   [/^\/backlogs/, "Projects"],
-  [/^\/projects\/.+/, "Project"],
-  [/^\/projects/, "Projects"],
+    [/^\/projects/, "Projects"],
   [/^\/asks/, "Questions"],
   [/^\/i\//, "Reported work"],
-  [/^\/people\//, "Person"],
-  [/^\/repos\//, "Repository"],
+  [/^\/people\//, "People"],
+  [/^\/repos\//, "Repositories"],
   [/^\/unannounced/, "Unlinked branches"],
   [/^\/knowledge/, "Knowledge"],
   [/^\/(safeguards|changes)/, "Safeguards"],
@@ -28,6 +27,7 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/text/, "As text"],
   [/^\/signins/, "Your sign-ins"],
 ];
+const ROOTS: Record<string, string> = { Projects: "/projects", Knowledge: "/knowledge", Safeguards: "/safeguards" };
 
 export function Shell({
   session,
@@ -62,8 +62,6 @@ export function Shell({
     setToast({ text, at: Date.now(), act });
     hideToast(act ? 8000 : Math.max(5000, text.length * 70));
   }, [hideToast]);
-  // A message belongs to the page it was said on, or to the one the action opened.
-  useEffect(() => setToast((t) => (t && Date.now() - t.at > 1200 ? null : t)), [loc.pathname]);
   // On a phone the message lies over the page; writing needs that room.
   useEffect(() => {
     const on = (e: FocusEvent) => { if (matchMedia("(max-width: 760px)").matches && (e.target as Element).matches?.("textarea, input")) setToast(null); };
@@ -94,6 +92,18 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKey);
   }, [nav]);
 
+  // The page says its own name; the bar shows it as the end of the path.
+  const [named, setNamed] = useState<{ at: string; title: string }>();
+  const titled = useCallback((title: string) => setNamed({ at: window.location.pathname, title }), []);
+  const own = named?.at === loc.pathname ? named.title : undefined;
+  // An assignment closes to where it was opened.
+  const last = useRef({ path: loc.pathname, to: "", name: "" }), from = useRef<{ to: string; name: string }>();
+  const work = loc.pathname.startsWith("/a/");
+  if (!work) from.current = undefined;
+  else if (last.current.path !== "/" && !last.current.path.startsWith("/a/")) from.current = { to: last.current.to, name: last.current.name };
+  const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1] ?? "Lattice";
+  last.current = { path: loc.pathname, to: loc.pathname + loc.search, name: own ?? title };
+
   const cameFrom = useRef(loc.pathname);
   useLayoutEffect(() => {
     // On a wide screen an assignment opens beside the list, and the list stays where it is.
@@ -101,10 +111,9 @@ export function Shell({
     cameFrom.current = loc.pathname;
     if (!beside) window.scrollTo(0, 0);
     // A message belongs to the page it was about, unless the action itself led here.
-    setToast((t) => (t && Date.now() - t.at > 700 ? null : t));
+    setToast((t) => (t && Date.now() - t.at > 300 ? null : t));
   }, [loc.pathname]);
 
-  const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1] ?? "Lattice";
   const s = shell && shell.ok ? shell : null;
 
   const names = useMemo(() => Object.fromEntries((s?.people ?? []).map((p) => [p.login, p.name])), [s?.people]);
@@ -119,7 +128,7 @@ export function Shell({
   };
 
   return (
-    <Ctx.Provider value={{ session, org, viewer, toast, openNew, names }}>
+    <Ctx.Provider value={{ session, org, viewer, toast, openNew, names, titled, from: from.current }}>
       <a className="skip" href="#content" onClick={(e) => { e.preventDefault(); const m = document.querySelector<HTMLElement>("main"); m?.setAttribute("tabindex", "-1"); m?.focus(); }}>Skip to the page</a>
       <div className="shell">
         <aside className="side" aria-label="Sidebar">
@@ -145,7 +154,7 @@ export function Shell({
               <div className="lbl">Projects</div>
               {s.projects.map((p) => (
                 <NavLink key={p.projectId} className="it" to={`/projects/${p.projectId}`}>
-                  <Icon name="checklist-minimalistic" size="sm" />{p.name}<span className="n" title={`${p.open} open`} aria-label={`${p.open} open`}>{p.open}</span>
+                  <Icon name="checklist-minimalistic" size="sm" />{p.name}<span className="n">{p.open} open</span>
                 </NavLink>
               ))}
             </>
@@ -157,7 +166,7 @@ export function Shell({
         </aside>
         <div className="mainwrap">
           <header className="bar">
-            <span className="crumb"><span className="m-only"><Mark /></span><b>{title}</b></span>
+            <span className="crumb"><span className="m-only"><Mark /></span>{own && own !== title && loc.pathname !== "/" && !work ? <><span className="up">{ROOTS[title] ? <Link to={ROOTS[title]!}>{title}</Link> : title}</span><span aria-hidden="true">/</span><b>{own}</b></> : <b>{title}</b>}</span>
             <span className="spacer" />
             <button className="btn ghost icon m-only" aria-label="Search or jump to" onClick={() => setPalette(true)}><Icon name="magnifer" /></button>
             <button className="btn barcta" onClick={() => setFresh({})}>
@@ -214,7 +223,7 @@ function Account({ viewer, name, onSignOut }: { viewer: string; name: string; on
         <NavLink to="/signins"><Icon name="code-square" size="sm" />Your sign-ins</NavLink>
         <button onClick={onSignOut}><Icon name="logout-2" size="sm" />Sign out</button>
       </nav> : null}
-      <button className="acct" aria-expanded={open} aria-label={`Your account, ${name}`} onClick={() => setOpen((o) => !o)}><span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span><span className="who">{name}</span><Icon name="settings-minimalistic" size="sm" /></button>
+      <button className="acct" aria-expanded={open} aria-label={`Your account, ${name}`} onClick={() => setOpen((o) => !o)}><span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span><span className="who">{name}</span><Icon name="alt-arrow-down" size="sm" /></button>
     </div>
   );
 }

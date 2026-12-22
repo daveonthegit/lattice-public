@@ -61,7 +61,7 @@ function Reader({ id }: { id: string }) {
             <h1>{p.title}</h1>
             <p className="rmeta"><span>{kindName(p.kind)}</span>{p.repo ? <span className="mono">{p.repo}</span> : null}<span>{minutes} min</span><Trust p={p} always /></p>
             <div className="rtools">
-              <div className="filters" role="group" aria-label="How deep">{r.depths.map((d) => <button key={d.depth} aria-pressed={depth === d.depth} onClick={() => choose(d.depth)}>{DEPTH[d.depth]}<span className="quiet">{d.minutes} min</span></button>)}</div>
+              <div className="filters" role="group" aria-label="How deep">{r.depths.map((d) => <button key={d.depth} aria-pressed={depth === d.depth} onClick={() => choose(d.depth)}>{DEPTH[d.depth]}<span className="quiet">{d.minutes} min{d.depth === "technical" ? ", with code" : ""}</span></button>)}</div>
               <button className="btn ghost keep asktop" aria-label="Ask about this page" onClick={() => setPanel({ kind: "ask", at: { quote: "", section: section ?? "", x: 0, y: 0, below: false } })}><Icon name="chat-round-line" size="sm" />Ask</button>
               <button className="btn ghost keep" aria-label="Keep for later" aria-pressed={r.me.bookmarked} onClick={() => void act("know.bookmark", { page: id, off: r.me.bookmarked || undefined }, { quiet: true })}><Icon name="bookmark" size="sm" /><span>{r.me.bookmarked ? "Kept" : "Keep"}</span></button>
             </div>

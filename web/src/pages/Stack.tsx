@@ -15,14 +15,25 @@ interface Stack { at: number; items: ItemView[]; counts: Record<Filter, number>;
 const FILTERS: Array<[Filter, string]> = [["all", "All"], ["mine", "Yours"], ["person", "Needs a person"], ["free", "Free"]];
 
 export function StackPage() {
-  const { id } = useParams(), { viewer, openNew } = useApp(), nav = useNavigate(), narrow = useAlone();
+  const { id } = useParams(), { viewer, openNew, from } = useApp(), nav = useNavigate(), narrow = useAlone();
   const [params, setParams] = useSearchParams(), filter = (FILTERS.find(([k]) => k === params.get("show"))?.[0] ?? "all") as Filter;
   const data = useRead<Stack>("stack.list"), stack = useSteady(data);
   useTitle(id ? undefined : "Now");
   const close = useCallback(() => {
+    if (from) {
+      nav(from.to);
+      // The page may still be loading its rows.
+      const find = (n: number) => {
+        const row = document.querySelector<HTMLElement>(`main a[href="/a/${id}"]`);
+        if ((document.activeElement ?? document.body) !== document.body) return;
+        if (row) { row.focus({ preventScroll: true }); row.scrollIntoView({ block: "center" }); } else if (n) setTimeout(() => find(n - 1), 50);
+      };
+      setTimeout(() => find(30), 50);
+      return;
+    }
     nav({ pathname: "/", search: params.toString() });
     requestAnimationFrame(() => document.getElementById(`i-${id}`)?.focus({ preventScroll: true }));
-  }, [nav, params, id]);
+  }, [nav, params, id, from]);
   useEffect(() => {
     if (!id) return;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) close(); };
@@ -73,6 +84,20 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
   const [order, setOrder] = useState<string[] | null>(null), [moved, setMoved] = useState<string | null>(null), listed = !!openId && stack.items.some((i) => i.id === openId);
   useEffect(() => { if (!moved) return; const t = setTimeout(() => setMoved(null), 1600); return () => clearTimeout(t); }, [moved]);
   useEffect(() => setMoved(null), [openId]);
+  // After Undo the row is far from where it was looked for, so the list shows it.
+  const last = useRef<{ id: string; from: number; left: boolean } | null>(null);
+  useEffect(() => {
+    const m = last.current;
+    if (!m) return;
+    const back = stack.items[m.from - 1]?.id === m.id;
+    if (!back) m.left = true;
+    else if (m.left) {
+      last.current = null;
+      const row = document.getElementById(`i-${m.id}`), at = row?.getBoundingClientRect();
+      if (at && (at.top < 70 || at.bottom > innerHeight - 140)) row!.scrollIntoView({ block: "center" });
+      setMoved(null); requestAnimationFrame(() => setMoved(m.id));
+    }
+  }, [stack.items]);
   // The open assignment is in sight in the list as well, also right after it was added.
   useEffect(() => { if (listed) document.getElementById(`i-${openId}`)?.scrollIntoView({ block: "nearest" }); }, [listed, openId]);
   const items = useMemo(() => {
@@ -88,6 +113,7 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
     ids.splice(at, 0, ids.splice(from, 1)[0]!);
     setOrder(ids);
     setMoved(id);
+    last.current = { id, from: from + 1, left: false };
     await act("item.move", { id, to: at + 1 }, { undo: { op: "item.move", args: { id, to: from + 1 } } });
     setOrder(null);
   }, [act, items]);
@@ -124,7 +150,7 @@ function Row({ i, now, open, moved, viewer, place, total, onGrab, onMove }: { i:
           <Notes i={i} />
         </span>
         <span className="c2">
-          <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}</span>
+          <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you && i.next.kind !== "ask" ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}</span>
           <span className="did">{i.progress ? <><span className="quiet">Works</span><span className="cut" title={i.progress.text}>{i.progress.text}</span></> : <span className="quiet added">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
         </span>
         <span className="c3">
@@ -151,8 +177,8 @@ function MoveMenu({ place, total, title, onMove, onClose, grip }: { place: numbe
   return (
     <div ref={box} className="menu movemenu" role="group" aria-label={`Move ${title}`}>
       <p>Now #{place} of {total}</p>
-      <button disabled={place === 1} onClick={() => go(place - 1)}>Move up</button>
-      <button disabled={place === total} onClick={() => go(place + 1)}>Move down</button>
+      <button disabled={place === 1} onClick={() => go(place - 1)}>Move up{place > 1 ? ` to #${place - 1}` : ""}</button>
+      <button disabled={place === total} onClick={() => go(place + 1)}>Move down{place < total ? ` to #${place + 1}` : ""}</button>
       {place > 2 ? <button onClick={() => go(1)}>Move to the top</button> : null}
       <form onSubmit={(e) => { e.preventDefault(); const n = Math.round(Number(to)); if (n >= 1 && n <= total) go(n); }}><label>Move to <input className="field" type="number" inputMode="numeric" min={1} max={total} value={to} onChange={(e) => setTo(e.target.value)} /></label><button className="btn">Move</button></form>
     </div>
