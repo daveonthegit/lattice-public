@@ -74,10 +74,15 @@ async function startFor(ctx: QueryCtx, c: Caller, pages: Page[], reads: Map<stri
     .map(({ i, reading }) => ({ item: toView(w, i, c.now), minutes: reading.reduce((n, r) => n + r.page.minutes, 0), reading: reading.map((r) => pageRef(r.page)) }));
   const agent = tokens.some((t) => t.tenant === c.tenant && t.revokedAt === undefined);
   const everDone = w.items.some((i) => i.state === "done" && i.completedBy?.startsWith(`${c.login}/`));
+  // The first person in a new organization has nothing to read and nothing to take yet.
+  const connected = (await sourcesOf(ctx, c.tenant)).some((s) => s.state !== "disconnected"), empty = !w.items.length;
+  const agentStep = { key: "agent", title: "Connect your agent", done: agent, detail: "It gets the same pages you read" };
   const steps = [
+    ...(connected ? [] : [{ key: "repo", title: "Connect a repository", done: false, detail: "Its documents, decisions and commands become pages for people and agents" }, agentStep]),
+    ...(empty ? [{ key: "add", title: "Add the first assignment", done: false, detail: "One line that says what should exist when it is done" }] : []),
     { key: "role", title: "Say what you do", done: !!role },
-    { key: "read", title: path.length ? `Read ${path.length} short ${path.length === 1 ? "page" : "pages"}` : "Read the basics", done: path.length > 0 && finished === path.length, detail: path.length ? `${finished} of ${path.length} read · ${path.filter((p) => !reads.get(p.page.pageId)?.finishedAt).reduce((n, p) => n + p.page.minutes, 0)} min left` : "" },
-    { key: "agent", title: "Connect your agent", done: agent, detail: "It gets the same pages you read" },
+    { key: "read", title: path.length ? `Read ${path.length} short ${path.length === 1 ? "page" : "pages"}` : "Read the basics", done: path.length > 0 && finished === path.length, detail: path.length ? `${finished} of ${path.length} read · ${path.filter((p) => !reads.get(p.page.pageId)?.finishedAt).reduce((n, p) => n + p.page.minutes, 0)} min left` : connected ? "" : "Pages appear once a repository is connected" },
+    ...(connected ? [agentStep] : []),
     { key: "task", title: "Take a first assignment", done: mine.length > 0 || everDone, detail: mine[0]?.title },
     { key: "finish", title: "Finish it with your agent", done: everDone },
   ];

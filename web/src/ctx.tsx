@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useCallback, useContext } from "react";
 
 export interface AppCtx {
   session: string;
@@ -6,7 +6,6 @@ export interface AppCtx {
   viewer: string;
   /** Says what happened. `act` adds one button, such as Undo. */
   toast: (msg: string, act?: { label: string; run: () => void }) => void;
-  openPost: (defaults?: { repo?: string; what?: string; branch?: string }) => void;
   /** Opens the form for a new assignment. */
   openNew?: (defaults?: { title?: string; project?: string; milestone?: string; repo?: string }) => void;
   /** Login to the name people use. */
@@ -39,4 +38,22 @@ export function useWhose() {
     const l = login?.split("/")[0];
     return l === viewer ? (small ? "your" : "Your") : `${who(l, false) || "Someone"}’s`;
   };
+}
+
+/** One line of a record, read on after a name: “Sam took over”, “Sam’s codex: Tables exist”. */
+export const told = (e: { text: string; said?: boolean }) => (e.said ? `: ${e.text}` : ` ${e.text.slice(0, 1).toLowerCase()}${e.text.slice(1)}`);
+
+/** Replies and records name people by login. On the page they have the names people use. */
+export function useNamed() {
+  const { names, viewer } = useApp();
+  return useCallback((text: string): string => {
+    const all = Object.keys(names ?? {}).sort((a, b) => b.length - a.length);
+    if (!all.length) return text;
+    const is = new RegExp(`(^|[\\s(“"])(${all.map((l) => l.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?=$|[\\s,.:;)”"’'?!])(’s)?`, "g");
+    return text.replace(is, (_m, before: string, l: string, s: string | undefined, at: number) => {
+      const start = at + before.length === 0 || /[.“"]\s*$/.test(text.slice(0, at + before.length));
+      if (l === viewer) return `${before}${start ? "You" : "you"}${s ? "r" : ""}`;
+      return `${before}${upper(names![l] ?? l)}${s ?? ""}`;
+    }).replace(/\b(You|you) (has|is|was)\b/g, (_m, y: string, v: string) => `${y} ${{ has: "have", is: "are", was: "were" }[v]}`);
+  }, [names, viewer]);
 }

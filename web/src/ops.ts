@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
-import { useApp } from "./ctx";
+import { useApp, useNamed } from "./ctx";
 
 export type Reply = Record<string, any> & { ok: boolean; say?: string; error?: string };
 type Args = Record<string, unknown>;
@@ -24,19 +24,27 @@ export function useSteady<T>(value: T | undefined): T | undefined {
 const newKey = () => (typeof globalThis.crypto?.randomUUID === "function" ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
 const clean = (a: Args) => Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== ""));
 
+/** The first sentences that fit on a line or two. The page itself shows the rest. */
+export function brief(say: string, max = 110): string {
+  const parts = say.match(/[^.!?]*(?:“[^”]*”[^.!?“]*)*[.!?]+\s*|.+$/g) ?? [say];
+  let out = parts[0]!;
+  for (const p of parts.slice(1)) { if ((out + p).trim().length > max) break; out += p; }
+  return out.trim();
+}
+
 /** Runs an action and says what happened. A refusal comes back as a reply, never as an exception. */
 export function useAct() {
-  const { session, toast } = useApp();
+  const { session, toast } = useApp(), named = useNamed();
   const send = useMutation(api.ops.act);
   return useCallback(async (op: string, args: Args = {}, how: { quiet?: boolean; undo?: { op: string; args: Args } } = {}): Promise<Reply> => {
     let r: Reply;
     try { r = (await send({ session, op, args: clean(args), key: newKey() })) as Reply; } catch (e) {
       r = e instanceof ConvexError ? ((typeof e.data === "string" ? JSON.parse(e.data) : e.data) as Reply) : { ok: false, error: "offline", say: "Lattice did not answer. Look again before you retry." };
     }
-    if (!r.ok) toast(r.say ?? "That did not work.");
-    else if (!how.quiet && r.say) toast(r.say, how.undo && { label: "Undo", run: () => void send({ session, ...how.undo!, key: newKey() }).then((x) => toast((x as Reply).say ?? "Undone"), () => toast("Could not undo that.")) });
+    if (!r.ok) toast(named(r.say ?? "That did not work."));
+    else if (!how.quiet && r.say) toast(brief(named(r.say)), how.undo && { label: "Undo", run: () => void send({ session, ...how.undo!, key: newKey() }).then((x) => toast(brief(named((x as Reply).say ?? "Undone"))), () => toast("Could not undo that.")) });
     return r;
-  }, [send, session, toast]);
+  }, [send, session, toast, named]);
 }
 
 /** One thing at a time: a second press while the first is on its way does nothing. */

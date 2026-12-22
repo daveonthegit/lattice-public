@@ -635,6 +635,12 @@ check "everything else is fenced as data" "$([[ "$out" == *"[lattice data"*'"to"
 check "a repeated flag makes a list" "$(jqlast '.body.args.paths==["src/a.ts","src/b c.ts"]' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" item join w7k2p --leave >/dev/null
 check "a yes/no flag needs no value" "$(jqlast '.body.args=={id:"w7k2p",leave:true}' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" ask answer a12x done "The furthest page" >/dev/null
+check "ask answer is the shared action, not a question to someone called answer" "$(jqlast '.path=="/api/act" and .body.op=="ask.answer" and .body.args=={ask:"a12x",answer:"done",text:"The furthest page"}' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" ask list --closed >/dev/null
+check "ask list reads questions" "$(jqlast '.path=="/api/read" and .body.op=="ask.list" and .body.args=={closed:true}' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" ask @answer "Are you there?" >/dev/null
+check "ask @answer still reaches a person with that login" "$(jqlast '.path=="/api/asks" and .body.to=="answer"' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" next >/dev/null
 check "next asks for this repository" "$(jqlast '.body.op=="item.next" and .body.args.repo=="api-server"' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" stack list mine >/dev/null

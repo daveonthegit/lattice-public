@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { internal } from "../convex/_generated/api";
 import { atDepth, codeRefs, HELD_LINE, holdSecrets, mayRead, pageFrom, passagesFor, sectionsOf } from "../convex/lib/vault";
 import { fakeGithub, withApp, withoutApp } from "./fakeGithub";
-import { team } from "./team";
+import { createTestBackend } from "./helpers";
+import { person, team } from "./team";
 
 const README = "# Reader app\n\nReads articles on a phone, even with no signal. It talks to `sync-service`.\n\n## Set up\n\nYou need Node 20.\n\n```sh\nnpm install\nnpm run dev\n```\n";
 const OFFLINE = "# How offline reading works\n\nArticles are stored in a table in `src/db.ts` before they are shown. The reader never waits for the network.\n\n## Why a table\n\nA table can be searched while the phone is offline, which files could not do quickly.\n";
@@ -249,6 +250,13 @@ describe("connected repositories", () => {
     for (const p of start.path) await alex.act("know.progress", { page: p.id, progress: 1 });
     await alexAgent.act("item.start", { id }); await alexAgent.act("item.done", { id, summary: "Shown" });
     expect((await alex.read("start.show")).complete).toBe(true);
+  });
+
+  it("tells the first person in an empty organization what to do first", async () => {
+    const t = createTestBackend(), alex = await person(t, "alex-demo"), steps = async () => (await alex.read("start.show")).steps.filter((s: any) => !s.done).map((s: any) => s.key);
+    expect(await steps()).toEqual(["repo", "agent", "add", "role", "read", "task", "finish"]);
+    await alex.act("project.add", { id: "reader", name: "Reader" }); await alex.act("item.add", { project: "reader", title: "Store articles" });
+    expect(await steps()).toEqual(["repo", "agent", "role", "read", "task", "finish"]);
   });
 
   it("remembers reading, bookmarks and notes, and keeps private notes private", async () => {

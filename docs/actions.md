@@ -34,9 +34,22 @@ The responsible person is a contact, not a lock.
 
 What still stops: an assignment that waits for another, a safeguard set to block, and a decision only a person may make.
 
+## Questions and the team
+
+```bash
+lattice ask send sam "Should the margin be fixed or follow the text size?" --item w7k2p
+lattice ask list                  # open; --closed shows the answers of the last 14 days
+lattice ask answer a12x done "It follows the text size"
+lattice people show sam           # what one person has, helps with and finished
+lattice repo show reader-app      # work, files being changed and branches of one repository
+lattice log list --login sam      # what was reported in the last 7 days
+```
+
+A question that yes or no cannot answer takes `done` and the answer in words. To ask a person whose login is `answer`, `send` or `list`, write `lattice ask @answer "…"`.
+
 ## What a person decides
 
-Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run.
+Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
 
 Nothing in Lattice merges, deploys or deletes code, whoever asks.
 

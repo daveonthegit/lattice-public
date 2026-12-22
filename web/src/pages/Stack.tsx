@@ -2,7 +2,7 @@
 // this person or the assignment they opened.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { Agent, Empty, Face, file, Stage, Waiting, type ItemView } from "../bits";
+import { Agent, ago, Empty, Face, file, Stage, Waiting, type ItemView } from "../bits";
 import { useApp, useWho } from "../ctx";
 import { age } from "../format";
 import { useAct, useRead, useSteady, useTitle } from "../ops";
@@ -30,22 +30,23 @@ export function StackPage() {
     return () => window.removeEventListener("keydown", key);
   }, [id, close]);
 
+  const empty = stack?.ok && stack.counts.all === 0 && stack.done.length === 0;
   return (
     <main className={`two${id ? " has-open" : ""}`}>
       <div className="listside">
         <div className="phone-you"><ForYou compact /></div>
         <div className="lhead"><h1>Active work</h1>
-          <div className="filters" role="group" aria-label="Show">
+          {empty ? null : <div className="filters" role="group" aria-label="Show">
             {FILTERS.map(([k, name]) => <button key={k} aria-pressed={filter === k} onClick={() => setParams((p) => { if (k === "all") p.delete("show"); else p.set("show", k); return p; }, { replace: true })}>{name}<span>{stack?.ok ? stack.counts[k] : ""}</span></button>)}
-          </div>
+          </div>}
         </div>
         <p className="lsub">{filter === "all" ? "One order for the whole team. Agents take work from the top." : filter === "mine" ? "What you are responsible for." : filter === "person" ? "An agent cannot move these on alone." : "Nobody has these yet. Any agent can take one."}</p>
         {!stack ? <Waiting rows={7} label="Loading assignments" /> : !stack.ok ? <Empty title="The list could not be shown"><p>{stack.say}</p></Empty>
-          : stack.counts.all === 0 && stack.done.length === 0 ? <FirstRun />
+          : empty ? <FirstRun />
           : <List stack={stack} filter={filter} openId={id} viewer={viewer} />}
         {stack?.ok && stack.counts.all > 0 ? <button className="addrow" onClick={() => openNew?.()}><Icon name="plus" size="sm" />Add an assignment</button> : null}
         {stack?.ok && stack.done.length > 0 && filter === "all" ? <Done items={stack.done} now={stack.at} /> : null}
-        {stack?.ok ? <p className="lfoot">{stack.lastHeardAt ? `Last report ${age(stack.lastHeardAt, stack.at)} ago. ` : ""}Lattice knows what agents and GitHub report. No report does not mean nothing is happening. <Link className="lnk" to="/activity">All activity</Link></p> : null}
+        {stack?.ok ? <p className="lfoot">{stack.lastHeardAt ? `Last report ${ago(stack.lastHeardAt, stack.at)}. ` : ""}Lattice knows what agents and GitHub report. No report does not mean nothing is happening. <Link className="lnk" to="/activity">Activity</Link></p> : null}
       </div>
       <aside className="panelside" aria-label={id ? "Assignment" : "For you"}>
         {id ? <Assignment key={id} id={id} onClose={close} total={stack?.ok ? stack.counts.all : 0} items={stack?.ok ? stack.items : []} /> : <ForYou />}
@@ -171,7 +172,7 @@ function Notes({ i, now }: { i: ItemView; now: number }) {
   if (i.holdingUp.length) out.push(["routing-2", <>{i.holdingUp.map((r) => `#${r.n}`).join(", ")} {i.holdingUp.length === 1 ? "starts" : "start"} when this is done</>, ""]);
   if (i.moved && now - i.moved.at < 86_400_000) out.push(["sort-vertical", <>{who(i.moved.by)} moved it from #{i.moved.from} · {age(i.moved.at, now)}</>, ""]);
   if (!out.length) return null;
-  return <span className="notes">{out.slice(0, 2).map(([icon, text, tone], n) => <span key={n} className={`rnote ${tone}`}><Icon name={icon} size="sm" /><span>{text}</span></span>)}</span>;
+  return <span className="notes">{out.slice(0, 1).map(([icon, text, tone], n) => <span key={n} className={`rnote ${tone}`}><Icon name={icon} size="sm" /><span>{text}</span></span>)}</span>;
 }
 
 function Done({ items, now }: { items: ItemView[]; now: number }) {

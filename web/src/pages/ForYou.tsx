@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ago, count, Do, Empty, Face, Fold, Waiting } from "../bits";
 import { WordsAnswer, yesOrNo } from "../Answer";
-import { useApp, useWho, useWhose } from "../ctx";
+import { useApp, useNamed, useWho, useWhose } from "../ctx";
 import { useAct, useBusy, useRead, useSteady } from "../ops";
 import { Icon } from "../ui";
 
@@ -49,7 +49,7 @@ function Cards({ cards, one }: { cards: Array<readonly [string, string, ReactNod
   const [picked, pick] = useState<string>();
   const open = cards.some(([id]) => id === picked) ? picked : cards[0]?.[0];
   if (!cards.length) return null;
-  return <div className="cards">{cards.map(([id, text, card]) => <div key={id} className={`cwrap${id === open ? " on" : ""}${one && id !== open ? " shut" : ""}`}>{card}{one && id !== open ? <button className="cover" aria-label={`Show: ${text}`} onClick={() => pick(id)} /> : null}</div>)}</div>;
+  return <div className="cards">{cards.map(([id, text, card]) => <div key={id} className={`cwrap${id === open ? " on" : ""}${one && id !== open ? " shut" : ""}`}>{card}{one && id !== open ? <Icon name="alt-arrow-down" size="sm" /> : null}{one && id !== open ? <button className="cover" aria-label={`Show: ${text}`} onClick={() => pick(id)} /> : null}</div>)}</div>;
 }
 
 function Head({ by, verb, at, now }: { by: string; verb: string; at: number; now: number }) {
@@ -76,11 +76,11 @@ function Ask({ a, now }: { a: Inbox["asks"][number]; now: number }) {
 }
 
 function Request({ r, now }: { r: Inbox["requests"][number]; now: number }) {
-  const act = useAct(), [busy, run] = useBusy(), [cannot, setCannot] = useState(false), [note, setNote] = useState("");
+  const act = useAct(), named = useNamed(), [busy, run] = useBusy(), [cannot, setCannot] = useState(false), [note, setNote] = useState("");
   return (
     <article className="ycard">
       <Head by={r.from} verb={r.late ? "still needs this" : "needs this from you"} at={r.at} now={now} />
-      <p className="ctext">{r.text}</p><About a={r.about} />
+      <p className="ctext">{named(r.text)}</p><About a={r.about} />
       {cannot ? <div className="own"><label htmlFor={`c-${r.id}`}>Why not? They then choose another way.</label><input id={`c-${r.id}`} className="field" autoFocus maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} />
         <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => void run(() => act("request.answer", { request: r.id, answer: "cannot", note }))}>Send</button><button className="btn ghost" onClick={() => setCannot(false)}>Cancel</button></div></div>
         : <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => void run(() => act("request.answer", { request: r.id, answer: "done" }))}>Done</button><button className="btn" onClick={() => setCannot(true)}>I can’t</button></div>}
@@ -112,7 +112,7 @@ function Branches() {
 }
 
 function News({ inbox, compact }: { inbox: Inbox; compact?: boolean }) {
-  const act = useAct(), [all, setAll] = useState(false);
+  const act = useAct(), named = useNamed(), [all, setAll] = useState(false);
   // What already has a card above is not news as well.
   const news = inbox.notices.filter((n) => !["approval", "exception", "ask", "request", "offer"].includes(n.kind));
   const fresh = news.filter((n) => !n.read), list = all ? news : fresh.slice(0, 5);
@@ -122,7 +122,7 @@ function News({ inbox, compact }: { inbox: Inbox; compact?: boolean }) {
     <section className="news">
       <div className="yhead"><h3>What changed{fresh.length ? <span className="n">{fresh.length}</span> : null}</h3>{fresh.length ? <button className="quiet lnk0" onClick={() => void act("inbox.seen", {}, { quiet: true })}>Mark as read</button> : null}</div>
       {!fresh.length && !all ? <p className="calm">You are up to date.</p> : null}
-      <ul>{list.map((n) => { const to = n.itemId ? `/a/${n.itemId}` : n.link; const body = <><span className={`ndot${n.read ? " read" : ""}`} aria-hidden="true" /><span>{n.text}</span><time>{ago(n.at, inbox.at).replace(" ago", "")}</time></>; return <li key={n.id}>{to ? <Link to={to} onClick={() => void act("inbox.seen", { ids: [n.id] }, { quiet: true })}>{body}</Link> : <div>{body}</div>}</li>; })}</ul>
+      <ul>{list.map((n) => { const to = n.itemId ? `/a/${n.itemId}` : n.link; const body = <><span className={`ndot${n.read ? " read" : ""}`} aria-hidden="true" /><span>{named(n.text)}</span><time>{ago(n.at, inbox.at).replace(" ago", "")}</time></>; return <li key={n.id}>{to ? <Link to={to} onClick={() => void act("inbox.seen", { ids: [n.id] }, { quiet: true })}>{body}</Link> : <div>{body}</div>}</li>; })}</ul>
       {!all && news.length > list.length ? <button className="more" onClick={() => setAll(true)}>{fresh.length > list.length ? `${fresh.length - list.length} more` : "Earlier"}</button> : null}
     </section>
   );

@@ -207,7 +207,7 @@ export const WORK: Op[] = [
       ]);
       const history = events.filter((e) => e.payloadJson.includes(`"${item.itemId}"`)).slice(0, 40).map((e) => {
         const p = JSON.parse(e.payloadJson) as Record<string, any>;
-        return { at: e.at, by: e.actor, text: storyOf(e.type, p) };
+        return { at: e.at, by: e.actor, text: storyOf(e.type, p), ...(p.op === "item.report" ? { said: true } : {}) };
       }).filter((e) => e.text);
       const prs = [...w.prs.values()].filter((p) => p.itemId === item.itemId || item.linkedPrUrls.includes(p.url));
       return {
@@ -297,7 +297,9 @@ export const WORK: Op[] = [
       if (bad(item)) return item;
       const { from, to } = await placeInStack(ctx, c, item.itemId, a.to);
       if (from === to) return { ok: true, id: item.itemId, from, to, say: `“${item.title}” is already #${to}.` };
-      await ctx.db.patch(item._id, { movedBy: c.actor, movedAt: c.now, movedFrom: from });
+      // Putting something back where it just was leaves no trace on the list; the history keeps both.
+      const back = item.movedBy === c.actor && item.movedFrom === to && c.now - (item.movedAt ?? 0) < 10 * 60_000;
+      await ctx.db.patch(item._id, back ? { movedBy: undefined, movedAt: undefined, movedFrom: undefined } : { movedBy: c.actor, movedAt: c.now, movedFrom: from });
       await notify(ctx, c, item.ownerLogin, { kind: "moved", itemId: item.itemId, text: `${c.login} moved “${item.title}” from #${from} to #${to}${a.why ? `: ${a.why}` : ""}.` });
       await record(ctx, c, "item.move", { itemId: item.itemId, from, to, why: a.why });
       return { ok: true, id: item.itemId, from, to, say: `Moved “${item.title}” from #${from} to #${to}.` };

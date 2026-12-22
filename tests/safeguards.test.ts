@@ -68,6 +68,16 @@ describe("what a safeguard may do", () => {
     expect((await h.alex.read("guard.show", { guard: id })).guard.level).toBe("proposed");
   });
 
+  it("closes an agent's request once a person has done the same thing directly", async () => {
+    const h = await setup(), id = await proposed(h), waiting = async () => (await h.alex.read("inbox.list")).approvals.length;
+    await h.alexAgent.act("guard.level", { guard: id, level: "observe" });
+    await h.alex.act("guard.set", { repo: REPO, check: "bounds", level: "advise" });
+    expect(await waiting()).toBe(1);
+    expect(await h.alex.act("guard.level", { guard: id, level: "observe" })).toMatchObject({ ok: true });
+    expect(await waiting()).toBe(0);
+    expect((await h.alexAgent.act("inbox.hear")).news.map((n: any) => n.text).join()).toContain("alex-demo agreed: Should “Dates go through showDate” start counting");
+  });
+
   it("lets only someone who maintains the repository decide", async () => {
     const h = await setup(), id = await proposed(h);
     expect(await h.jordan.act("guard.level", { guard: id, level: "observe" })).toMatchObject({ ok: false, error: "not_allowed" });

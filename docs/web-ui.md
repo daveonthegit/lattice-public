@@ -44,14 +44,14 @@ One ranked list is the centre. Everything else explains it or changes it.
 - **An assignment** (`/a/:id`) opens beside the list: goal, stage, files and who shares them, what to read first, safeguards, checks of the newest commit, and its history. The buttons are the same actions agents have: take it, offer it, release it, split it, fold it into another, take it over.
 - **Projects** (`/projects`, `/projects/:id`): the goal, who it is for, milestones in order with progress counted from finished assignments, what holds the next one up, and evidence for each one reached. `/projects/:id/manage` keeps the detailed editor with vision, backlog, participation and portable import and export. `/backlogs` lists all backlogs.
 - **Knowledge** (`/knowledge`): continue reading, reading for your work with its time, what changed, and one search field that also answers questions. A page has a contents list, three depths, diagrams, bookmarks, notes, and *Ask about this* on selected words. **Map** shows how repositories fit together, **Sources** what is connected and how fresh it is. The organization's own folder is at `/knowledge/guides`. See [knowledge.md](knowledge.md).
-- **First steps** (`/start`): for someone new, from choosing a role to a first assignment with an agent that got the same pages.
+- **First steps** (`/start`): for someone new, from choosing a role to a first assignment with an agent that got the same pages. In an empty organization it starts with connecting a repository and adding the first assignment.
 - **Safeguards** (`/safeguards`): corrections that keep coming back, each safeguard with its evidence and what it may do, the profile of every repository, results, and checks and reviews of each change. See [safeguards.md](safeguards.md).
 - **What happens by itself** (`/automations`): each automatic step, with its switch.
-- **Asks** (`/asks`), **Coverage** (`/unannounced`), **Activity** (`/activity`, live intents and landings), people, repositories and **Your sign-ins** (`/signins`).
+- **Team**: **Questions** (`/asks`, open and answered in the last 14 days), **Activity** (`/activity`, what people, agents and GitHub reported), **Unlinked branches** (`/unannounced`, pushes no assignment explains), one page for each person (`/people/:login`) and one for each repository (`/repos/:name`). **Your sign-ins** (`/signins`) is in the account menu.
 
-Keys: P adds an assignment. / or Control/Command + K searches work, pages, people and repositories. Y, N and C reply only while a button of that ask has focus. Escape closes. On a phone the five tabs are Now, Projects, Asks, Knowledge and More.
+Keys: P adds an assignment. / or Control/Command + K searches work, pages, people and repositories. Y, N and C reply only while a button of that ask has focus. Escape closes. On a phone the five tabs are Now, Projects, Knowledge, Safeguards and More.
 
-Replies never authorize a merge. Only the asker settles a suggestion. No reported work does not mean that nobody is working; Coverage says so where it matters.
+Replies never authorize a merge. Only the asker settles a suggestion. No reported work does not mean that nobody is working; the pages say so where it matters.
 
 ### A synthetic team to try it with
 
@@ -71,7 +71,7 @@ For Lattice itself, use `npm ci` in a local checkout and run `npm test -- tests/
 
 ## Knowledge
 
-`/knowledge` lists every indexed page grouped by kind and searches them with the same ranking and `kind:` / `in:` filters as `lattice know search`. `/knowledge/<path>` reads one page (Markdown rendered without injecting HTML; links between pages stay in the app) with a "View source on GitHub" link to the instance repo. Global search also returns knowledge pages. Intent and Repo link to an indexed project page at `projects/<repo>.md` or offer a search when there is no exact match. A project guide links back to work when the same repo is present in the sidebar. In that case, “Ask about a first task” opens an editable question with the repo name. Choose a recipient and send it explicitly. The project list is available even for projects with no recent work. The queries `web.knowledgeList`, `web.knowledgeSearch` and `web.knowledgePage` need a live member session like every other web query, return text only (no credentials), and read the same index the CLI does. Loading, empty index, no match, page not found and a failed subscription each have their own state.
+`/knowledge` lists every indexed page grouped by kind and searches them with the same ranking and `kind:` / `in:` filters as `lattice know search`. `/knowledge/<path>` reads one page (Markdown rendered without injecting HTML; links between pages stay in the app) with a "View source on GitHub" link to the instance repo. Global search also returns knowledge pages. Intent links to an indexed project page at `projects/<repo>.md` or offer a search when there is no exact match. A project guide links back to work when the same repo is present in the sidebar. In that case, “Ask about a first task” opens an editable question with the repo name. Choose a recipient and send it explicitly. The project list is available even for projects with no recent work. The queries `web.knowledgeList`, `web.knowledgeSearch` and `web.knowledgePage` need a live member session like every other web query, return text only (no credentials), and read the same index the CLI does. Loading, empty index, no match, page not found and a failed subscription each have their own state.
 
 ## What it does not do yet
 

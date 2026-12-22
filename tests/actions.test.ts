@@ -119,6 +119,82 @@ describe("taking work", () => {
     expect(list.map((i: any) => i.id)).toEqual([d, b, a]);
     expect(list[0].moved).toMatchObject({ by: "jordan-demo/codex", from: 3 });
   });
+
+  it("drops the mark when someone puts back what they just moved, and keeps it for anyone else", async () => {
+    const { alex, jordan, add } = await team();
+    await add("Store articles"); await add("Render page margins");
+    const id = await add("Export highlights"), first = async () => (await alex.read("item.show", { id })).item.moved;
+    await alex.act("item.move", { id, to: 1 });
+    expect(await first()).toMatchObject({ by: "alex-demo/web", from: 3 });
+    await alex.act("item.move", { id, to: 3 });
+    expect(await first()).toBeFalsy();
+    await alex.act("item.move", { id, to: 1 }); await jordan.act("item.move", { id, to: 3 });
+    expect(await first()).toMatchObject({ by: "jordan-demo/web", from: 1 });
+  });
+});
+
+describe("one person, one repository, everyone", () => {
+  async function shown() {
+    const x = await team();
+    const theirs = await x.add("Store articles"), secret = await x.add("Pay people on time", { repo: "payroll" }), helped = await x.add("Render page margins"), over = await x.add("Export highlights");
+    await x.jordanAgent.act("item.start", { id: theirs, paths: ["src/db.ts"] }); await x.jordanAgent.act("item.start", { id: secret });
+    await x.jordanAgent.act("item.report", { id: theirs, text: "The table is ready" });
+    await x.alexAgent.act("item.start", { id: helped }); await x.jordanAgent.act("item.join", { id: helped, part: "tests" });
+    await x.alexAgent.act("item.start", { id: over }); await x.alexAgent.act("item.done", { id: over, summary: "Exports work" });
+    await x.t.run(async (ctx) => {
+      for (const repo of ["reader-app", "payroll"]) await ctx.db.insert("gh_activity", { tenant: "acme", repo, branch: `fix/${repo}`, author: "jordan-demo", firstSeenAt: Date.now() - 2 * 24 * HOUR });
+      await ctx.db.insert("vault_sources", { tenant: "acme", repo: "payroll", owner: "acme", state: "ready", claim: 0, pages: 0, held: 0, areas: [], connectedBy: "jordan-demo", connectedAt: 1 } as any);
+      await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "jordan-demo", level: "write", checkedAt: Date.now() } as any);
+      await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "none", checkedAt: Date.now() } as any);
+    });
+    return { ...x, theirs, secret, helped, over };
+  }
+  const ids = (xs: any[]) => xs.map((i) => i.id);
+
+  it("shows what a person has, helps with and finished", async () => {
+    const { alex, jordan, theirs, secret, helped, over } = await shown();
+    const seen = await jordan.read("people.show", { login: "Jordan-Demo" });
+    expect(seen).toMatchObject({ login: "jordan-demo", you: true });
+    expect([ids(seen.items).sort(), ids(seen.helping), seen.branches.length]).toEqual([[theirs, secret].sort(), [helped], 2]);
+    expect(ids((await jordan.read("people.show", { login: "alex-demo" })).done)).toEqual([over]);
+    expect(await alex.read("people.show", { login: "nobody-here" })).toMatchObject({ ok: false, error: "unknown_person" });
+  });
+
+  it("shows one repository with its work, files and branches", async () => {
+    const { alex, theirs, helped, over } = await shown();
+    const seen = await alex.read("repo.show", { repo: "reader-app" });
+    expect([ids(seen.items).sort(), ids(seen.done), seen.branches.map((b: any) => b.branch)]).toEqual([[theirs, helped].sort(), [over], ["fix/reader-app"]]);
+    expect(seen.changing).toMatchObject([{ path: "src/db.ts", id: theirs }]);
+    expect(seen.projects).toMatchObject([{ id: "reader" }]);
+    expect(await alex.read("repo.show", { repo: "never-heard-of" })).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("keeps a closed repository out of a person's page, the activity and its own page", async () => {
+    const { alex, jordan } = await shown();
+    const all = (who: typeof alex) => Promise.all([who.read("people.show", { login: "jordan-demo" }), who.read("log.list"), who.read("repo.show", { repo: "payroll" })]).then((x) => JSON.stringify(x.slice(0, 2)) + x[2]!.ok);
+    expect(await all(jordan)).toMatch(/Pay people on time.*true$/);
+    expect(await all(alex)).not.toMatch(/Pay people|payroll/); expect(await all(alex)).toMatch(/false$/);
+  });
+
+  it("lists what everyone did, newest first, and tells a report from an event", async () => {
+    const { alex, theirs } = await shown();
+    const { log } = await alex.read("log.list");
+    expect(log.map((e: any) => e.at)).toEqual(log.map((e: any) => e.at).sort((a: number, b: number) => b - a));
+    expect(log.filter((e: any) => e.said)).toMatchObject([{ by: "jordan-demo/codex", item: { id: theirs }, text: expect.stringContaining("The table is ready") }]);
+    const one = (await alex.read("log.list", { login: "jordan-demo" })).log;
+    expect(one.length).toBeGreaterThan(0); expect(one.length).toBeLessThan(log.length); expect(one.every((e: any) => e.by.startsWith("jordan-demo/"))).toBe(true);
+  });
+
+  it("keeps answered questions apart from open ones", async () => {
+    const { alex, jordan, samAgent, theirs } = await shown();
+    await alex.act("ask.send", { to: "jordan-demo", text: "Is the table ready?", item: theirs });
+    const [open] = (await jordan.read("ask.list")).asks;
+    expect(open).toMatchObject({ about: { id: theirs, title: "Store articles" } });
+    await jordan.act("ask.answer", { ask: open.id, answer: "yes" });
+    expect((await alex.read("ask.list")).asks).toEqual([]);
+    expect((await alex.read("ask.list", { closed: true })).asks).toMatchObject([{ id: open.id, answeredAt: expect.any(Number) }]);
+    expect((await samAgent.read("ask.list", { closed: true })).asks).toEqual([]);
+  });
 });
 
 describe("ownership never blocks progress", () => {

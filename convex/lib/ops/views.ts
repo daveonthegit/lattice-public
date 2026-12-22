@@ -16,7 +16,7 @@ export interface SharedFile { path: string; mine: "holding" | "waiting"; other: 
 export interface ItemView {
   id: string; n: number | null; title: string; brief?: string;
   projectId: string; project: string; milestoneId?: string; repo?: string; areas: string[]; size?: string;
-  state: Item["state"]; owner?: string; agent?: string; presence: Presence; heardAt: number | null;
+  state: Item["state"]; owner?: string; agent?: string; presence: Presence; heardAt: number | null; nextStep?: string;
   progress?: { text: string; by: string; at: number }; next: Next;
   waitsOn: Ref[]; holdingUp: Ref[]; shared: SharedFile[]; closeTo: Ref[];
   offer?: Item["offer"]; earlier?: Item["earlier"]; helpers: NonNullable<Item["helpers"]>;
@@ -83,7 +83,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
     id: i.itemId, n: w.place.get(i.itemId) ?? null, title: i.title, brief: i.description, projectId: i.projectId,
     project: w.projects.get(i.projectId)?.name ?? i.projectId, milestoneId: i.milestoneId, repo: i.repo, areas: i.labels, size: i.size,
     state: i.state, owner: i.ownerLogin, agent: agentOf(i.ownerActor), presence, heardAt: agentOf(i.ownerActor) ? lastHeard(i) : null,
-    progress: i.progress, next: nextOf(w, i, now), waitsOn, shared,
+    nextStep: i.nextStep, progress: i.progress, next: nextOf(w, i, now), waitsOn, shared,
     holdingUp: refs(w, w.items.filter((o) => !isClosedState(o.state) && o.dependsOn.includes(i.itemId)).sort(byStack).map((o) => o.itemId)),
     closeTo: isClosedState(i.state) ? [] : refs(w, closeTo(i, w.stack).map((x) => x.item.itemId)),
     offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],

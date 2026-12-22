@@ -8,6 +8,7 @@ import { KNOW } from "./know";
 import { askForApproval, PEOPLE } from "./people";
 import { ROADMAP } from "./roadmap";
 import { checkArgs, fail, inputSchema, opt, pick, str, usage, write, type Caller, type Op, type Outcome } from "./types";
+import { TEAM } from "./team";
 import { WORK } from "./work";
 
 const DECIDE: Op = write({
@@ -33,7 +34,7 @@ const DECIDE: Op = write({
   },
 });
 
-export const ALL: Op[] = [...WORK, ...ROADMAP, ...KNOW, ...GUARDS, ...PEOPLE, DECIDE];
+export const ALL: Op[] = [...WORK, ...ROADMAP, ...KNOW, ...GUARDS, ...PEOPLE, ...TEAM, DECIDE];
 export const OPS = new Map(ALL.map((o) => [o.name, o]));
 
 /** Plain descriptions of every action, for command line help and tool lists. */
@@ -49,6 +50,16 @@ export async function runRead(ctx: QueryCtx, c: Caller, name: string, raw: unkno
   if (op.write) return fail(405, "is_write", `${name} changes something. Send it as an action.`);
   const checked = checkArgs(op, raw);
   return "ok" in checked ? checked : op.run(ctx, c, checked.args);
+}
+
+/** A person did it themselves: the same request from an agent has its answer. */
+async function settleAsked(ctx: MutationCtx, c: Caller, op: Op, args: Record<string, unknown>) {
+  const key = (a: Record<string, unknown>) => JSON.stringify((op.typed ?? Object.keys(op.args)).map((k) => a[k]));
+  const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
+  for (const row of open.filter((r) => r.op === op.name && key(JSON.parse(r.argsJson)) === key(args))) {
+    await ctx.db.patch(row._id, { state: "agreed", decidedBy: c.login, decidedAt: c.now });
+    await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, text: `${c.login} agreed: ${row.text}` });
+  }
 }
 
 /** Thrown to undo a half-done action; its message is the answer the caller gets. */
@@ -72,6 +83,7 @@ export async function runWrite(ctx: MutationCtx, c: Caller, name: string, raw: u
   const result = op.person && !c.person ? await askForApproval(ctx, c, op, checked.args) : await op.run(ctx, c, checked.args);
   // A refusal can come after a first write. Undo everything, then say why.
   if (!result.ok) throw new Refused(result);
+  if (op.person && c.person) await settleAsked(ctx, c, op, checked.args);
   if (key) await ctx.db.insert("op_receipts", { tenant: c.tenant, actor: c.actor, key, op: name, argsHash, resultJson: JSON.stringify(result), at: c.now });
   return result;
 }

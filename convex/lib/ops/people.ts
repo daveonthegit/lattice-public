@@ -4,7 +4,7 @@ import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { exceptionsFor } from "./guards";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
-import { UNANNOUNCED_GRACE_MS } from "../constants";
+import { DAY_MS } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
 import { isClosedState } from "../projects";
 import { normalizeLogin, sanitizeOneLine } from "../sanitize";
@@ -12,6 +12,7 @@ import { loadTenantMembership } from "../tenantScope";
 import { openPage } from "../access";
 import { fail, list, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { findItem } from "./work";
+import { looseBranches } from "./team";
 import { shutRepos } from "./views";
 
 type Ask = Doc<"asks">;
@@ -89,10 +90,12 @@ export const PEOPLE: Op[] = [
     },
   }),
   read({
-    name: "ask.list", title: "See open questions", core: true, args: {},
-    run: async (ctx, c) => {
-      const states = await Promise.all((["open", "counter"] as const).map((s) => ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", s)).collect()));
-      return { ok: true, asks: states.flat().filter((a) => a.to === c.login || a.to === "@all" || a.fromLogin === c.login).sort((x, y) => y.createdAt - x.createdAt).map((a) => askView(a, c.login)) };
+    name: "ask.list", title: "See questions", core: true, args: { closed: opt(yes("Answered in the last 14 days instead of open")) },
+    run: async (ctx, c, a) => {
+      const states = await Promise.all((a.closed ? ["yes", "no", "done", "withdrawn"] as const : ["open", "counter"] as const).map((s) => ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", s)).collect()));
+      const shut = await shutRepos(ctx, c), items = new Map((await tenantItems(ctx, c.tenant)).filter((i) => !i.repo || !shut.has(i.repo)).map((i) => [i.itemId, i.title]));
+      const mine = states.flat().filter((q) => (q.to === c.login || q.to === "@all" || q.fromLogin === c.login) && (!a.closed || q.updatedAt > c.now - 14 * DAY_MS)).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 100);
+      return { ok: true, at: c.now, asks: mine.map((q) => ({ ...askView(q, c.login), answeredAt: a.closed ? q.updatedAt : undefined, about: q.ref && items.has(q.ref) ? { id: q.ref, title: items.get(q.ref)! } : undefined })) };
     },
   }),
   write({
@@ -177,8 +180,7 @@ export const PEOPLE: Op[] = [
   read({
     name: "branch.list", title: "See branches nobody announced", args: {},
     run: async (ctx, c) => {
-      const [rows, m, shut] = await Promise.all([ctx.db.query("gh_activity").withIndex("by_tenant", (q) => q.eq("tenant", c.tenant)).collect(), loadTenantMembership(ctx, c.tenant, { viewerLogin: c.login, now: c.now }), shutRepos(ctx, c)]);
-      return { ok: true, branches: rows.filter((r) => !r.matchedIntentId && !r.ignored && !shut.has(r.repo) && c.now - r.firstSeenAt >= UNANNOUNCED_GRACE_MS).map((r) => ({ id: r._id as string, repo: r.repo, branch: r.branch, pr: r.pr, by: m.ownerOf(r.author), at: r.firstSeenAt })) };
+      return { ok: true, branches: await looseBranches(ctx, c) };
     },
   }),
   write({

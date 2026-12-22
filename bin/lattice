@@ -1606,7 +1606,8 @@ case "$cmd" in
   post) cmd_post "$@";;
   look) cmd_look "$@";;
   land) cmd_land "$@";;
-  ask) cmd_ask "$@";;
+  # These three are the shared actions. To ask a person with such a login, write @answer.
+  ask) case "${1:-}" in answer|send|list) cmd_group ask "$@";; *) cmd_ask "$@";; esac;;
   reply) cmd_reply "$@";;
   drop) cmd_drop "$@";;
   project|projects) cmd_project "$@";;
@@ -1622,6 +1623,6 @@ case "$cmd" in
   do) cmd_do "$@";;
   next) detect_repo; case " $* " in *" --repo "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
   inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
-  stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people) cmd_group "$cmd" "$@";;
+  stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *) usage >&2; exit 2;;
 esac

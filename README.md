@@ -31,7 +31,7 @@ Signed webhook receiver (`/github/webhook`), manifest-flow setup (`/github/setup
 
 ## Phase 5: Web UI
 
-A live React UI (`web/`) with GitHub App sign-in and org-member-only access: the ranked list with requests beside it, assignments, roadmaps, the knowledge reader, safeguards, coverage of unannounced work, asks, people and repositories. See [docs/web-ui.md](docs/web-ui.md).
+A live React UI (`web/`) with GitHub App sign-in and org-member-only access: the ranked list with requests beside it, assignments, roadmaps, the knowledge reader, safeguards, questions, activity, unlinked branches, people and repositories. See [docs/web-ui.md](docs/web-ui.md).
 
 ## Phase 6: Knowledge
 

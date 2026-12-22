@@ -64,6 +64,7 @@ function Reader({ id }: { id: string }) {
           {r.conflicts.map((c) => <p key={c.page.id} className="flagline warnish"><Icon name="danger-triangle" size="sm" /><span>{c.why} <Link className="lnk" to={pageUrl(c.page.id)}>{c.page.title}</Link></span></p>)}
           {r.me.changedSince ? <p className="flagline"><Icon name="history" size="sm" /><span>This page changed since you read it.</span></p> : null}
           {contents ? <details className="toc-in"><summary><Icon name="list-check" size="sm" />On this page<span className="side-n">{r.sections.length}</span></summary>{toc}</details> : null}
+          {resume ? <div className="resume"><button className="lnk0" onClick={resume}><Icon name="alt-arrow-down" size="sm" />Continue where you stopped</button><button className="btn ghost icon sm" aria-label="Hide this" onClick={dismiss}><Icon name="close" size="sm" /></button></div> : null}
           <div ref={body} className="rbody">{doc}</div>
           {p.held ? <p className="hint">{count(p.held, "line")} looked like a secret and {p.held === 1 ? "is" : "are"} not shown.</p> : null}
           <footer className="rfoot">
@@ -81,7 +82,6 @@ function Reader({ id }: { id: string }) {
           {r.related.length ? <section><h2>Read next</h2>{r.related.map((c) => <PageRow key={c.id} p={c} />)}</section> : null}
         </aside>
       </div>
-      {resume ? <div className="resume" role="status"><button className="btn primary" onClick={resume}>Continue where you stopped</button><button className="btn ghost icon" aria-label="Stay at the top" onClick={dismiss}><Icon name="close" size="sm" /></button></div> : null}
       {pick.at ? <SelectBar at={pick.at} title={p.title} onPick={(kind) => { setPanel({ kind, at: pick.at! }); pick.clear(); }} onDone={pick.clear} /> : null}
     </main>
   );

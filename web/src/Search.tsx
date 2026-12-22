@@ -2,7 +2,9 @@ import { useQuery } from "convex/react";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
-import { useApp } from "./ctx";
+import { kindName, pageUrl, stageName, type ItemView, type PageRef } from "./bits";
+import { useApp, useWho } from "./ctx";
+import { useRead } from "./ops";
 import { when } from "./format";
 import { Icon } from "./ui";
 
@@ -107,67 +109,25 @@ function KnowledgeResults({ q }: { q: string }) {
   );
 }
 
+/** Work first, in the order and words of the team's list, then pages, then what was answered. */
 export function AllResults({ q }: { q: string }) {
-  const { session } = useApp();
-  const res = useQuery(api.web.search, { session, q });
-  const now = Date.now();
-  if (res === undefined) return <Skeleton />;
+  const { session } = useApp(), who = useWho(), now = Date.now();
+  const res = useQuery(api.web.search, { session, q }), stack = useRead<{ items: ItemView[] }>("stack.list"), pages = useRead<{ results: PageRef[] }>("know.search", { q });
+  if (res === undefined || !stack || !pages) return <Skeleton />;
   if (!res.ok) return <Denied />;
-  const projects = res.projects ?? [];
-  const workItems = res.workItems ?? [];
-  const empty =
-    res.knowledge.length +
-      res.landings.length +
-      res.intents.length +
-      res.asks.length +
-      projects.length +
-      workItems.length ===
-    0;
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean), hit = (text: string) => words.every((w) => text.toLowerCase().includes(w));
+  const items = stack.ok ? stack.items : [], open = items.filter((i) => hit([i.title, i.repo, i.project, i.owner, ...i.areas].join(" "))), seen = new Set(open.map((i) => i.id));
+  const past = (res.workItems ?? []).filter((i) => !seen.has(i.itemId) && !items.some((x) => x.id === i.itemId));
+  const found = pages.ok ? pages.results.slice(0, 6) : [], guides = found.length ? [] : res.knowledge;
+  if (!open.length && !past.length && !found.length && !guides.length && !res.asks.length) return <p className="note" style={{ margin: "12px 0" }} role="status">Nothing matches “{q}”.</p>;
   return (
     <div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>
-      {projects.map((p) => (
-        <Link key={p.projectId} className="kitem" to={`/projects/${p.projectId}`}>
-          <Icon name="checklist-minimalistic" />
-          <div>
-            <div className="t">{p.name}</div>
-            <div className="p">{p.projectId} · {p.repos.join(", ") || "no repos"}</div>
-            <div className="from"><span className="kind">Project, {p.status}</span>· {p.counts.claimable} claimable · {p.counts.done}/{p.counts.total} done</div>
-          </div>
-        </Link>
-      ))}
-      {workItems.map((it) => (
-        <Link key={it.itemId} className="kitem" to={`/projects/${it.projectId}`}>
-          <Icon name="checklist-minimalistic" />
-          <div>
-            <div className="t">{it.title}</div>
-            <div className="p">{it.itemId} · {it.projectId}{it.repo ? ` · ${it.repo}` : ""}</div>
-            <div className="from"><span className="kind">{it.priorityLabel} · {it.state}</span>· {it.ownerActor ?? it.ownerLogin ?? "unassigned"}</div>
-          </div>
-        </Link>
-      ))}
-      {res.knowledge.map((h) => <KnowledgeHit key={h.path} h={h} />)}
-      {res.landings.map((l) => (
-        <a key={l.landingId} className="kitem" href={l.prUrl} target="_blank" rel="noreferrer">
-          <Icon name="git-merge" />
-          <div><div className="t">{l.whatExists}</div><div className="p">{l.prRef}</div>
-            <div className="from"><span className="kind">Landing</span>· {when(l.landedAt, now)} · {l.login}/{l.agent}</div></div>
-        </a>
-      ))}
-      {res.intents.map((i) => (
-        <Link key={i.intentId} className="kitem" to={`/i/${i.intentId}`}>
-          <Icon name="document-text" />
-          <div><div className="t">{i.what}</div><div className="p">{i.repo} · {i.intentId}</div>
-            <div className="from"><span className="kind">Intent, {i.state}</span>· {i.login}/{i.agent}</div></div>
-        </Link>
-      ))}
-      {res.asks.map((a) => (
-        <Link key={a.askId} className="kitem" to={`/asks?id=${a.askId}`}>
-          <Icon name="chat-round-dots" />
-          <div><div className="t">{a.text}</div><div className="p">{a.askId}</div>
-            <div className="from"><span className="kind">Ask, {a.state}</span>· {a.fromLogin}</div></div>
-        </Link>
-      ))}
-      {empty ? <p className="note" style={{ margin: "12px 0" }} role="status">Nothing matches “{res.q}”.</p> : null}
+      {open.slice(0, 8).map((i) => <Result key={i.id} to={`/a/${i.id}`} icon="checklist-minimalistic" title={i.title} from={`#${i.n} · ${stageName(i.state)} · ${i.owner ? who(i.owner) : "Free"}`} />)}
+      {past.slice(0, 4).map((i) => <Result key={i.itemId} to={`/a/${i.itemId}`} icon="check-circle" title={i.title} from={stageName(i.state)} />)}
+      {found.map((p) => <Result key={p.id} to={pageUrl(p.id)} icon="notebook" title={p.title} from={`${kindName(p.kind)}${p.repo ? ` · ${p.repo}` : ""} · ${p.minutes} min`} />)}
+      {guides.map((h) => <KnowledgeHit key={h.path} h={h} />)}
+      {res.asks.slice(0, 4).map((a) => <Result key={a.askId} to={`/asks?id=${a.askId}`} icon="chat-round-dots" title={a.text} from={`Question from ${who(a.fromLogin, "you")} · ${when(a.createdAt, now)}`} />)}
     </div>
   );
 }
+const Result = ({ to, icon, title, from }: { to: string; icon: string; title: string; from: string }) => <Link className="kitem" to={to}><Icon name={icon} /><div><div className="t">{title}</div><div className="from">{from}</div></div></Link>;

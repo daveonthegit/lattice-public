@@ -198,7 +198,7 @@ export const GUARDS: Op[] = [
     },
   }),
   write({
-    name: "guard.level", title: "Decide what a safeguard may do", person: true, typed: ["guard", "level"], args: { guard: GUARD, level: pick("How much it may do", [...LEVELS, "retired"]), why: opt(str("Reason", 200)) },
+    name: "guard.level", title: "Decide what a safeguard may do", person: true, typed: ["guard", "level"], args: { guard: GUARD, level: pick("How much it may do: observe counts only, advise tells the agent, fix changes the line, block fails the check, retired switches it off", [...LEVELS, "retired"]), why: opt(str("Reason", 200)) },
     ask: async (ctx, c, a) => {
       const g = await findGuard(ctx, c, a.guard);
       const what: Record<string, string> = { observe: "start counting, without interrupting anyone", advise: "advise agents", fix: "fix lines by itself", block: "block changes", retired: "be switched off" };
@@ -218,7 +218,7 @@ export const GUARDS: Op[] = [
       await record(ctx, c, "guard.level", { guardId: g.guardId, from: g.level, to: level });
       const profiles = await profilesOf(ctx, c);
       const required = g.repos.every((r) => profiles.find((p) => p.repo === r)?.required === true) ? true : g.repos.some((r) => profiles.find((p) => p.repo === r)?.required === false) ? false : undefined;
-      return { ok: true, id: g.guardId, level, say: `${LEVEL_NAME[level]}. ${enforcement(level, required).text}` };
+      return { ok: true, id: g.guardId, level, say: `“${g.title}”: ${LEVEL_NAME[level].toLowerCase()} from now on. ${enforcement(level, required).text}` };
     },
   }),
   write({

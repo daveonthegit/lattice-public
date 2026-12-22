@@ -9,13 +9,14 @@ export function yesOrNo(text: string): boolean {
   return asked.length > 0 && asked.every((s) => BINARY.test(s.trim()) && !/\bor\b(?! not\?)/i.test(s));
 }
 
-export function WordsAnswer({ ask }: { ask: string }) {
+export function WordsAnswer({ ask, counter, onCancel }: { ask: string; counter?: boolean; onCancel?: () => void }) {
   const act = useAct(), [busy, run] = useBusy(), [text, setText] = useState(""), id = useId();
   return (
-    <form className="wordsanswer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void run(() => act("ask.answer", { ask, answer: "done", text })); }}>
+    <form className="wordsanswer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void run(() => act("ask.answer", { ask, answer: counter ? "counter" : "done", text })); }}>
       <label htmlFor={id}>Your answer</label>
       <input id={id} className="field" maxLength={280} value={text} onChange={(e) => setText(e.target.value)} />
       <button className="btn primary" aria-disabled={busy || !text.trim()}>Send</button>
+      {onCancel ? <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button> : null}
     </form>
   );
 }

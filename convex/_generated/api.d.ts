@@ -35,6 +35,7 @@ import type * as lib_ops_index from "../lib/ops/index.js";
 import type * as lib_ops_know from "../lib/ops/know.js";
 import type * as lib_ops_people from "../lib/ops/people.js";
 import type * as lib_ops_roadmap from "../lib/ops/roadmap.js";
+import type * as lib_ops_team from "../lib/ops/team.js";
 import type * as lib_ops_types from "../lib/ops/types.js";
 import type * as lib_ops_views from "../lib/ops/views.js";
 import type * as lib_ops_work from "../lib/ops/work.js";
@@ -90,6 +91,7 @@ declare const fullApi: ApiFromModules<{
   "lib/ops/know": typeof lib_ops_know;
   "lib/ops/people": typeof lib_ops_people;
   "lib/ops/roadmap": typeof lib_ops_roadmap;
+  "lib/ops/team": typeof lib_ops_team;
   "lib/ops/types": typeof lib_ops_types;
   "lib/ops/views": typeof lib_ops_views;
   "lib/ops/work": typeof lib_ops_work;

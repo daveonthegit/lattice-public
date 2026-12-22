@@ -2,14 +2,11 @@ import type { FunctionReturnType } from "convex/server";
 import { Link } from "react-router-dom";
 import type { ReactNode } from "react";
 import { api } from "../../convex/_generated/api";
-import { age, avClass, initial, quietCopy, when } from "./format";
+import { avClass, initial } from "./format";
 import { ICONS } from "./icons";
 
-export type NowData = Extract<FunctionReturnType<typeof api.web.now>, { ok: true }>;
-export type IntentV = NowData["people"][number]["live"][number];
-export type LandingV = NowData["people"][number]["landed"][number];
+type NowData = Extract<FunctionReturnType<typeof api.web.now>, { ok: true }>;
 export type AskV = NowData["asksForYou"][number];
-export type UnannV = NowData["people"][number]["unannounced"][number];
 
 export function Icon({ name, size, style }: { name: string; size?: "sm" | "lg"; style?: React.CSSProperties }) {
   const body = ICONS[name];
@@ -44,133 +41,6 @@ export function Node({ kind, style }: { kind: "live" | "quiet" | "landed" | "una
 
 export function Kbd({ k }: { k: string }) {
   return <>{k.split("").map((c, i) => <kbd key={i}>{c}</kbd>)}</>;
-}
-
-export function OverlapChip({ o, viewer, names }: { o: IntentV["overlaps"][number]; viewer: string; names: Record<string, string> }) {
-  const who = o.otherLogin === viewer ? "you" : names[o.otherLogin] ?? o.otherLogin;
-  return (
-    <span className="ov" title={o.acked ? "Acknowledged" : undefined}>
-      with {who} · <span className="mono">{o.detail.split("/").pop()}</span>
-      {o.acked ? <span className="sr-only"> (acknowledged)</span> : null}
-    </span>
-  );
-}
-
-export function IntentRow({
-  i,
-  now,
-  viewer,
-  names,
-  selected,
-  rowRef,
-}: {
-  i: IntentV;
-  now: number;
-  viewer: string;
-  names: Record<string, string>;
-  selected?: boolean;
-  rowRef?: (el: HTMLElement | null) => void;
-}) {
-  const quiet = i.state === "quiet";
-  return (
-    <Link
-      to={`/i/${i.intentId}`}
-      ref={rowRef}
-      className={`row${quiet ? " quiet" : ""}${selected ? " selected" : ""}`}
-      data-row
-    >
-      <Node kind={quiet ? "quiet" : "live"} />
-      <span className="id">{i.intentId}</span>
-      <span className="who">{i.agent}</span>
-      <span className="repo">{i.repo}</span>
-      <span className="what">{i.what}</span>
-      <span className="sub">
-        <span className="who">{i.agent}</span>
-        <span className="repo mono">{i.repo}</span>
-        <span className="id">{i.intentId}</span>
-      </span>
-      <span className="flags">
-        {quiet ? <span className="tag">{quietCopy(i.touchedAt, i.expiresAt, now)}</span> : null}
-        {i.overlaps.map((o) => (
-          <OverlapChip key={o.key} o={o} viewer={viewer} names={names} />
-        ))}
-      </span>
-      <span className="meta">
-        <span className="size" title={`size ${i.size}`}>{i.size}</span>
-        {age(quiet ? i.touchedAt : i.createdAt, now)}
-      </span>
-    </Link>
-  );
-}
-
-export function LandingRow({
-  l,
-  now,
-  action,
-  full,
-}: {
-  l: LandingV;
-  now: number;
-  action?: ReactNode;
-  full?: boolean;
-}) {
-  const ref = full ? l.prRef : l.prRef.replace(/^[^#]*/, "") || l.prRef;
-  return (
-    <div className="row landed">
-      <Node kind="landed" />
-      <span className="id">{l.landingId}</span>
-      <span className="who">{l.agent}</span>
-      <span className="repo">{full ? l.prRef : l.prRef}</span>
-      <span className="what">
-        <a href={l.prUrl} target="_blank" rel="noreferrer">{l.whatExists}</a>
-      </span>
-      <span className="sub">
-        <span className="who">{l.agent}</span>
-        <span className="repo mono">{ref}</span>
-      </span>
-      <span className="flags">
-        {l.auto ? <span className="tag solid">auto from merged PR</span> : null}
-        {action}
-      </span>
-      <span className="meta">{when(l.landedAt, now)}</span>
-    </div>
-  );
-}
-
-export function UnannRow({
-  u,
-  now,
-  name,
-  children,
-  selected,
-  onSelect,
-}: {
-  u: UnannV;
-  now: number;
-  name?: string;
-  children?: ReactNode;
-  selected?: boolean;
-  onSelect?: () => void;
-}) {
-  const label = u.pr ? `PR ${u.pr}${u.branch ? ` · ` : ""}` : "Branch ";
-  return (
-    <div className={`row${selected ? " selected" : ""}`} onClick={onSelect}>
-      <Node kind="unann" />
-      <span className="id" />
-      <span className="who">{u.author}</span>
-      <span className="repo">{u.repo}</span>
-      <span className="what">
-        {label}
-        {u.branch ? <span className="mono">{u.branch}</span> : null}
-      </span>
-      <span className="sub">
-        <span className="repo mono">{u.repo}</span>
-        <span>by {name ?? u.author}</span>
-      </span>
-      <span className="flags">{children}</span>
-      <span className="meta">{age(u.firstSeenAt, now)}</span>
-    </div>
-  );
 }
 
 export function SectionHead({ children, sub, right }: { children: ReactNode; sub?: ReactNode; right?: ReactNode }) {

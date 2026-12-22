@@ -16,7 +16,7 @@ Object.assign(process.env, { LATTICE_ALLOW_DEMO_SEED: "1", LATTICE_GITHUB_ORG: "
 
 // Reads again after every action, as a live subscription would.
 const CLIENT = `
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 const ears = new Set(); window.__sent = [];
@@ -35,10 +35,10 @@ export function useQuery(ref, args) {
   }, [key]);
   return got.key === key ? got.value : undefined;
 }
-export const useMutation = (ref) => async (args) => {
+export const useMutation = (ref) => { const name = getFunctionName(ref); return useCallback(async (args) => {
   window.__sent.push(args);
-  try { return await call("mutation", getFunctionName(ref), args); } finally { await Promise.all([...ears].map((l) => l())); } // as in Convex: the page has the change before the call ends
-};
+  try { return await call("mutation", name, args); } finally { await Promise.all([...ears].map((l) => l())); } // as in Convex: the page has the change before the call ends
+}, [name]); }; // and one function for as long as the page is open
 export const useAction = (ref) => (args) => call("action", getFunctionName(ref), args);
 export class ConvexReactClient {}
 export const ConvexProvider = ({ children }) => children;
@@ -188,7 +188,7 @@ try {
 
   // ---- every page, three widths ------------------------------------------------
 
-  const PAGES = ["/", (ids) => `/a/${ids.margins}`, "/projects", "/projects/offline-reader", "/projects/offline-reader/manage", "/backlogs", "/asks", "/activity", "/unannounced", "/knowledge", "/knowledge/page/reader-app%3Adocs%2Foffline.md", "/knowledge/map", "/knowledge/changes", "/knowledge/history", "/knowledge/sources", "/knowledge/guides", "/knowledge?q=how%20does%20offline%20work", "/safeguards", "/safeguards/repos/reader-app", "/safeguards/results", "/safeguards/changes", "/automations", "/start", "/signins"];
+  const PAGES = ["/", (ids) => `/a/${ids.margins}`, "/projects", "/projects/offline-reader", "/projects/offline-reader/manage", "/backlogs", "/asks", "/activity", "/unannounced", "/people/jordan-demo", "/people/alex-demo", "/repos/reader-app", "/knowledge", "/knowledge/page/reader-app%3Adocs%2Foffline.md", "/knowledge/map", "/knowledge/changes", "/knowledge/history", "/knowledge/sources", "/knowledge/guides", "/knowledge?q=how%20does%20offline%20work", "/safeguards", "/safeguards/repos/reader-app", "/safeguards/results", "/safeguards/changes", "/automations", "/start", "/signins"];
   for (const width of [320, 390, 820, 1100, 1440]) await check(`every page fits ${width} pixels and names itself once`, width < 700 ? "phone" : "desktop", "/", async ({ page, seed }) => {
     await page.setViewportSize({ width, height: 800 });
     const wrong = [];
@@ -202,8 +202,24 @@ try {
     assert.deepEqual(wrong, []);
   });
   await check("More holds every page the tabs do not", "phone", "/", async ({ page }) => {
-    await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Safeguards" }).click();
-    await page.getByRole("heading", { name: "Mistakes that should not come back", level: 1 }).waitFor(); assert.equal(await page.locator("dialog[open]").count(), 0);
+    await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Questions" }).click();
+    await page.getByRole("heading", { name: "Questions", level: 1 }).waitFor(); assert.equal(await page.locator("dialog[open]").count(), 0);
+  });
+
+  // ---- a new organization -------------------------------------------------------
+
+  for (const size of ["desktop", "phone"]) await check("the first person in an empty organization gets to a first assignment", size, "/", async ({ page }) => {
+    backend = { ...backend, t: createTestBackend() };
+    const { session } = await backend.t.mutation(internal.seed.empty, { login: "alex-demo" });
+    await page.evaluate((s) => localStorage.setItem("lattice.session", s), session);
+    await page.context().addInitScript((s) => localStorage.setItem("lattice.session", s), session);
+    await page.goto(`${base}/start`); await page.getByText("Connect a repository").first().waitFor();
+    await page.goto(base); await button(page, "Add an assignment").click();
+    const form = page.getByRole("dialog"); await form.getByRole("textbox").first().fill("Store articles for offline reading");
+    await form.getByLabel("First project").fill("Offline Reader"); await page.keyboard.press("Enter");
+    await page.getByRole("heading", { name: "Store articles for offline reading" }).first().waitFor();
+    const seen = await backend.t.query(api.ops.read, { session, op: "stack.list", args: {} });
+    assert.deepEqual(seen.items.map((i) => [i.title, i.projectId]), [["Store articles for offline reading", "offline-reader"]]);
   });
 } finally {
   await browser?.close(); await server.close(); rmSync(cache, { recursive: true, force: true });
