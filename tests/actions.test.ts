@@ -283,10 +283,12 @@ describe("ownership never blocks progress", () => {
     expect(after.item.note.text).toBe("Pushed, indexes are left");
   });
 
-  it("takes a place in the list as the name of an assignment, and an added one can be taken back", async () => {
+  it("takes a place in the list to look at an assignment but not to change it, and an added one can be taken back", async () => {
     const { alex, jordanAgent } = await team();
     const added = await alex.act("item.add", { project: "reader", title: "Store articles" });
     for (const id of ["1", "#1"]) expect((await jordanAgent.read("item.show", { id })).item.id).toBe(added.id);
+    // Only to look: the order may have changed since it was read.
+    expect(await jordanAgent.act("item.takeover", { id: "1" })).toMatchObject({ ok: false, error: "place_not_id", id: added.id });
     expect(await jordanAgent.read("item.show", { id: "#9" })).toMatchObject({ ok: false, error: "not_found" });
     expect(await alex.act(added.undo.op, added.undo.args)).toMatchObject({ ok: true });
     expect((await alex.read("stack.list")).items).toHaveLength(0);

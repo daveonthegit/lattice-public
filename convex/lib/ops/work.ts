@@ -20,11 +20,12 @@ type Item = Doc<"work_items">;
 
 const PATHS = list("Files or folders in the repository, such as src/reader/ReaderScreen.tsx or src/reader/");
 
-export async function findItem(ctx: QueryCtx, c: Caller, id: string): Promise<Item | Failure> {
-  // The list prints places, so a place is also a way to name an assignment. Ids never consist of digits only.
+export async function findItem(ctx: QueryCtx, c: Caller, id: string, look = false): Promise<Item | Failure> {
+  // A place in the list is enough to look at an assignment. To change one it is not: the order may have moved meanwhile.
   const place = /^#?(\d{1,4})$/.exec(id.trim())?.[1];
   const item = place ? (await loadWorld(ctx, c)).stack[Number(place) - 1] ?? null : await getItem(ctx, c.tenant, id.replace(/^#/, ""));
   if (!item || (item.repo && (await shutRepos(ctx, c)).has(item.repo))) return fail(404, "not_found", `There is no assignment ${id}.`);
+  if (place && !look) return fail(409, "place_not_id", `#${place} is a place, and places move. It is “${item.title}” now; use its id, ${item.itemId}.`, { id: item.itemId });
   return item;
 }
 /** Tells which assignments this person may still hear about. */
@@ -227,7 +228,7 @@ export const WORK: Op[] = [
   read({
     name: "item.show", title: "Open an assignment", core: true, typed: ["id"], args: { id: ID },
     run: async (ctx, c, a) => {
-      const item = await findItem(ctx, c, a.id);
+      const item = await findItem(ctx, c, a.id, true);
       if (bad(item)) return item;
       const w = await loadWorld(ctx, c);
       const [files, requests, events] = await Promise.all([
