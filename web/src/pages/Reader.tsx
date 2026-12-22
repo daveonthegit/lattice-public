@@ -98,6 +98,17 @@ function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: 
   const act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [done, setDone] = useState<Parameters<typeof Answer>[0] | null>(null), box = useRef<HTMLDivElement>(null);
   const { quote, section } = panel.at;
   useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, [done]);
+  // Over the page on a small screen, the keyboard stays with what can be seen, and goes back afterwards.
+  useEffect(() => {
+    const from = document.activeElement as HTMLElement | null, over = () => !!box.current && getComputedStyle(box.current).position === "fixed";
+    const keep = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !box.current || !over()) return;
+      const all = [...box.current.querySelectorAll<HTMLElement>("a[href], button, input, textarea, select")], at = all.indexOf(document.activeElement as HTMLElement), next = e.shiftKey ? at - 1 : at + 1;
+      if (at < 0 || next < 0 || next >= all.length) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0]?.focus(); }
+    };
+    document.addEventListener("keydown", keep, true);
+    return () => { document.removeEventListener("keydown", keep, true); if (from?.isConnected) from.focus({ preventScroll: true }); else document.querySelector<HTMLElement>(".asktop, .askline")?.focus({ preventScroll: true }); };
+  }, []);
   const ask = (text: string) => run(async () => { const r = await act("know.ask", { text, page, quote: quote || undefined }, { quiet: true }); if (r.ok) setDone({ q: text, found: r.found, files: r.files }); });
   return (
     <div ref={box} className="spanel" role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>

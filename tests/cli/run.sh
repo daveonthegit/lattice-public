@@ -655,8 +655,8 @@ check "a list is one line for each thing, and says where the record is" "$([[ "$
 check "--json asks for the record, not the short answer" "$(jqlast '.body.op=="stack.list" and (.body|has("brief")|not)' && echo 0 || echo 1)" "$(last)"
 out="$("$LATTICE" stak list 2>&1)"; rc=$?
 check "a mistyped command gets the nearest one, not the manual" "$([ $rc = 2 ] && [[ "$out" == *"no command stak. Did you mean: lattice stack?"* ]] && [ "$(wc -l <<<"$out")" -le 3 ] && echo 0 || echo 1)" "$out"
-out="$("$LATTICE" zzzzzz 2>&1)"; rc=$?
-check "an unlike command gets no guess" "$([ $rc = 2 ] && [[ "$out" == *"no command zzzzzz."* && "$out" != *"Did you mean"* ]] && echo 0 || echo 1)" "$out"
+out="$("$LATTICE" kitten 2>&1)"; rc=$?
+check "an unlike command gets no guess" "$([ $rc = 2 ] && [[ "$out" == *"no command kitten."* && "$out" != *"Did you mean"* ]] && echo 0 || echo 1)" "$out"
 out="$("$LATTICE" item start taken 2>&1)"; rc=$?
 check "a refusal says why and what else is possible" "$([ $rc = 1 ] && [[ "$out" == *"sam has it."*"item.join taken"*"item.takeover taken"* ]] && echo 0 || echo 1)" "$out"
 n="$(nreq0)"

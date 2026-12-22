@@ -89,9 +89,10 @@ export function SafeguardPage() {
         </ul>
         {g.level === "retired" ? null : !r.mayDecide ? <p className="hint">Someone who maintains {g.repos.join(" or ")} on GitHub decides what it may do.</p> : <>
           {then?.missing.length ? <p className="hint"><b>{then.name}</b> comes next. {then.missing.join(" ")}</p> : null}
+          {then && !then.missing.length && mode !== "off" ? <p className="hint nextup"><b>{g.level === "proposed" ? "If you start it" : `Next: ${then.name.toLowerCase()}`}.</b> {then.level === "block" ? "Fails the check on a new mistake. Older places never count." : DOES[then.level]}</p> : null}
           {mode === "off" ? <Form op="guard.level" args={{ guard: g.id, level: "retired" }} fields={[{ name: "why", label: "Why?", max: 200 }]} submit={g.level === "proposed" ? "Turn it down" : "Switch it off"} onDone={() => setMode(null)} onCancel={() => setMode(null)} />
             : <div className="btnrow">{then && !then.missing.length ? <Do op="guard.level" args={{ guard: g.id, level: then.level }} kind={g.level === "proposed" ? "primary" : ""}>{DO[then.level]}</Do> : null}<button className="btn" onClick={() => setMode("off")}>{g.level === "proposed" ? "Turn it down" : "Switch it off"}</button></div>}
-          {then && !then.missing.length ? <p className="hint">{then.level === "block" ? "Fails the check on a new mistake. Older places never count." : DOES[then.level]}</p> : null}</>}
+          </>}
       </aside>
 
       <div className="gmain">

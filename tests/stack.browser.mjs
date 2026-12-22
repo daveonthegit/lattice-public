@@ -199,6 +199,16 @@ try {
       assert.ok(groups.indexOf("Knowledge") < groups.indexOf("Related work"), groups.join()); await box.fill("offline reader"); await page.waitForTimeout(700); await page.keyboard.press("Enter");
       await page.waitForURL("**/projects/offline-reader");
     });
+    if (size === "phone") await check("the keyboard stays in the sheet that asks, and goes back when it closes", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
+      await button(page, "Ask about this page").click(); const sheet = page.locator(".spanel"); await sheet.getByLabel("Your question").fill("Why does the furthest position win?"); await page.keyboard.press("Enter");
+      await button(sheet, "Ask something else").waitFor();
+      for (let n = 0; n < 12; n++) { await page.keyboard.press(n < 8 ? "Tab" : "Shift+Tab"); assert.ok(await sheet.evaluate((e) => e.contains(document.activeElement)), `after ${n + 1} presses`); }
+      await button(sheet, "Close").click(); await until(async () => page.evaluate(() => document.activeElement?.classList.contains("asktop")), "the focus back on Ask");
+    });
+    await check("a message does not push the list down", size, "/", async ({ page }) => {
+      const gap = () => page.evaluate(() => { const y = document.querySelector(".phone-you"); return y ? parseFloat(getComputedStyle(y).paddingBottom) : 0; });
+      const before = await gap(); await page.getByLabel("Your answer").first().fill("Name it"); await button(page, "Send").first().click(); await page.locator(".toast").waitFor(); assert.equal(await gap(), before);
+    });
     await check("a missing page has a heading and the right way back", size, "/safeguards/nope", async ({ page }) => {
       await page.getByRole("heading", { level: 1, name: "This safeguard cannot be shown" }).waitFor(); await page.getByRole("link", { name: "Back to Safeguards" }).click(); await page.waitForURL("**/safeguards");
     });

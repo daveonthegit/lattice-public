@@ -199,7 +199,9 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
     verify: [
       ...(from ? [`Look at the last commit on ${from} in ${item.repo ?? "the repository"}; start from it, not from main.`] : ["No branch was reported. Look for one before starting again."]),
       ...prs.map((p) => p.state === "merged" ? `${p.ref} already merged. Do not redo it.` : `Check whether ${p.ref} is still open${p.headSha ? ` at ${p.headSha.slice(0, 7)}` : ""}, and use it instead of opening another.`),
-      ...(changed.length ? [`Already changed: ${changed.map(base).join(", ")}. Read them before changing them again.`] : []),
+      ...(changed.length ? [item.earlier && !item.earlier.stopped
+        ? `Leave ${changed.map(base).join(", ")} alone until ${item.earlier.actor} has stopped, so that no change is lost. The rest can start now. If you know that it stopped: lattice item stopped ${item.itemId}`
+        : `Already changed: ${changed.map(base).join(", ")}. Read them before changing them again.`] : []),
       "If a command failed half way, read the assignment again before repeating it.",
     ],
   };
@@ -262,7 +264,7 @@ export const WORK: Op[] = [
     },
   }),
   write({
-    name: "item.next", title: "Take the next assignment", core: true,
+    name: "item.next", title: "Take the next assignment (to only look, use stack.list)", core: true,
     args: { project: opt(str("Only from this project")), repo: opt(str("Only in this repository")), branch: opt(str("Branch you will work on")) },
     run: async (ctx, c, a) => {
       if (!(await automationOn(ctx, c.tenant, "next"))) return fail(409, "automation_off", "Taking work automatically is turned off for this team. Wait to be given an assignment, or start one by its id.");

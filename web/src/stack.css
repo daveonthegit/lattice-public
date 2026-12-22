@@ -405,7 +405,7 @@ code.lines.cmd { white-space: pre; overflow-x: auto; overflow-wrap: normal; scro
 /* Search: one group for each kind, the closest name first. */
 .found section + section { margin-top: 14px; } .found h3 { margin: 0; padding: 8px 10px 2px; font-size: 13px; font-weight: 500; color: var(--fg-3); } .found .klist { margin-top: 0; } .found .kitem { border: 0; border-radius: 8px; } .found button.kitem { width: 100%; background: none; font: inherit; text-align: left; cursor: pointer; } .found .t { font-size: 15px; } .found .from { font-size: 13px; }
 /* An open menu is what the person is using: a message waits behind it, and leaves room under what it could cover. */
-body:has(.menu) .toasts { visibility: hidden; } .shell:has(.toast) :is(main.wide, .listside, .panelside, .phone-you) { padding-bottom: 150px; }
+body:has(.menu) .toasts { visibility: hidden; } .shell:has(.toast) :is(main.wide, .listside, .panelside) { padding-bottom: 150px; }
 .since { margin: 20px 0 0; } .verdictline { font-size: 18px; line-height: 1.45; max-width: 60ch; margin: 0 0 28px; text-wrap: pretty; }
 .blank h1 { font-size: 22px !important; margin-bottom: 8px !important; } .blank .dtitle, .detail .blank :is(h1, h2) { margin: 0 0 8px; font-size: 22px; }
 /* Three columns need room. Below that a row stacks, as on a phone. */
@@ -431,3 +431,4 @@ main.wide.even { max-width: 1016px; } @media (min-width: 981px) { .even.guards .
   code.lines.cmd { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: visible; } .grip { align-self: stretch; } .grip .dots { display: none; }
   .mhead .btn.icon { width: 44px; height: 44px; } main .crumbs a { min-height: 40px; } .bigsearch input { height: 44px; } .sbody { padding-right: 4px; }
 }
+.nextup { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-2); } .nextup b { color: var(--fg); font-weight: 500; }

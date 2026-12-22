@@ -28,7 +28,7 @@ usage: lattice <command> [args]
   drop <intent>
   project capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...
   item list|add|update|claim|release|handoff ...
-  next [--repo R] [--branch B]     take the next assignment, with everything needed to start
+  next [--repo R] [--branch B]     take the next assignment now (only to look: lattice stack list)
   inbox                           what needs you: requests, offers, questions, news
   ops [WORD] [--json]             every action a person or agent can take, and how to type it
   do <action> [args] [--json] [--key K] [--args-json J]   run any action, e.g. lattice do item.move w7k2p 1

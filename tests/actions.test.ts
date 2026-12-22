@@ -268,7 +268,7 @@ describe("ownership never blocks progress", () => {
     await alexAgent.act("item.report", { id, text: "Tables exist", files: ["src/db.ts"] });
     const took = await jordanAgent.act("item.takeover", { id, why: "Alex is away" });
     expect(took).toMatchObject({ ok: true, branch: "feat/store-codex" });
-    expect(took.resume).toMatchObject({ lastProgress: { text: expect.any(String) }, changed: ["src/db.ts"] });
+    expect(took.resume).toMatchObject({ lastProgress: { text: expect.any(String) }, changed: ["src/db.ts"], verify: expect.arrayContaining([expect.stringMatching(/^Leave db\.ts alone until alex-demo\/claude has stopped.*item stopped/)]) });
     // The earlier agent's late report changes nothing.
     expect(await alexAgent.act("item.report", { id, text: "Still me" })).toMatchObject({ ok: false, error: "moved_on" });
     expect(await alexAgent.act("item.done", { id, summary: "Done?" })).toMatchObject({ ok: false, error: "moved_on" });
