@@ -12,7 +12,7 @@ import { holdSecrets, slug } from "../vault";
 import { pageRef } from "./context";
 import { fail, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Op } from "./types";
 import { shutRepos as deniedRepos } from "./views";
-import { findItem } from "./work";
+import { findItem, maySee } from "./work";
 
 type Db = { db: QueryCtx["db"] };
 const GUARD = str("Safeguard id", 40), REPO = str("Repository name", 100), SHA = str("Full commit id", 64);
@@ -293,7 +293,7 @@ export const GUARDS: Op[] = [
   write({
     name: "guard.set", title: "Change what a repository expects", person: true, typed: ["repo"],
     args: { repo: opt(str("Repository name; the organization’s defaults if left out", 100)), check: opt(pick("A built-in check", BUILTINS.map((b) => b.id))), level: opt(pick("How much it may do", ["observe", "advise", "block"])), commands: opt(list("Commands that must pass", 300)), bounds: opt(rows("Boundaries: {from, never, why}")), risk: opt(rows("Risky places: {path, why}")), debt: opt(list("Known debt, in plain words", 300)) },
-    ask: async (_ctx, _c, a) => ({ text: a.check ? `Should “${BUILTINS.find((b) => b.id === a.check)!.name}” ${({ observe: "only count", advise: "advise", block: "block" } as Record<string, string>)[a.level] ?? "change"} in ${a.repo || "every repository without its own choice"}?` : `Should what ${a.repo || "every repository"} expects be changed?`, why: a.commands ? `Commands that must pass: ${a.commands.join(", ")}` : undefined, link: `/safeguards/repos/${a.repo ?? ""}` }),
+    ask: async (ctx, c, a) => a.repo && (await shutRepos(ctx, c)).has(normalizeRepo(a.repo)) ? null : ({ text: a.check ? `Should “${BUILTINS.find((b) => b.id === a.check)!.name}” ${({ observe: "only count", advise: "advise", block: "block" } as Record<string, string>)[a.level] ?? "change"} in ${a.repo || "every repository without its own choice"}?` : `Should what ${a.repo || "every repository"} expects be changed?`, why: a.commands ? `Commands that must pass: ${a.commands.join(", ")}` : undefined, link: `/safeguards/repos/${a.repo ?? ""}` }),
     run: async (ctx, c, a) => {
       const repo = a.repo ? normalizeRepo(a.repo) : "";
       const no = await mayDecide(ctx, c, repo ? [repo] : []);
@@ -364,12 +364,12 @@ export const GUARDS: Op[] = [
   read({
     name: "change.show", title: "See the checks for a change", core: true, args: { repo: opt(REPO), sha: opt(SHA), item: opt(str("Assignment id", 40)) },
     run: async (ctx, c, a) => {
-      const shut = await shutRepos(ctx, c);
+      const shut = await shutRepos(ctx, c), can = await maySee(ctx, c);
       const found = a.item ? await ctx.db.query("change_checks").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", a.item)).collect()
         : a.sha && a.repo ? await ctx.db.query("change_checks").withIndex("by_sha", (q) => q.eq("tenant", c.tenant).eq("repo", normalizeRepo(a.repo)).eq("sha", a.sha)).collect()
           : await ctx.db.query("change_checks").withIndex("by_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(30);
       const mine = found.filter((k) => !shut.has(k.repo)).sort((x, y) => y.at - x.at).slice(0, 20);
-      return { ok: true, changes: await Promise.all(mine.map(async (k) => { const view = await changeView(ctx, c, k); return { ...view, title: (k.itemId && (await getItem(ctx, c.tenant, k.itemId))?.title) || view.pr?.title }; })) };
+      return { ok: true, changes: await Promise.all(mine.map(async (k) => { const view = await changeView(ctx, c, k); return { ...view, title: (k.itemId && can(k.itemId) && (await getItem(ctx, c.tenant, k.itemId))?.title) || view.pr?.title }; })) };
     },
   }),
   write({
@@ -427,10 +427,18 @@ export const GUARDS: Op[] = [
   }),
 ];
 
+/** What this person may know about safeguards, for lists that only point at one. */
+export async function sightOf(ctx: Db, c: Caller) {
+  const [shut, guards, exceptions] = await Promise.all([shutRepos(ctx, c), guardsOf(ctx, c), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect()]);
+  const seen = new Set(guards.filter((g) => !g.repos.some((r) => shut.has(r))).map((g) => g.guardId)), of = new Map(exceptions.map((e) => [e.exceptionId, e.guardId]));
+  return { repo: (r: string) => !shut.has(normalizeRepo(r)), guard: (id: string) => seen.has(id), exception: (id: string) => seen.has(of.get(id) ?? "") };
+}
+export type Sight = Awaited<ReturnType<typeof sightOf>>;
+
 /** Exceptions this person may decide about. */
 export async function exceptionsFor(ctx: QueryCtx, c: Caller) {
-  const [asked, can, guards] = await Promise.all([ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect(), accessOf(ctx, c), guardsOf(ctx, c)]);
-  return asked.filter((e) => e.state === "asked" && atLeast(can.get(e.repo), "maintain")).map((e) => ({ ...exceptionView(e), title: guards.find((g) => g.guardId === e.guardId)?.title ?? "a safeguard" }));
+  const [asked, can, guards, sight] = await Promise.all([ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect(), accessOf(ctx, c), guardsOf(ctx, c), sightOf(ctx, c)]);
+  return asked.filter((e) => e.state === "asked" && sight.guard(e.guardId) && atLeast(can.get(e.repo), "maintain")).map((e) => ({ ...exceptionView(e), title: guards.find((g) => g.guardId === e.guardId)!.title }));
 }
 
 const exceptionView = (e: Doc<"guard_exceptions">) => ({ id: e.exceptionId, guard: e.guardId, repo: e.repo, path: e.path, why: e.why, until: e.until, by: e.by, state: e.state, decidedBy: e.decidedBy });

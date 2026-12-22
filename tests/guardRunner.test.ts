@@ -127,6 +127,20 @@ describe("proving and fixing", () => {
     expect(sent).toContain(`"sha":"${git("rev-parse", "HEAD")}"`);
     expect(sent).toContain("--key guard-");
   });
+  it("gives a report its own key when anything it says differs, and the same key when nothing does", () => {
+    const fake = path.join(dir, "lattice"), log = path.join(dir, "log");
+    writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nif [ "$2" = guard.bundle ]; then tr -d '\\n' < '${rules()}'; else echo '{"ok":true,"say":"Recorded."}'; fi\n`); chmodSync(fake, 0o755);
+    commit({ "src/list.js": FIXED });
+    for (const more of [[], ["--item", "a_1"], ["--item", "a_2"], ["--item", "a_1"]]) run(["check", "--base", "main", "--fast", "--repo", "reader-app", ...more], { LATTICE_BIN: fake });
+    const keys = [...readFileSync(log, "utf8").matchAll(/change\.report.*--key (\S+)/g)].map((m) => m[1]);
+    expect(keys).toHaveLength(4); expect(new Set(keys.slice(0, 3)).size).toBe(3); expect(keys[3]).toBe(keys[1]);
+  });
+  it("reads a brace that never closes as a plain character", () => {
+    // In its own process: a pattern that never ends could not be timed out from inside this one.
+    const read = (glob: string, file: string) => spawnSync(process.execPath, ["--input-type=module", "-e", `import { globToRegExp } from ${JSON.stringify(path.join(BIN, "lattice-guard"))}; console.log(globToRegExp(${JSON.stringify(glob)}).test(${JSON.stringify(file)}))`], { encoding: "utf8", timeout: 5000 });
+    expect(read("src/{foo", "src/{foo")).toMatchObject({ status: 0, stdout: "true\n" });
+    expect(read("src/{foo", "src/foo").stdout).toBe("false\n"); expect(read("src/{a,b}.ts", "src/b.ts").stdout).toBe("true\n");
+  });
 });
 
 describe("Lattice as tools", () => {

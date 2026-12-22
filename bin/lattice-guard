@@ -24,7 +24,7 @@ export function globToRegExp(glob) {
     if (c === "*" && glob[i + 1] === "*") { i++; if (glob[i + 1] === "/") { i++; out += "(?:.*/)?"; } else out += ".*"; }
     else if (c === "*") out += "[^/]*";
     else if (c === "?") out += "[^/]";
-    else if (c === "{") { const end = glob.indexOf("}", i); out += `(?:${glob.slice(i + 1, end).split(",").map((x) => x.replace(/[.+^$()|[\]\\]/g, "\\$&")).join("|")})`; i = end; }
+    else if (c === "{") { const end = glob.indexOf("}", i); if (end < 0) { out += "\\{"; continue; } out += `(?:${glob.slice(i + 1, end).split(",").map((x) => x.replace(/[.+^$()|[\]\\]/g, "\\$&")).join("|")})`; i = end; }
     else out += c.replace(/[.+^$()|[\]\\]/g, "\\$&");
   }
   return new RegExp(`^${out}$`);
@@ -239,7 +239,9 @@ function doCheck(o) {
   const top = root(), b = rules(top, o), r = check(top, b, o);
   if (o.json) console.log(JSON.stringify(r)); else say(r);
   if (!o["no-report"] && !o.rules) {
-    const sent = lattice("change.report", { repo: b.repo, sha: r.sha, base: r.base, risk: r.risk, rows: r.rows.map(({ id, state, text }) => ({ id, state, text })), hits: r.hits, ...(o.item ? { item: o.item } : {}) }, `guard-${r.sha}-${createHash("sha256").update(JSON.stringify(r.rows)).digest("hex").slice(0, 12)}`);
+    // The same revision can be reported again for another assignment or base, so the key covers all that is sent.
+    const report = { repo: b.repo, sha: r.sha, base: r.base, risk: r.risk, rows: r.rows.map(({ id, state, text }) => ({ id, state, text })), hits: r.hits, ...(o.item ? { item: o.item } : {}) };
+    const sent = lattice("change.report", report, `guard-${r.sha}-${createHash("sha256").update(JSON.stringify(report)).digest("hex").slice(0, 12)}`);
     if (!o.json) console.log(sent.say ?? "Not reported.");
   }
   process.exit(r.blocked ? 1 : 0);

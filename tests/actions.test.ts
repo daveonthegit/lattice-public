@@ -566,6 +566,57 @@ describe("adding work from the command line", () => {
   });
 });
 
+describe("work in a repository the caller cannot open", () => {
+  async function closed() {
+    const x = await team();
+    const secret = await x.add("Sync payroll between two offices", { repo: "payroll" });
+    await x.jordanAgent.act("item.start", { id: secret });
+    await x.t.run(async (ctx) => { await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "none", checkedAt: Date.now() } as any); });
+    return { ...x, secret };
+  }
+  const HIDDEN = /between two offices/;
+
+  it("is not named as similar when an assignment starts", async () => {
+    const { alexAgent, samAgent, add, secret } = await closed();
+    const one = await add("Sync payroll between both offices"), two = await add("Sync payroll between the two offices");
+    const r = await alexAgent.act("item.start", { id: one });
+    expect(r).toMatchObject({ ok: true, similar: [] }); expect(JSON.stringify(r)).not.toMatch(HIDDEN); expect(JSON.stringify(r)).not.toContain(secret);
+    expect((await samAgent.act("item.start", { id: two })).similar.map((s: any) => s.id)).toEqual(expect.arrayContaining([one, secret]));
+  });
+
+  it("still keeps a project and a milestone open, without saying what it is", async () => {
+    const { alex, jordan, add, secret } = await closed();
+    const milestone = (await alex.act("milestone.add", { project: "reader", title: "Offices agree" })).id;
+    const seen = await add("Show the office", { milestone });
+    await jordan.act("item.edit", { id: secret, milestone });
+    const tries = async (who: typeof alex) => [await who.act("project.edit", { project: "reader", status: "done" }), await who.act("milestone.done", { project: "reader", milestone, evidence: "Tried" })];
+    for (const r of await tries(alex)) {
+      expect(r).toMatchObject({ ok: false, error: "work_left", open: [{ id: seen, title: "Show the office" }] });
+      expect(r.say).toContain("in a repository you cannot open"); expect(JSON.stringify(r)).not.toMatch(HIDDEN); expect(JSON.stringify(r)).not.toContain(secret);
+    }
+    for (const r of await tries(jordan)) { expect(r.open.map((o: any) => o.id).sort()).toEqual([seen, secret].sort()); expect(r.say).toMatch(HIDDEN); }
+    await alex.act("item.drop", { id: seen, why: "Not needed" });
+    for (const r of await tries(alex)) expect(r).toMatchObject({ ok: false, error: "work_left", open: [] });
+  });
+
+  it("is not named when files, waiting work or news meet it", async () => {
+    const { t, alex, alexAgent, jordan, jordanAgent, add, secret } = await closed();
+    await jordanAgent.act("item.plan", { id: secret, paths: ["src/pay.ts"] });
+    const plain = await add("Print pay slips", { repo: undefined });
+    const r = await alexAgent.act("item.start", { id: plain, repo: "payroll", paths: ["src/pay.ts"] });
+    expect(r).toMatchObject({ ok: false, error: "not_found" }); expect(JSON.stringify(r)).not.toContain(secret);
+    const first = await add("Choose a printer"); await jordan.act("item.wait", { id: secret, on: first });
+    await alexAgent.act("item.start", { id: first });
+    const done = await alexAgent.act("item.done", { id: first, summary: "Chosen" });
+    expect(done).toMatchObject({ ok: true, unblocked: [] }); expect(done.say).not.toContain("can start now");
+    const mine = await add("Buy paper", { owner: "alex-demo" }); await jordan.act("item.wait", { id: mine, on: secret });
+    await jordanAgent.act("item.done", { id: secret, summary: "Both offices agree" });
+    const news = (await alex.read("inbox.list")).notices.map((n: any) => n.text).join("\n");
+    expect(news).toContain("“Buy paper” can start: other work is done."); expect(news).toContain("now waits for other work"); expect(news).not.toMatch(HIDDEN);
+    expect(await t.run((ctx) => ctx.db.query("notices").collect()).then((all) => all.filter((n) => n.login === "alex-demo" && HIDDEN.test(n.text) && !n.itemId))).toEqual([]);
+  });
+});
+
 describe("decisions kept for people", () => {
   it("records an agent's wish once, changes nothing, and runs it when a person agrees", async () => {
     const { alex, jordanAgent, alexAgent } = await team();

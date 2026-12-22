@@ -3,9 +3,9 @@
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { notify } from "../coord";
 import { sha256Hex } from "../ids";
-import { GUARDS } from "./guards";
+import { GUARDS, sightOf } from "./guards";
 import { KNOW } from "./know";
-import { askForApproval, PEOPLE } from "./people";
+import { approvalView, askForApproval, PEOPLE } from "./people";
 import { ROADMAP } from "./roadmap";
 import { checkArgs, fail, inputSchema, opt, pick, str, usage, write, type Caller, type Op, type Outcome } from "./types";
 import { TEAM } from "./team";
@@ -17,7 +17,7 @@ const DECIDE: Op = write({
     // Unlike other person-only actions, asking for permission to give permission makes no sense.
     if (!c.person) return fail(403, "person_only", "Only a person can decide this, on the web page.");
     const row = await ctx.db.query("approvals").withIndex("by_approvalId", (q) => q.eq("tenant", c.tenant).eq("approvalId", a.approval)).first();
-    if (!row) return fail(404, "not_found", "There is no such request.");
+    if (!row || !(await approvalView(ctx, c, row, await sightOf(ctx, c)))) return fail(404, "not_found", "There is no such request.");
     if (row.state !== "open") return { ok: true, state: row.state, say: `Already ${row.state}.` };
     let result: Outcome | undefined;
     if (a.answer === "agree") {
@@ -29,7 +29,7 @@ const DECIDE: Op = write({
     }
     const state = a.answer === "agree" ? ("agreed" as const) : ("refused" as const);
     await ctx.db.patch(row._id, { state, decidedBy: c.login, note: a.note, decidedAt: c.now });
-    await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, text: `${c.login} ${state}: ${row.text}${a.note ? `. ${a.note}` : ""}` });
+    await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, link: row.link, text: `${c.login} ${state}: ${row.text}${a.note ? `. ${a.note}` : ""}` });
     return { ok: true, state, say: result?.say ?? "Refused. Nothing changed.", ...(result?.undo ? { undo: result.undo } : {}) };
   },
 });
@@ -58,7 +58,7 @@ async function settleAsked(ctx: MutationCtx, c: Caller, op: Op, args: Record<str
   const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
   for (const row of open.filter((r) => r.op === op.name && key(JSON.parse(r.argsJson)) === key(args))) {
     await ctx.db.patch(row._id, { state: "agreed", decidedBy: c.login, decidedAt: c.now });
-    await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, text: `${c.login} agreed: ${row.text}` });
+    await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, link: row.link, text: `${c.login} agreed: ${row.text}` });
   }
 }
 

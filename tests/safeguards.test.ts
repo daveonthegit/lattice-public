@@ -133,6 +133,38 @@ describe("what a safeguard may do", () => {
     expect(await seen(h.jordanAgent)).not.toMatch(/payroll|paySalary|Salaries/);
   });
 
+  it("keeps requests, exceptions and news about a closed repository from everyone who may not read it", async () => {
+    const h = await setup();
+    await h.t.run(async (ctx) => {
+      await ctx.db.insert("vault_sources", { tenant: "acme", repo: "payroll", owner: "example-org", state: "ready", claim: 0, pages: 0, held: 0, areas: [], connectedBy: "alex-demo", connectedAt: 1 } as any);
+      await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "maintain", checkedAt: Date.now() } as any);
+    });
+    for (const n of [1, 2]) await h.alexAgent.act("guard.correct", { repo: "payroll", cause: "salary rounding", said: "Rounded twice", ref: `example-org/payroll#${n}`, bad: "round(round(salary))" });
+    const { id } = await h.alexAgent.act("guard.propose", { ...PROPOSAL, title: "Salaries are rounded once", rootCause: "Salary has two rounders", cause: "salary-rounding", repos: ["payroll", REPO] });
+    const asked = [await h.alexAgent.act("guard.level", { guard: id, level: "observe" }), await h.alexAgent.act("guard.set", { repo: " payroll ", commands: ["npm run payroll"] })];
+    await h.alex.act("guard.level", { guard: id, level: "observe" });
+    await h.alexAgent.act("guard.except", { guard: id, repo: REPO, path: "src/salary.ts", why: "Salary import", days: 3 });
+    const exception = (await h.alex.read("inbox.list")).exceptions[0].id;
+    asked.push(await h.alexAgent.act("guard.decide", { exception, answer: "agree" }));
+    expect(asked.every((r) => r.ok && r.asked)).toBe(true);
+    const lists = async (who: Hand) => JSON.stringify([await who.read("approval.list"), await who.read("inbox.list"), await who.read("approval.list", { id: asked[1].asked })]), secret = /payroll|salar/i;
+    expect((await h.alex.read("approval.list")).approvals).toHaveLength(3);
+    // Someone GitHub never spoke of is shut out like someone it refused.
+    expect(await lists(h.jordan)).not.toMatch(secret); expect(await lists(h.jordanAgent)).not.toMatch(secret);
+    for (const r of asked) expect(await h.jordan.act("approval.decide", { approval: r.asked, answer: "refuse" })).toMatchObject({ ok: false, error: "not_found" });
+    expect(await h.jordanAgent.act("guard.set", { repo: "payroll", commands: ["true"] })).toMatchObject({ ok: false, error: "not_found" });
+    // Losing access closes what was already asked, decided and told, and keeps the rest.
+    await h.alex.act("approval.decide", { approval: asked[2].asked, answer: "agree" });
+    const plain = await proposed(h);
+    expect(await lists(h.alex)).toMatch(secret);
+    await h.t.run(async (ctx) => { for (const r of await ctx.db.query("repo_access").collect()) if (r.repo === "payroll") await ctx.db.delete(r._id); });
+    expect(await lists(h.alex)).not.toMatch(secret);
+    expect(JSON.stringify(await h.jordanAgent.act("inbox.hear"))).not.toMatch(secret);
+    const other = await agent(h.t, "alex-demo", "gemini");
+    expect(JSON.stringify(await other.act("inbox.hear"))).not.toMatch(secret);
+    expect((await h.alex.read("inbox.list")).notices.map((n: any) => n.link)).toEqual([`/safeguards/${plain}`]);
+  });
+
   it("lets only someone who maintains the repository decide", async () => {
     const h = await setup(), id = await proposed(h);
     expect(await h.jordan.act("guard.level", { guard: id, level: "observe" })).toMatchObject({ ok: false, error: "not_allowed" });

@@ -74,6 +74,12 @@ export async function record(ctx: MutationCtx, c: Ident, op: string, payload: Re
   await appendEvent(ctx, { at: c.now, actor: c.actor, type: "coord", tenant: c.tenant, payload: { op, ...payload } });
 }
 
+/** The title of other work, for news to someone who may not be allowed to know it. */
+export async function titleFor(ctx: Db, tenant: string, login: string | undefined, other: Item): Promise<string> {
+  const rows = other.repo && login ? await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", tenant).eq("login", login)).collect() : [];
+  return rows.some((r) => r.repo === other.repo && r.level === "none") ? "other work" : `“${other.title}”`;
+}
+
 // ---- items and their order ------------------------------------------------
 
 export async function getItem(ctx: Db, tenant: string, itemId: string): Promise<Item | null> {
@@ -352,7 +358,7 @@ export async function finish(
   const byId = new Map(all.map((i) => [i.itemId, i]));
   const unblocked = all.filter((i) => !isClosedState(i.state) && i.dependsOn.includes(item.itemId) && unmetDeps(i, byId).length === 0);
   for (const u of unblocked) {
-    await notify(ctx, c, u.ownerLogin, { kind: "unblocked", itemId: u.itemId, evenSelf: true, text: `“${u.title}” can start: “${item.title}” is done.` });
+    await notify(ctx, c, u.ownerLogin, { kind: "unblocked", itemId: u.itemId, evenSelf: true, text: `“${u.title}” can start: ${await titleFor(ctx, c.tenant, u.ownerLogin, item)} is done.` });
   }
   await notify(ctx, c, item.ownerLogin, { kind: "done", itemId: item.itemId, text: `“${item.title}” is done${proof.kind === "merged" ? ", merged" : ""}.` });
   await record(ctx, c, "item.done", { itemId: item.itemId, projectId: item.projectId, proof: proof.kind, ref: proof.ref });

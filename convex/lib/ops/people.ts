@@ -2,7 +2,7 @@
 // nobody announced.
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
-import { exceptionsFor } from "./guards";
+import { exceptionsFor, sightOf, type Sight } from "./guards";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { DAY_MS } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
@@ -34,15 +34,27 @@ async function findAsk(ctx: { db: QueryCtx["db"] }, c: Caller, id: string) {
 const LEVEL_WORD: Record<string, string> = { observe: "Start counting", advise: "Let it advise", fix: "Let it fix", block: "Let it block", retired: "Switch it off" };
 
 /** What a request says, and whether this person may even know about it. */
-async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">) {
+export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">, sight: Sight) {
   const args = JSON.parse(a.argsJson) as Record<string, any>;
-  if (typeof args.page === "string" && !(await openPage(ctx, c, args.page))) return null;
-  if (typeof args.repo === "string" && args.repo && (await shutRepos(ctx, c)).has(args.repo)) return null;
+  if (args.page && !(await openPage(ctx, c, args.page))) return null;
+  if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
   return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || "Agree" };
 }
 
+/** News about a safeguard, a page or a request is closed with the thing it is about. */
+async function newsOpen(ctx: QueryCtx, c: Caller, sight: Sight, link?: string): Promise<boolean> {
+  const repo = link?.match(/^\/safeguards\/repos\/(.+)/)?.[1];
+  if (repo) return sight.repo(repo);
+  const [, kind, id] = link?.match(/^\/(safeguards|knowledge\/page|approvals)\/([^/?#]+)/) ?? [];
+  if (!kind) return true;
+  if (kind === "safeguards") return sight.guard(id);
+  if (kind !== "approvals") return !!(await openPage(ctx, c, decodeURIComponent(id)));
+  const row = await ctx.db.query("approvals").withIndex("by_approvalId", (q) => q.eq("tenant", c.tenant).eq("approvalId", id)).first();
+  return !!row && !!(await approvalView(ctx, c, row, sight));
+}
+
 export async function needsYou(ctx: QueryCtx, c: Caller) {
-  const [items, asks, mineAsks, requests, open, notices, shut] = await Promise.all([
+  const [items, asks, mineAsks, requests, open, recent, shut, sight] = await Promise.all([
     tenantItems(ctx, c.tenant),
     ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
     ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "counter")).collect(),
@@ -50,13 +62,15 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
     ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
     ctx.db.query("notices").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).order("desc").take(60),
     shutRepos(ctx, c),
+    sightOf(ctx, c),
   ]);
   const see = new Map(items.filter((i) => !i.repo || !shut.has(i.repo)).map((i) => [i.itemId, i]));
   const about = (id?: string) => { const i = id ? see.get(id) : undefined; return i && { id: i.itemId, title: i.title }; };
   // News that asked for a decision is over once that decision was made.
   const begun = new Set((await ctx.db.query("guards").withIndex("by_guardId", (q) => q.eq("tenant", c.tenant)).collect()).filter((g) => g.level !== "proposed").map((g) => `/safeguards/${g.guardId}`));
   const over = (n: Doc<"notices">) => n.kind === "guard" && n.needsYou && !!n.link && begun.has(n.link);
-  const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a)))).filter((a) => a !== null);
+  const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a, sight)))).filter((a) => a !== null);
+  const told = await Promise.all(recent.map((n) => newsOpen(ctx, c, sight, n.link))), notices = recent.filter((_, i) => told[i]);
   return {
     exceptions: await exceptionsFor(ctx, c),
     asks: [...mineAsks, ...asks].map((a) => ({ ...askView(a, c.login), about: about(a.ref) })).filter((a) => a.can === "answer" || a.can === "settle"),
@@ -90,8 +104,9 @@ export const PEOPLE: Op[] = [
     // What an agent hears at the start of a turn: each thing once, never twice.
     name: "inbox.hear", title: "Hear what changed since last time", args: {},
     run: async (ctx, c) => {
-      const can = await maySee(ctx, c);
-      const unread = (await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(200)).filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor && (!n.itemId || can(n.itemId))).reverse().slice(0, 12);
+      const can = await maySee(ctx, c), sight = await sightOf(ctx, c);
+      const fresh = (await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(200)).filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor && (!n.itemId || can(n.itemId)));
+      const told = await Promise.all(fresh.map((n) => newsOpen(ctx, c, sight, n.link))), unread = fresh.filter((_, i) => told[i]).reverse().slice(0, 12);
       for (const n of unread) await ctx.db.patch(n._id, { toldAgentAt: c.now });
       const open = (await ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect()).filter((r) => (!r.toActor || r.toActor === c.actor) && can(r.itemId));
       return { ok: true, news: unread.map((n) => ({ text: n.text, itemId: n.itemId })), requests: open.map((r) => ({ id: r.requestId, text: r.text, itemId: r.itemId })) };
@@ -199,8 +214,8 @@ export const PEOPLE: Op[] = [
   read({
     name: "approval.list", title: "See what agents asked a person to decide", args: { id: opt(str("Only this one", 40)) },
     run: async (ctx, c, a) => {
-      const rows = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant)).order("desc").take(100);
-      return { ok: true, approvals: (await Promise.all(rows.filter((r) => !a.id || r.approvalId === a.id).map((r) => approvalView(ctx, c, r)))).filter((x) => x !== null) };
+      const rows = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant)).order("desc").take(100), sight = await sightOf(ctx, c);
+      return { ok: true, approvals: (await Promise.all(rows.filter((r) => !a.id || r.approvalId === a.id).map((r) => approvalView(ctx, c, r, sight)))).filter((x) => x !== null) };
     },
   }),
   read({

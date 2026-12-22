@@ -3,7 +3,7 @@ import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import {
   activeProjects, agentOf, ask, automationOn, base, cleanPaths, closeRequests, closeTo, endIntents, filesChanged, filesOf, finish,
-  freeFiles, getItem, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, unmetDeps, whoHas,
+  freeFiles, getItem, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, titleFor, unmetDeps, whoHas,
   type Ident,
 } from "../coord";
 import { DAY_MS, EXPIRE_AFTER_TOUCH_MS, QUIET_AFTER_MS } from "../constants";
@@ -88,13 +88,16 @@ async function resumeIntent(ctx: MutationCtx, c: Caller, item: Item, actor: stri
 }
 
 async function repoFor(ctx: QueryCtx, c: Caller, item: Item, given?: string): Promise<string | undefined> {
-  return given ?? item.repo ?? (await activeProjects(ctx, c.tenant)).get(item.projectId)?.repos[0];
+  if (given ?? item.repo) return given ?? item.repo;
+  const shut = await shutRepos(ctx, c);
+  return (await activeProjects(ctx, c.tenant)).get(item.projectId)?.repos.find((r) => !shut.has(r));
 }
 
 /** What works does not change with who has it: the last report stays, with its author, until the next one. */
 const keepReport = (i: Item) => (i.progress && !/^(Started|Released|Took over\b.*)$/.test(i.progress.text) ? i.progress : undefined);
 
 async function begin(ctx: MutationCtx, c: Caller, item: Item, a: { branch?: string; repo?: string; paths?: string[] }): Promise<Outcome> {
+  if (a.repo && (await shutRepos(ctx, c)).has(a.repo)) return fail(404, "not_found", `There is nothing about ${a.repo} that you can open.`);
   const repo = await repoFor(ctx, c, item, a.repo);
   const planned = (await filesOf(ctx, c.tenant, item.itemId)).filter((f) => f.state === "planned").map((f) => f.path);
   const again = item.ownerActor === c.actor && item.state === "in_progress";
@@ -141,7 +144,7 @@ export async function chooseNext(ctx: QueryCtx, c: Caller, w: World, f: { projec
     if (i.ownerLogin && !mineWaiting && !(silent && resume && i.state === "in_progress")) continue;
     if (i.state === "blocked") { passed.push({ item: i, why: i.blockedReason ?? "blocked" }); continue; }
     const deps = unmetDeps(i, w.byId);
-    if (deps.length) { passed.push({ item: i, why: `waits for ${deps.join(", ")}` }); continue; }
+    if (deps.length) { passed.push({ item: i, why: `waits for ${deps.filter((d) => w.byId.has(d)).join(", ") || "other work"}` }); continue; }
     const twin = closeTo(i, w.stack.filter((o) => agentOf(o.ownerActor)))[0];
     if (twin && !silent) { passed.push({ item: i, why: `looks like ${twin.item.itemId}, already under way` }); continue; }
     const files = w.files.filter((x) => x.itemId === i.itemId);
@@ -158,7 +161,7 @@ async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: stri
   const before = { actor: item.ownerActor, login: item.ownerLogin, agent: agentOf(item.ownerActor) };
   const w = await loadWorld(ctx, c);
   const waits = unmetDeps(item, w.byId);
-  if (waits.length) return fail(409, "waits", `“${item.title}” still waits for other work.`, { waitsOn: waits });
+  if (waits.length) return fail(409, "waits", `“${item.title}” still waits for other work.`, { waitsOn: waits.filter((d) => w.byId.has(d)) });
   const oldBranch = item.branch;
   // The earlier agent may still push: give the new one a branch of its own.
   const branch = a.branch ?? (before.agent && oldBranch ? `${oldBranch}-${agentOf(c.actor) ?? c.login}` : oldBranch);
@@ -353,7 +356,7 @@ export const WORK: Op[] = [
       const graph = new Map((await tenantItems(ctx, c.tenant)).map((i) => [i.itemId, i.dependsOn]));
       if (hasDependencyCycle(item.itemId, [...item.dependsOn, other.itemId], graph)) return fail(409, "would_loop", `“${other.title}” already waits for this one.`);
       await ctx.db.patch(item._id, { dependsOn: [...new Set([...item.dependsOn, other.itemId])], updatedAt: c.now, updatedBy: c.actor });
-      await notify(ctx, c, item.ownerLogin, { kind: "waits", itemId: item.itemId, text: `“${item.title}” now waits for “${other.title}”.` });
+      await notify(ctx, c, item.ownerLogin, { kind: "waits", itemId: item.itemId, text: `“${item.title}” now waits for ${await titleFor(ctx, c.tenant, item.ownerLogin, other)}.` });
       await record(ctx, c, "item.wait", { itemId: item.itemId, on: other.itemId });
       return { ok: true, id: item.itemId, say: `“${item.title}” waits for “${other.title}”.` };
     },
@@ -384,7 +387,7 @@ export const WORK: Op[] = [
       if (offered) return accept(ctx, c, item, a.branch);
       const started = await begin(ctx, c, item, a);
       if (!started.ok) return started;
-      const twins = closeTo(item, (await tenantItems(ctx, c.tenant)).filter((o) => agentOf(o.ownerActor)));
+      const shut = await shutRepos(ctx, c), twins = closeTo(item, (await tenantItems(ctx, c.tenant)).filter((o) => agentOf(o.ownerActor) && (!o.repo || !shut.has(o.repo))));
       return { ...started, similar: twins.map((t) => ({ id: t.item.itemId, title: t.item.title, owner: t.item.ownerLogin })), ...(await packFor(ctx, c, (await getItem(ctx, c.tenant, item.itemId))!)) };
     },
   }),
@@ -465,7 +468,8 @@ export const WORK: Op[] = [
       if (open) return fail(409, "not_merged", `${open.repo}#${open.number} is still open on GitHub. This is done when it merges; Lattice marks it by itself.`, { url: open.url });
       const merged = prs.find((p) => p.state === "merged");
       if (a.pr) await ctx.db.patch(item._id, { linkedPrUrls: urls });
-      const { unblocked } = await finish(ctx, c, item, merged ? { kind: "merged", ref: merged.url } : { kind: "said", ref: urls[0] }, a.summary);
+      const can = await maySee(ctx, c), { unblocked: all } = await finish(ctx, c, item, merged ? { kind: "merged", ref: merged.url } : { kind: "said", ref: urls[0] }, a.summary);
+      const unblocked = all.filter((u) => can(u.itemId));
       return { ok: true, id: item.itemId, proof: merged ? "merged" : "said", unblocked: unblocked.map((u) => u.itemId), say: `“${item.title}” is done.${merged ? "" : " Nothing merged was found, so it shows as reported, not proved."}${unblocked.length ? ` ${unblocked.length} can start now.` : ""}` };
     },
   }),
@@ -624,7 +628,7 @@ export const WORK: Op[] = [
         ...(item.ownerActor && item.ownerActor !== into.ownerActor && agentOf(item.ownerActor) && into.ownerLogin ? { helpers: [...(into.helpers ?? []).filter((h) => h.actor !== item.ownerActor), { actor: item.ownerActor, part: `From “${item.title}”`.slice(0, 160), at: c.now }] } : {}),
       });
       await dropItem(ctx, c, item, `Same work as “${into.title}”`, into.itemId);
-      await notify(ctx, c, into.ownerLogin, { kind: "merged", itemId: into.itemId, text: `${c.login} folded “${item.title}” into “${into.title}”.` });
+      await notify(ctx, c, into.ownerLogin, { kind: "merged", itemId: into.itemId, text: `${c.login} folded ${await titleFor(ctx, c.tenant, into.ownerLogin, item)} into “${into.title}”.` });
       return { ok: true, id: into.itemId, folded: item.itemId, say: `“${item.title}” is now part of “${into.title}”. Its notes and pull requests moved with it.` };
     },
   }),
@@ -833,7 +837,8 @@ async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, in
   await ctx.db.patch(item._id, { state: "dropped", completedAt: c.now, completedBy: c.actor, completedSummary: sanitizeOneLine(why, 280), mergedInto: into, offer: undefined, claimVersion: item.claimVersion + 1, updatedAt: c.now, updatedBy: c.actor });
   // Nothing will ever finish it, so whoever waits for it has to hear that.
   if (!into) for (const i of (await tenantItems(ctx, c.tenant)).filter((x) => !isClosedState(x.state) && x.dependsOn.includes(item.itemId))) {
-    await notify(ctx, c, i.ownerLogin ?? parseActor(i.createdBy).login, { kind: "waits", itemId: i.itemId, evenSelf: true, text: `“${i.title}” waits for “${item.title}”, which was dropped. Let it start, or choose what it waits for.` });
+    const to = i.ownerLogin ?? parseActor(i.createdBy).login;
+    await notify(ctx, c, to, { kind: "waits", itemId: i.itemId, evenSelf: true, text: `“${i.title}” waits for ${await titleFor(ctx, c.tenant, to, item)}, which was dropped. Let it start, or choose what it waits for.` });
   }
   await record(ctx, c, "item.drop", { itemId: item.itemId, why, into });
 }

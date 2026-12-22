@@ -9,7 +9,7 @@ import { updateVisionCore, upsertMilestoneCore, upsertProjectCore } from "../../
 import { pagesFor } from "../access";
 import { pageRef } from "./context";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
-import { loadWorld, toView, type ItemView, type World } from "./views";
+import { loadWorld, shutRepos, toView, type ItemView, type World } from "./views";
 
 type Milestone = Doc<"milestones">;
 const PROJECT = str("Project id", 80), STONE = str("Milestone id", 80);
@@ -53,6 +53,14 @@ function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
   };
 }
 const blockersOf = (open: ItemView[]) => open.filter((v) => ["wait", "settle", "ask", "silent"].includes(v.next.kind)).map((v) => ({ id: v.id, n: v.n, title: v.title, why: v.next.kind === "wait" && v.waitsOn.length && !v.waitsOn.some((r) => r.dropped) ? `Waits for ${v.waitsOn.map((r) => `${r.n ? `#${r.n} ` : ""}“${r.title}”`).join(", ")}` : v.next.text, who: v.next.who, holdingUp: v.holdingUp.length }));
+
+/** Work in a repository the caller cannot open still holds a project up. That it exists is said, and nothing else about it. */
+async function workLeft(ctx: QueryCtx, c: Caller, open: Doc<"work_items">[], where = "") {
+  const shut = await shutRepos(ctx, c), seen = open.filter((i) => !i.repo || !shut.has(i.repo)), one = open.length === 1;
+  const names = `${seen.slice(0, 3).map((i) => `“${i.title}”`).join(", ")}${seen.length > 3 ? " and more" : ""}`;
+  return fail(409, "work_left", seen.length < open.length ? `Work is still open${where}, some of it in a repository you cannot open${seen.length ? `. You can see: ${names}` : ""}. It has to be finished, moved or dropped first.`
+    : `${open.length} ${one ? "assignment is" : "assignments are"} still open${where}: ${names}. Finish, move or drop ${one ? "it" : "them"} first.`, { open: seen.map((i) => ({ id: i.itemId, title: i.title })) });
+}
 
 async function editStone(ctx: MutationCtx, c: Caller, m: Milestone, patch: Partial<Milestone>) {
   await ctx.db.patch(m._id, { ...patch, updatedBy: c.actor, updatedAt: c.now });
@@ -112,7 +120,7 @@ export const ROADMAP: Op[] = [
       const p = await projectOf(ctx, c, a.project);
       if (!p) return fail(404, "not_found", `There is no project ${a.project}.`);
       const open = (await tenantItems(ctx, c.tenant)).filter((i) => i.projectId === p.projectId && !isClosedState(i.state));
-      if (a.status === "done" && open.length) return fail(409, "work_left", `${open.length} ${open.length === 1 ? "assignment is" : "assignments are"} still open in ${p.name}. Finish, move or drop ${open.length === 1 ? "it" : "them"} first.`, { open: open.map((i) => ({ id: i.itemId, title: i.title })) });
+      if (a.status === "done" && open.length) return workLeft(ctx, c, open, ` in ${p.name}`);
       const r = await upsertProjectCore(ctx, { ...c, projectId: p.projectId, name: a.name ?? p.name, summary: p.summary, status: a.status ?? p.status, repos: a.repos ?? p.repos, lead: a.lead ?? p.lead, targetDate: a.target ?? p.targetDate });
       return r.ok ? { ok: true, id: p.projectId, say: `Changed ${a.name ?? p.name}.` } : fail(r.status, r.error, `It could not be changed (${r.error.replace(/_/g, " ")}).`);
     },
@@ -179,7 +187,7 @@ export const ROADMAP: Op[] = [
       if (m.status === "done") return { ok: true, id: m.milestoneId, say: `“${m.title}” was already reached.` };
       const items = (await tenantItems(ctx, c.tenant)).filter((i) => i.projectId === p.projectId && i.milestoneId === m.milestoneId);
       const open = items.filter((i) => !isClosedState(i.state));
-      if (open.length) return fail(409, "work_left", `${open.length} ${open.length === 1 ? "assignment is" : "assignments are"} still open: ${open.slice(0, 3).map((i) => `“${i.title}”`).join(", ")}. Finish, move or drop ${open.length === 1 ? "it" : "them"} first.`, { open: open.map((i) => ({ id: i.itemId, title: i.title })) });
+      if (open.length) return workLeft(ctx, c, open);
       const t = tally(items);
       await editStone(ctx, c, m, { status: "done", summary: [m.summary, `Reached: ${sanitizeOneLine(a.evidence, 400)}`].filter(Boolean).join("\n\n") });
       await record(ctx, c, "milestone.done", { projectId: p.projectId, milestoneId: m.milestoneId, title: m.title, evidence: a.evidence, proved: t.proved, done: t.done });
