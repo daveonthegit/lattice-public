@@ -563,3 +563,29 @@ main.wide.wide { max-width: 1212px; }
 /* Shows that a form goes on below, only while it does. */
 .modal .mbody { background: linear-gradient(var(--raised), var(--raised)) bottom / 100% 20px no-repeat local, linear-gradient(transparent, rgba(150,155,190,.13)) bottom / 100% 16px no-repeat scroll; }
 @media (max-width: 760px) { .ptext { white-space: normal; } }
+main h1:focus, .modeform:focus { outline: none; }
+/* What needs you stands with who has it, so the place of the work keeps its line. */
+.stack-list .c3 .youtag { justify-self: start; margin: 3px 0 0; grid-column: auto; }
+@media (max-width: 760px) { .stack-list .c3 .youtag { margin: 0; } }
+/* A step with nothing to say about it still has its place on the ladder. */
+.rung:empty::before { content: ""; width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #5b5b66; }
+@media (min-width: 1200px) { .even .pcard { grid-template-columns: minmax(0, 520px) minmax(0, 1fr) 150px; gap: 0 40px; } }
+/* A message keeps to the free end of the bar, beside New assignment, and off the path. */
+@media (min-width: 761px) { .toasts { justify-items: end; } }
+/* A link inside a line takes a finger without moving the lines apart. */
+@media (max-width: 760px) {
+  main :is(.quiet, .hint, .cwhy, .corrs, .calm, .lfoot, .blank p) > a.lnk { display: inline; min-height: 0; min-width: 0; padding-block: 14px; margin: 0; }
+  .hits a.lnk, .logl a.lnk { min-height: 44px; margin-block: -11px; } .phead .links { gap: 0 18px; }
+  .fpair { grid-template-columns: minmax(0, 1fr) auto; } .newitem .sizepick button { width: 44px; }
+}
+.steps.firstrun { margin: 18px 0 6px !important; } .steps.firstrun li { padding-bottom: 16px; } .steps.firstrun li > div { display: block !important; border: 0 !important; padding: 0 !important; } .steps.firstrun li > .pin { margin-top: 0 !important; }
+.movemenu .shut { display: none; }
+/* Nothing to send yet: only an outline, unlike the buttons that act. */
+.btn.short { background: transparent; border-color: var(--line-2); color: #a0a0aa; }
+@media (max-width: 760px) {
+  .movemenu .shut { display: flex; border-top: 1px solid var(--line-2); margin-top: 6px; }
+  .rtools .btn.keep[aria-pressed="true"] { border: 1px solid #46549f !important; background: #1a1d2f; }
+  .detail .facts a.lnk { position: relative; display: inline; min-height: 0; min-width: 0; padding-block: 0; } .detail .facts a.lnk::after { content: ""; position: absolute; inset: -12px -6px; }
+}
+/* The page says its own name right below; the bar keeps the way back. */
+@media (max-width: 360px) { .bar .crumb .up ~ .sep, .bar .crumb .up ~ b { display: none; } }

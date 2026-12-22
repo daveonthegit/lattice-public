@@ -265,7 +265,7 @@ try {
     });
     await check("a safeguard is decided at the top of its page, and the decision can be taken back", size, "/safeguards", async ({ page, read }) => {
       await page.getByText("Pages never talk to the network").first().click(); const start = button(page.locator(".decide"), "Start counting"); await start.waitFor();
-      assert.equal(await button(page.locator(".ladder"), "Start counting").count(), 1, "and again below the evidence");
+      assert.equal(await button(page, "Start counting").count(), 1, "in one place only");
       // Beside the evidence on a wide screen; after it on a phone, where the top says where to go.
       if (size === "phone") { assert.ok((await start.boundingBox()).y > (await page.getByText("Accepts 2 of 2 corrected versions").boundingBox()).y, "the evidence comes first"); await button(page, "Go to the decision").click(); await page.waitForTimeout(300); }
       const b = await start.boundingBox(); assert.ok(b.y >= 0 && b.y + b.height < page.viewportSize().height, "the decision is in view"); assert.equal(await page.locator(".subnav [aria-current]").innerText(), "Rules");
@@ -323,7 +323,9 @@ try {
     await check("taking power from a blocking safeguard says first that the way back is longer", size, "/safeguards", async ({ page, read }) => {
       const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Dates are shown with showDate").level;
       await page.getByRole("link", { name: /^Dates are shown/ }).first().click(); await button(page, "Only count…").click(); await page.getByText("There is no way straight back").waitFor(); assert.equal(await level(), "block");
-      await button(page, "Only count").click(); await until(async () => (await level()) === "observe", "it counts");
+      const box = page.locator(".ladder .modeform"); assert.ok(await box.evaluate((e) => e === document.activeElement), "the keyboard is in the question"); await page.waitForTimeout(200); const q = await box.boundingBox(); assert.ok(q.y >= 0 && q.y + q.height <= page.viewportSize().height, "the whole question is in view");
+      await button(page, "Cancel").click(); await button(page, "Only advise…").click(); await page.getByText("no longer fails the check, and agents are only told").waitFor(); assert.equal(await level(), "block", "nothing ended yet"); await button(page, "Cancel").click(); await button(page, "Only count…").click();
+      await button(page, "Only count").click(); await until(async () => (await level()) === "observe", "it counts"); await until(async () => page.evaluate(() => document.activeElement?.tagName === "H1"), "the keyboard goes on from the page's name");
       // Each step up is offered in its own row.
       await button(page.locator(".ladder"), "Let it advise").click(); await until(async () => (await level()) === "advise", "it advises");
     });
@@ -337,6 +339,7 @@ try {
       await button(page, /^Overview/).click(); await page.locator("article code", { hasText: "src/store/articles.ts" }).first().waitFor();
       await page.goto(base + "/safeguards"); const card = page.locator(".ycard.link", { hasText: "Pages never talk to the network" }); await card.getByText("Proposed").waitFor(); await card.getByText("See the evidence and decide").waitFor();
       await page.goto(base + "/"); await page.locator(".grip").nth(3).click(); await button(page, "Move up to #3").waitFor(); await button(page, "Move down to #5").waitFor();
+      if (size === "phone") { await button(page.locator(".movemenu"), "Cancel").click(); await page.locator(".movemenu").waitFor({ state: "detached" }); }
     });
     await check("a search with a slip still finds, and one with no result goes on with the words", size, "/", async ({ page }) => {
       const search = async (q) => { await page.keyboard.press("/"); await page.getByRole("dialog").getByLabel("Search or jump to").fill(q); };

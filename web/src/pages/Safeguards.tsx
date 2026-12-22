@@ -1,6 +1,6 @@
 // Safeguards: what keeps being corrected, the rules made from it, and exactly
 // how much each rule is allowed to do.
-import { useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useParams } from "react-router-dom";
 import { ago, count, day, Do, Empty, file, Fold, Form, Missing, PageRow, Waiting, type PageRef } from "../bits";
 import { useWho, useWhose } from "../ctx";
@@ -65,8 +65,15 @@ const DOES: Record<string, string> = { observe: "Counts what it finds. Nobody is
 const DO: Record<string, string> = { observe: "Start counting", advise: "Let it advise", fix: "Let it fix", block: "Let it block" };
 /** Less power than now is not a start. */
 const doing = (to: string, from: string) => to === "observe" && from !== "proposed" ? "Only count" : to === "advise" && ["fix", "block"].includes(from) ? "Only advise" : DO[to];
-/** A step down that cannot be taken back in one step, so it is asked first. */
-const steep = (to: string, from: string) => to === "observe" && ["fix", "block"].includes(from);
+/** A step that ends blocking for the whole team, or cannot be taken back in one step, is asked first. */
+const steep = (to: string, from: string) => (to === "observe" && from === "fix") || (from === "block" && to !== "block");
+const less: Record<string, string> = { observe: "agents are not told", advise: "agents are only told about it", fix: "the line is changed instead" };
+/** A question in place of the button that asked for it: in view, and the keyboard goes there. */
+function Asked({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { box.current?.scrollIntoView({ block: "center" }); box.current?.focus({ preventScroll: true }); }, []);
+  return <div ref={box} className="modeform" tabIndex={-1} role="group">{children}</div>;
+}
 const OUTCOME: Record<string, string> = { counted: "counted", advised: "agent told", fixed: "fixed", blocked: "check failed", excepted: "exception" };
 
 export function SafeguardPage() {
@@ -84,8 +91,8 @@ export function SafeguardPage() {
         <h2><Level g={g} /></h2><p>{g.enforcement.text}</p>
         <ul className="cks">
           <li className="ck ck-ok"><Icon name="history" /><span><b>Corrected {g.corrections} times</b> <button className="lnkbtn" onClick={() => { const at = document.getElementById("evidence"); at?.querySelector("details")?.setAttribute("open", ""); at?.scrollIntoView({ block: "start" }); at?.focus({ preventScroll: true }); }}>See them</button></span></li>
-          {t ? <Proof ok={t.caughtPast >= t.totalPast && t.passedFixed >= t.totalFixed} name={`Finds ${t.caughtPast} of ${t.totalPast} past mistakes, accepts ${t.passedFixed} of ${t.totalFixed} corrections`} /> : <Proof ok={false} name="Not tried yet" />}
-          {t ? <Proof ok={t.newStopped} name={t.newStopped ? "Only new mistakes count" : "New and old mistakes are not told apart"} /> : null}
+          {t ? t.caughtPast >= t.totalPast && t.passedFixed >= t.totalFixed ? null : <Proof ok={false} name={`Finds ${t.caughtPast} of ${t.totalPast} past mistakes, accepts ${t.passedFixed} of ${t.totalFixed} corrections`} /> : <Proof ok={false} name="Not tried yet" />}
+          {t && !t.newStopped ? <Proof ok={false} name="New and old mistakes are not told apart" /> : null}
           {wrong ? <Proof ok={false} name={`Wrong ${wrong === 1 ? "once" : `${wrong} times`}`} /> : null}
         </ul>
         {g.level === "retired" ? null : !r.mayDecide ? <p className="hint">Someone who maintains {g.repos.join(" or ")} on GitHub decides what it may do.</p> : <>
@@ -126,9 +133,9 @@ export function SafeguardPage() {
       {asked.length ? null : decide}
 
       {g.level !== "retired" ? <section className="dsec" id="may" tabIndex={-1}><h2>What it may do</h2>
-        <ol className="ladder">{g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)).map((n) => { const here = n.level === g.level; return <li key={n.level} className={here ? "here" : ""} aria-current={here || undefined}><span className="rung" aria-hidden="true">{here ? <Icon name="check" size="sm" /> : n.missing.length ? <Icon name="lock-keyhole-minimalistic" size="sm" /> : null}</span><div><b>{n.name}</b>{here ? <span className="nowpill">Now</span> : null}<p>{n.level === "block" ? here ? g.enforcement.text : "Fails the check on a new mistake. Older places never count." : DOES[n.level]}</p>{!here && n.missing.length ? <p className="quiet small">{n.missing.join(" ")}</p> : null}</div>{here ? null : r.mayDecide && !n.missing.length && n.level === "block" ? mode === "block" ? null : <button className="btn" onClick={() => setMode("block")}>{DO.block}…</button> : r.mayDecide && !n.missing.length ? steep(n.level, g.level) ? mode === "less" ? null : <button className="btn" onClick={() => setMode("less")}>{doing(n.level, g.level)}…</button> : <Do op="guard.level" args={{ guard: g.id, level: n.level }}>{doing(n.level, g.level)}</Do> : null}
-          {steep(n.level, g.level) && mode === "less" ? <div className="modeform"><h3>Only count?</h3><div className="hint"><p>{g.level === "block" ? "A new mistake no longer fails the check, and agents are not told." : "It no longer corrects lines, and agents are not told."} That starts at once.</p><p>There is no way straight back: it has to advise again before it may {g.level === "block" ? "block" : "fix"}.</p></div><div className="btnrow"><Do op="guard.level" args={{ guard: g.id, level: n.level }} kind="primary" onDone={() => setMode(null)}>Only count</Do><button className="btn ghost" onClick={() => setMode(null)}>Cancel</button></div></div> : null}
-          {n.level === "block" && mode === "block" && !here ? <div className="modeform"><h3>Let it block?</h3><div className="hint"><p>A new mistake in {g.repos.join(" or ")} fails the check until it is corrected or excepted.</p><p>{g.known ? `${count(g.known, "older place")} never ${g.known === 1 ? "counts" : "count"}.` : "No older place breaks it today."}</p><p>So far it found {count(g.caught, "problem")}{wrong ? ` and was wrong ${wrong === 1 ? "once" : `${wrong} times`}` : " and nobody said it was wrong"}.</p></div><div className="btnrow"><Do op="guard.level" args={{ guard: g.id, level: "block" }} kind="primary" onDone={() => setMode(null)}>{DO.block}</Do><button className="btn ghost" onClick={() => setMode(null)}>Cancel</button></div></div> : null}</li>; })}</ol>
+        <ol className="ladder">{g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)).map((n) => { const here = n.level === g.level; return <li key={n.level} className={here ? "here" : ""} aria-current={here || undefined}><span className="rung" aria-hidden="true">{here ? <Icon name="check" size="sm" /> : n.missing.length ? <Icon name="lock-keyhole-minimalistic" size="sm" /> : null}</span><div><b>{n.name}</b>{here ? <span className="nowpill">Now</span> : null}<p>{n.level === "block" ? here ? g.enforcement.text : "Fails the check on a new mistake. Older places never count." : DOES[n.level]}</p>{!here && n.missing.length ? <p className="quiet small">{n.missing.join(" ")}</p> : null}</div>{here || g.level === "proposed" ? null : r.mayDecide && !n.missing.length && n.level === "block" ? mode === "block" ? null : <button className="btn" onClick={() => setMode("block")}>{DO.block}…</button> : r.mayDecide && !n.missing.length ? steep(n.level, g.level) ? mode === `less-${n.level}` ? null : <button className="btn" onClick={() => setMode(`less-${n.level}`)}>{doing(n.level, g.level)}…</button> : <Do op="guard.level" args={{ guard: g.id, level: n.level }}>{doing(n.level, g.level)}</Do> : null}
+          {steep(n.level, g.level) && mode === `less-${n.level}` ? <Asked><h3>{doing(n.level, g.level)}?</h3><div className="hint"><p>{g.level === "block" ? "A new mistake no longer fails the check" : "It no longer corrects lines"}, and {less[n.level]}. That starts at once, for everyone.</p>{n.level === "observe" ? <p>There is no way straight back: it has to advise again before it may {g.level === "block" ? "block" : "fix"}.</p> : null}</div><div className="btnrow"><Do op="guard.level" args={{ guard: g.id, level: n.level }} kind="primary" onDone={() => setMode(null)}>{doing(n.level, g.level)}</Do><button className="btn ghost" onClick={() => setMode(null)}>Cancel</button></div></Asked> : null}
+          {n.level === "block" && mode === "block" && !here ? <Asked><h3>Let it block?</h3><div className="hint"><p>A new mistake in {g.repos.join(" or ")} fails the check until it is corrected or excepted.</p><p>{g.known ? `${count(g.known, "older place")} never ${g.known === 1 ? "counts" : "count"}.` : "No older place breaks it today."}</p><p>So far it found {count(g.caught, "problem")}{wrong ? ` and was wrong ${wrong === 1 ? "once" : `${wrong} times`}` : " and nobody said it was wrong"}.</p></div><div className="btnrow"><Do op="guard.level" args={{ guard: g.id, level: "block" }} kind="primary" onDone={() => setMode(null)}>{DO.block}</Do><button className="btn ghost" onClick={() => setMode(null)}>Cancel</button></div></Asked> : null}</li>; })}</ol>
       </section> : null}
 
       {r.hits.length ? <section className="dsec"><h2>What it found</h2><ul className="hits">{r.hits.map((h) => <Hit key={h.id} h={h} />)}</ul></section> : null}

@@ -1396,7 +1396,7 @@ readable() { # $1=file
       | if type=="object" then "\($k|text):", (lines|"  "+.)
         elif type=="array" then "\($k|text):", (.[] | select(bare|not) | if type=="object" then ([lines] | to_entries[] | (if .key==0 then "- " else "  " end)+.value) else "- "+text end)
         else "\($k|text): \(value($k))" end;
-    if (.brief|type)=="array" then (.brief[]|text) else (if (.undo|type)=="object" and (.undo.op|type)=="string" then .undo|="lattice do \(.op) --args-json \(.args|tojson|@sh)" else . end) | del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end end' "$1"
+    if (.brief|type)=="array" then (.brief[]|text) else (if (.undo|type)=="object" and (.undo.op|type)=="string" then .undo|=(if (.args|keys)==["id"] and (.args.id|tostring|test("^[a-z0-9]+$")) then "lattice do \(.op) \(.args.id)" else "lattice do \(.op) --args-json \(.args|tojson|@sh)" end) else . end) | del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end end' "$1"
 }
 
 # The closest line of the input to $1, if it is close enough to be a slip.

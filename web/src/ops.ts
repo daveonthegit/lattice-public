@@ -38,6 +38,15 @@ function giveBack(to: HTMLElement | null) {
   back(); setTimeout(back, 120); setTimeout(back, 500);
 }
 
+/** A pressed button often goes away with what it changed. The keyboard then goes on from the name of the page, not from its top. */
+function carryOn(from: HTMLElement | null) {
+  setTimeout(() => {
+    if (!from || from === document.body || from.isConnected || (document.activeElement ?? document.body) !== document.body) return;
+    const h = document.querySelector<HTMLElement>(".detail .dtitle") ?? document.querySelector<HTMLElement>("main h1");
+    if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  }, 300);
+}
+
 /** Runs an action and says what happened. A refusal comes back as a reply, never as an exception. */
 export function useAct() {
   const { session, toast } = useApp(), named = useNamed();
@@ -48,7 +57,7 @@ export function useAct() {
     try { r = (await send({ session, op, args: clean(args), key: newKey() })) as Reply; } catch (e) {
       r = e instanceof ConvexError ? ((typeof e.data === "string" ? JSON.parse(e.data) : e.data) as Reply) : { ok: false, error: "offline", say: "Lattice did not answer. Look again before you retry." };
     }
-    if (!r.ok) toast(named(r.say ?? "That did not work."));
+    if (!r.ok) toast(named(r.say ?? "That did not work.")); else carryOn(from);
     const undo = how.undo ?? (r.undo as { op: string; args: Args } | undefined);
     if (r.ok && !how.quiet && r.say) toast(brief(named(r.say)), undo && { label: "Undo", run: () => void send({ session, ...undo!, key: newKey() }).then((x) => { const back = x as Reply; toast(!back.ok ? named(back.say ?? "Could not undo that.") : undo!.op === "item.move" ? `Undone. Back at #${undo!.args.to}.` : brief(named(`Undone. ${back.say ?? ""}`))); giveBack(from); }, () => toast("Could not undo that.")) });
     return r;

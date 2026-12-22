@@ -166,7 +166,7 @@ export function Shell({
         </aside>
         <div className="mainwrap">
           <header className="bar">
-            <span className="crumb"><span className="m-only"><Mark /></span>{own && own !== title && loc.pathname !== "/" && !work ? <><span className="up">{ROOTS[title] ? <Link to={ROOTS[title]!}>{title}</Link> : title}</span><span aria-hidden="true">/</span><b>{own}</b></> : <b>{title}</b>}</span>
+            <span className="crumb"><span className="m-only"><Mark /></span>{own && own !== title && loc.pathname !== "/" && !work ? <><span className="up">{ROOTS[title] ? <Link to={ROOTS[title]!}>{title}</Link> : title}</span><span className="sep" aria-hidden="true">/</span><b>{own}</b></> : <b>{title}</b>}</span>
             <span className="spacer" />
             <button className="btn ghost icon m-only" aria-label="Search or jump to" onClick={() => setPalette(true)}><Icon name="magnifer" /></button>
             <button className="btn barcta" onClick={() => setFresh({})}>

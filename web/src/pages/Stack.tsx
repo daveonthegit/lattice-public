@@ -70,7 +70,8 @@ function FirstRun() {
   const { openNew } = useApp();
   return (
     <Empty title="Nothing on the list yet">
-      <p>First steps connects a repository and your agent, and ends with a finished assignment. You can also add work right away.</p>
+      <p>First steps takes you through these, to a finished assignment. You can also add work right away.</p>
+      <ol className="steps firstrun">{[["Connect a repository", "Its pages become knowledge everyone can ask."], ["Connect your agent", "Two commands to copy. It then sees this list."], ["Add an assignment", "Say what should exist. Any agent can take it."]].map(([name, text], n) => <li key={name}><span className="pin" aria-hidden="true">{n + 1}</span><div><h3>{name}</h3><p className="hint">{text}</p></div></li>)}</ol>
       <div className="btnrow"><Link className="btn primary" to="/start">First steps</Link><button className="btn" onClick={() => openNew?.()}>Add an assignment</button></div>
     </Empty>
   );
@@ -146,7 +147,7 @@ function Row({ i, now, open, moved, viewer, place, total, onGrab, onMove }: { i:
       <Link id={`i-${i.id}`} className="sbody" to={{ pathname: `/a/${i.id}`, search }} aria-current={open || undefined}>
         <span className="c1">
           <span className="what">{i.title}</span>
-          <span className="where">{you && i.next.kind !== "ask" ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}<Stage state={i.state} />{i.repo ? <span className="mono">{i.repo}</span> : null}{meta.length ? <span className="areas">{meta.join(", ")}</span> : null}</span>
+          <span className="where"><Stage state={i.state} />{i.repo ? <span className="mono">{i.repo}</span> : null}{meta.length ? <span className="areas">{meta.join(", ")}</span> : null}</span>
           <Notes i={i} />
         </span>
         <span className="c2">
@@ -156,6 +157,7 @@ function Row({ i, now, open, moved, viewer, place, total, onGrab, onMove }: { i:
         <span className="c3">
           <span className="owner"><Face login={i.owner} /><span>{i.owner ? who(i.owner) : "Free"}</span></span>
           <span className="ag"><Agent i={i} now={now} /></span>
+          {you && i.next.kind !== "ask" ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}
         </span>
       </Link>
     </li>
@@ -175,12 +177,13 @@ function MoveMenu({ place, total, title, onMove, onClose, grip }: { place: numbe
   }, [grip]);
   const go = (n: number) => { onClose(true); onMove(n); };
   return (
-    <div ref={box} className="menu movemenu" role="group" aria-label={`Move ${title}`}>
+    <div ref={box} className="menu movemenu" role="dialog" aria-label={`Move ${title}`}>
       <p>Now #{place} of {total}</p>
       <button disabled={place === 1} onClick={() => go(place - 1)}>Move up{place > 1 ? ` to #${place - 1}` : ""}</button>
       <button disabled={place === total} onClick={() => go(place + 1)}>Move down{place < total ? ` to #${place + 1}` : ""}</button>
       {place > 2 ? <button onClick={() => go(1)}>Move to the top</button> : null}
       <form onSubmit={(e) => { e.preventDefault(); const n = Math.round(Number(to)); if (n >= 1 && n <= total) go(n); }}><label>Move to <input className="field" type="number" inputMode="numeric" min={1} max={total} value={to} onChange={(e) => setTo(e.target.value)} /></label><button className="btn">Move</button></form>
+      <button type="button" className="shut" onClick={() => onClose(true)}>Cancel</button>
     </div>
   );
 }

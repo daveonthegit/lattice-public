@@ -274,7 +274,7 @@ export const WORK: Op[] = [
     },
   }),
   write({
-    name: "item.next", title: "Take the next assignment (to only look, use stack.list)", core: true,
+    name: "item.next", title: "Take the next assignment (to only look: lattice stack list)", core: true,
     args: { project: opt(str("Only from this project")), repo: opt(str("Only in this repository")), branch: opt(str("Branch you will work on")) },
     run: async (ctx, c, a) => {
       if (!(await automationOn(ctx, c.tenant, "next"))) return fail(409, "automation_off", "Taking work automatically is turned off for this team. Wait to be given an assignment, or start one by its id.");
