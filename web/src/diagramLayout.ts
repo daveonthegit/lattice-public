@@ -76,7 +76,7 @@ export function place(f: Flow, down: boolean): Placed {
   const size = new Map(f.nodes.map((n) => { const lines = wrap(n.label, 22), pad = n.shape === "choice" ? 44 : 28; return [n.id, { lines, w: Math.max(76, Math.max(...lines.map((l) => width(l))) + pad), h: 24 + lines.length * 18 }]; }));
   const labelGap = (r: number) => { const ls = f.edges.filter((e) => e.label && Math.min(rank.get(e.from)!, rank.get(e.to)!) === r && rank.get(e.from) !== rank.get(e.to)); return down ? (ls.length ? 62 : 40) : Math.max(48, ...ls.map((e) => width(e.label!, 6.4) + 34)); };
   const main = (id: string) => (down ? size.get(id)!.h : size.get(id)!.w), cross = (id: string) => (down ? size.get(id)!.w : size.get(id)!.h);
-  const gap = down ? 24 : 22, spans = rows.map((r) => r.reduce((n, id) => n + cross(id), 0) + gap * (r.length - 1)), widest = Math.max(...spans);
+  const gap = down ? 28 : 34, spans = rows.map((r) => r.reduce((n, id) => n + cross(id), 0) + gap * (r.length - 1)), widest = Math.max(...spans);
   const pos = new Map<string, { x: number; y: number }>(); let along = 2;
   rows.forEach((row, r) => { let c = 2 + (widest - spans[r]!) / 2; const thick = Math.max(...row.map(main)); for (const id of row) { const m = along + (thick - main(id)) / 2; pos.set(id, down ? { x: c, y: m } : { x: m, y: c }); c += cross(id) + gap; } along += thick + (r < rows.length - 1 ? labelGap(r) : 0); });
   const far = f.edges.filter((e) => Math.abs(rank.get(e.from)! - rank.get(e.to)!) > 1).length;

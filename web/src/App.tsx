@@ -72,7 +72,7 @@ export function App() {
                 <Route path="knowledge/*" element={<KnowledgeDocPage />} />
                 <Route path="signins" element={<SignInsPage />} />
                 <Route path="text" element={<AsText />} />
-                <Route path="*" element={<div className="loading">Nothing here. <a className="lnk" href="/">Back to Now</a></div>} />
+                <Route path="*" element={<main className="wide"><div className="phead"><h1>There is no page here</h1><p>The address may be old or mistyped. <a className="lnk" href="/">Back to Now</a></p></div></main>} />
               </Routes>
             </Shell>
           )

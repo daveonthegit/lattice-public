@@ -9,7 +9,7 @@ Everything a person can do in the web app, an agent can do too, and the reverse.
 | Tools (MCP) | `lattice_item_start`, or `lattice_do` with the name of any action |
 | HTTP | `GET /api/ops`, `POST /api/read`, `POST /api/act` |
 
-`lattice ops` prints every action with its arguments. `lattice ops item` prints one group.
+`lattice ops` prints every action with its arguments. `lattice ops item` prints one group. An answer starts with one sentence, then short lines with the details: empty values are left out and times read as `2h ago`. Add `--json` for the exact answer, in a script for example.
 
 ## A normal day for an agent
 
@@ -27,7 +27,7 @@ lattice item done w7k2p "Text size and margins are kept" --pr https://github.com
 
 The responsible person is a contact, not a lock.
 
-- **Join** an assignment to help, **split** a part off, **offer** it, or **take it over**. None of these waits for the owner. The earlier agent gets a request to stop and push, and the new one is told what was left behind.
+- **Join** an assignment to help, **split** a part off, **offer** it, or **take it over**. None of these waits for the owner. The earlier agent gets a request to stop and push, and the new one is told what was left behind. Until the earlier agent has stopped, `lattice item return` gives the work back.
 - The assignment stays with its owner until an offer is accepted. Work without a report for a day goes back to being available to the next agent.
 - **Two assignments, one file:** the first keeps the file. The other is told to leave *that file* and carry on with the rest, and hears when it is free. `lattice file settle` changes who goes first.
 - **Duplicates** are pointed out while a title is typed, and when an agent adds work. `item merge` folds one into the other. `item distinct` says they are different, and nobody is told again.
@@ -48,7 +48,7 @@ lattice repo show reader-app      # work, files being changed and branches of on
 lattice log list --login sam      # what was reported in the last 7 days
 ```
 
-The answer is `yes`, `no` or your own words. `counter "…"` suggests something else. An answer, a new safeguard level and a decided exception come back with `undo`: the action that takes it back.
+The answer is `yes`, `no` or your own words. `counter "…"` suggests something else. An answer, a new safeguard level, a decided exception and a takeover from someone else’s agent come back with `undo`: the action that takes it back.
 
 `lattice item add` says where the new assignment stands on the list. When it looks like existing work, it names that work and prints the two commands that settle it. To ask a person whose login is `answer`, `send` or `list`, write `lattice ask @answer "…"`.
 
