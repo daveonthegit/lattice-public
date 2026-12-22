@@ -17,6 +17,13 @@ import { ProjectsPage } from "./pages/Projects";
 import { RepoPage } from "./pages/Repo";
 import { SignInsPage } from "./pages/SignIns";
 import { UnannouncedPage } from "./pages/Unannounced";
+import { ChangePage } from "./pages/Changes";
+import { ApprovalPage } from "./pages/ForYou";
+import { ReaderPage } from "./pages/Reader";
+import { ProjectsRoad, RoadmapPage } from "./pages/Roadmap";
+import { AutomationsPage, ChangesPage, ProfilePage, ResultsPage, SafeguardPage, SafeguardsPage } from "./pages/Safeguards";
+import { StackPage } from "./pages/Stack";
+import { StartPage, VaultChanges, VaultHome, VaultMap, VaultSources, VaultYours } from "./pages/Vault";
 
 export function App() {
   const [session, setSession] = useStoredSession();
@@ -37,15 +44,35 @@ export function App() {
           ) : (
             <Shell session={session} org={info.org} viewer={info.login} onSignOut={() => setSession(null)}>
               <Routes>
-                <Route index element={<NowPage />} />
-                <Route path="projects" element={<ProjectsPage />} />
-                <Route path="projects/:projectId" element={<ProjectDetailPage />} />
+                <Route index element={<StackPage />} />
+                <Route path="a/:id" element={<StackPage />} />
+                <Route path="activity" element={<NowPage />} />
+                <Route path="projects" element={<ProjectsRoad />} />
+                <Route path="projects/:projectId" element={<RoadmapPage />} />
+                <Route path="projects/:projectId/manage" element={<ProjectDetailPage />} />
+                <Route path="backlogs" element={<ProjectsPage />} />
+                <Route path="start" element={<StartPage />} />
+                <Route path="automations" element={<AutomationsPage />} />
+                <Route path="approvals" element={<ApprovalPage />} />
+                <Route path="safeguards" element={<SafeguardsPage />} />
+                <Route path="safeguards/repos" element={<ProfilePage />} />
+                <Route path="safeguards/repos/:repo" element={<ProfilePage />} />
+                <Route path="safeguards/results" element={<ResultsPage />} />
+                <Route path="safeguards/changes" element={<ChangesPage />} />
+                <Route path="safeguards/:id" element={<SafeguardPage />} />
+                <Route path="changes/:repo/:sha" element={<ChangePage />} />
                 <Route path="asks" element={<AsksPage />} />
                 <Route path="i/:id" element={<IntentPage />} />
                 <Route path="people/:login" element={<PersonPage />} />
                 <Route path="repos/:repo" element={<RepoPage />} />
                 <Route path="unannounced" element={<UnannouncedPage />} />
-                <Route path="knowledge" element={<KnowledgePage />} />
+                <Route path="knowledge" element={<VaultHome />} />
+                <Route path="knowledge/page/:id" element={<ReaderPage />} />
+                <Route path="knowledge/map" element={<VaultMap />} />
+                <Route path="knowledge/changes" element={<VaultChanges />} />
+                <Route path="knowledge/history" element={<VaultYours />} />
+                <Route path="knowledge/sources" element={<VaultSources />} />
+                <Route path="knowledge/guides" element={<KnowledgePage />} />
                 <Route path="knowledge/*" element={<KnowledgeDocPage />} />
                 <Route path="signins" element={<SignInsPage />} />
                 <Route path="text" element={<AsText />} />

@@ -1,0 +1,202 @@
+// One knowledge page: as deep as you want it, with where it came from, and a
+// way to ask about, note or correct the very words you are looking at.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { Link, useLocation, useParams } from "react-router-dom";
+import { ago, count, day, Do, Face, Fold, Form, ItemLink, kindName, PageRow, pageUrl, Trust, Waiting, type PageRef } from "../bits";
+import { useApp, useWho } from "../ctx";
+import { copyText } from "../format";
+import { Markdown } from "../Markdown";
+import { useAct, useBusy, useRead, useSteady, useTitle } from "../ops";
+import { Icon } from "../ui";
+import { Answer, VaultNav } from "./Vault";
+
+type Depth = "overview" | "detailed" | "technical";
+const DEPTH: Record<Depth, string> = { overview: "Overview", detailed: "Detailed", technical: "Technical" };
+interface Note { id: string; by: string; quote: string; section?: string; text: string; shared: boolean; at: number; mine: boolean }
+interface Page {
+  page: PageRef & { path: string; article: boolean; by?: string; checkedBy?: string; checkedAt?: number; held: number; commit?: string; source?: string; projectId?: string };
+  depth: Depth; depths: Array<{ depth: Depth; minutes: number }>; text: string; sections: Array<{ id: string; title: string; level: number }>;
+  conflicts: Array<{ why: string; page: PageRef }>; replacedBy?: PageRef; cites: Array<PageRef & { changed: boolean }>; code: string[]; related: PageRef[];
+  tasks: Array<{ id: string; title: string; n: number | null }>; notes: Note[]; me: { progress: number; finished: boolean; bookmarked: boolean; changedSince: boolean };
+}
+interface Picked { quote: string; section: string; x: number; y: number; below: boolean }
+type Panel = { kind: "ask" | "note"; at: Picked } | null;
+
+const saved = (): Depth => { try { const d = localStorage.getItem("lattice.depth"); return d && d in DEPTH ? (d as Depth) : "detailed"; } catch { return "detailed"; } };
+
+export function ReaderPage() {
+  const { id = "" } = useParams();
+  return <Reader key={id} id={id} />;
+}
+
+function Reader({ id }: { id: string }) {
+  const [depth, setDepth] = useState<Depth>(saved), r = useSteady(useRead<Page>("know.read", { page: id, depth })), act = useAct(), who = useWho();
+  const body = useRef<HTMLDivElement>(null), [panel, setPanel] = useState<Panel>(null), [wrong, setWrong] = useState(false);
+  const text = r?.ok ? r.text.replace(/^\s*#\s+.*\n+/, "") : "", ready = !!r?.ok;
+  useTitle(r?.ok ? r.page.title : undefined);
+  const { at: section, resume, dismiss, read } = useProgress(id, body, ready ? r.me : undefined, text, act);
+  useMarks(body, ready ? r.notes : [], text);
+  const pick = useSelection(body, !!panel);
+  const go = useCallback((path: string) => (r?.ok && r.page.repo ? pageUrl(`${r.page.repo}:${path}`) : null), [r]);
+  const doc = useMemo(() => <Markdown text={text} path={r?.ok ? r.page.path : ""} go={go} />, [text, r?.ok && r.page.path, go]);
+  if (!r) return <main className="wide vault"><VaultNav /><Waiting rows={7} label="Opening the page" /></main>;
+  if (!r.ok) return <main className="wide vault"><VaultNav /><div className="blank"><h3>This page cannot be shown</h3><p>{r.say}</p><Link className="btn" to="/knowledge">Knowledge</Link></div></main>;
+  const p = r.page, choose = (d: Depth) => { setDepth(d); try { localStorage.setItem("lattice.depth", d); } catch { /* private window */ } };
+  const minutes = r.depths.find((d) => d.depth === depth)!.minutes, contents = r.sections.length > 1;
+  const toc = <ol>{r.sections.map((s) => <li key={s.id} className={`l${s.level}`}><a href={`#${s.id}`} aria-current={section === s.id ? "location" : undefined}>{s.title}</a></li>)}</ol>;
+  return (
+    <main className="wide vault reader">
+      <VaultNav />
+      <div className={`rcols${contents ? "" : " bare"}`}>
+        {contents ? <nav className="toc" aria-label="On this page"><h2>On this page</h2>{toc}</nav> : null}
+        <article>
+          <header className="rhead">
+            <h1>{p.title}</h1>
+            <p className="rmeta"><span>{kindName(p.kind)}</span>{p.repo ? <span className="mono">{p.repo}</span> : null}<span>{minutes} min</span><Trust p={p} always /></p>
+            <div className="rtools">
+              <div className="filters" role="group" aria-label="How deep">{r.depths.map((d) => <button key={d.depth} aria-pressed={depth === d.depth} onClick={() => choose(d.depth)}>{DEPTH[d.depth]}<span className="quiet">{d.minutes} min</span></button>)}</div>
+              <button className="btn ghost keep" aria-label="Keep for later" aria-pressed={r.me.bookmarked} onClick={() => void act("know.bookmark", { page: id, off: r.me.bookmarked || undefined })}><Icon name="bookmark" size="sm" /><span className="d-only">{r.me.bookmarked ? "Kept" : "Keep"}</span></button>
+            </div>
+          </header>
+          {r.replacedBy ? <p className="flagline"><Icon name="refresh" size="sm" /><span>Replaced by <Link className="lnk" to={pageUrl(r.replacedBy.id)}>{r.replacedBy.title}</Link>. Read that one.</span></p>
+            : p.status !== "verified" ? <p className={`flagline ${p.status === "stale" ? "warnish" : ""}`}><Icon name={p.status === "stale" ? "history" : "question-circle"} size="sm" /><span>{p.why}</span></p> : null}
+          {r.conflicts.map((c) => <p key={c.page.id} className="flagline warnish"><Icon name="danger-triangle" size="sm" /><span>{c.why} <Link className="lnk" to={pageUrl(c.page.id)}>{c.page.title}</Link></span></p>)}
+          {r.me.changedSince ? <p className="flagline"><Icon name="history" size="sm" /><span>This page changed since you read it.</span></p> : null}
+          {contents ? <details className="toc-in"><summary><Icon name="list-check" size="sm" />On this page<span className="side-n">{r.sections.length}</span></summary>{toc}</details> : null}
+          <div ref={body} className="rbody">{doc}</div>
+          {p.held ? <p className="hint">{count(p.held, "line")} looked like a secret and {p.held === 1 ? "is" : "are"} not shown.</p> : null}
+          <footer className="rfoot">
+            {wrong ? <div className="modeform"><Form op="know.flag" args={{ page: id }} fields={[{ name: "why", label: "What is wrong?", kind: "text", max: 280, hint: "Everyone who opens the page sees this until someone fixes it." }]} submit="Mark it" onDone={() => setWrong(false)} onCancel={() => setWrong(false)} /></div>
+              : <div className="btnrow"><Do op="know.check" args={{ page: id }}><Icon name="check-circle" size="sm" />This is right</Do><button className="btn ghost" onClick={() => setWrong(true)}>Something is wrong</button>{!r.me.finished && !read ? <button className="btn ghost" onClick={() => void act("know.progress", { page: id, progress: 1, finished: true }, { quiet: true })}>I have read it</button> : <span className="trust t-verified"><Icon name="check-read" size="sm" />You read this</span>}</div>}
+            <p className="quiet small">{p.by ? <>Written by {who(p.by, "you")}{p.by.includes("/") && !p.by.endsWith("/web") ? ` with ${p.by.split("/")[1]}` : ""}. </> : null}{p.checkedBy && p.checkedAt ? <>Checked by {who(p.checkedBy, "you")}, {day(p.checkedAt)}. </> : null}{p.source ? <a className="lnk" href={p.source} target="_blank" rel="noreferrer">See it on GitHub</a> : null}{p.commit ? <span className="mono"> {p.commit.slice(0, 7)}</span> : null}</p>
+          </footer>
+        </article>
+        <aside className="margin">
+          {panel ? <SidePanel key={panel.at.quote + panel.kind} panel={panel} page={id} onClose={() => setPanel(null)} /> : <button className="askline slim" onClick={() => setPanel({ kind: "ask", at: { quote: "", section: section ?? "", x: 0, y: 0, below: false } })}><Icon name="chat-round-line" /><span><b>Ask about this page</b><span className="quiet d-only">Or select words first</span></span></button>}
+          {r.notes.length ? <section><h2>Notes</h2><ul className="mnotes">{r.notes.map((n) => <NoteRow key={n.id} n={n} />)}</ul></section> : null}
+          {r.tasks.length ? <section><h2>Work it helps with</h2><ul className="plainlist">{r.tasks.map((t) => <li key={t.id}><ItemLink r={t} /></li>)}</ul></section> : null}
+          {r.cites.length ? <section><h2>Drawn from</h2>{r.cites.map((c) => <PageRow key={c.id} p={c} extra={c.changed ? <span className="trust t-stale">Changed since</span> : null} />)}</section> : null}
+          {r.code.length ? <Fold title="Files it describes" side={r.code.length}><ul className="flist mono">{r.code.map((f) => <li key={f}>{f}</li>)}</ul></Fold> : null}
+          {r.related.length ? <section><h2>Read next</h2>{r.related.map((c) => <PageRow key={c.id} p={c} />)}</section> : null}
+        </aside>
+      </div>
+      {resume ? <div className="resume" role="status"><button className="btn primary" onClick={resume}>Continue where you stopped</button><button className="btn ghost icon" aria-label="Stay at the top" onClick={dismiss}><Icon name="close" size="sm" /></button></div> : null}
+      {pick.at ? <SelectBar at={pick.at} title={p.title} onPick={(kind) => { setPanel({ kind, at: pick.at! }); pick.clear(); }} onDone={pick.clear} /> : null}
+    </main>
+  );
+}
+
+function SelectBar({ at, title, onPick, onDone }: { at: Picked; title: string; onPick: (k: "ask" | "note") => void; onDone: () => void }) {
+  const { toast } = useApp();
+  const copy = async () => { const ok = await copyText(`“${at.quote}”\n${title}, ${location.origin}${location.pathname}${at.section ? `#${at.section}` : ""}`); toast(ok ? "Copied with its source." : "Could not copy."); onDone(); };
+  // Pressing a button here must not drop the selection it is about.
+  return <div className={`selbar${at.below ? " below" : ""}`} role="toolbar" aria-label="Selected words" style={{ ["--x" as string]: `${at.x}px`, ["--y" as string]: `${at.y}px` }} onPointerDown={(e) => e.preventDefault()}><button onClick={() => onPick("ask")}><Icon name="chat-round-line" size="sm" />Ask about this</button><button onClick={() => onPick("note")}><Icon name="notebook" size="sm" />Add a note</button><button onClick={() => void copy()} aria-label="Copy with its source"><Icon name="copy" size="sm" /><span className="d-only">Copy</span></button></div>;
+}
+
+function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: string; onClose: () => void }) {
+  const act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [done, setDone] = useState<{ q: string; found: Parameters<typeof Answer>[0]["found"] } | null>(null), box = useRef<HTMLDivElement>(null);
+  const { quote, section } = panel.at;
+  useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, [done]);
+  const ask = (text: string) => run(async () => { const r = await act("know.ask", { text, page, quote: quote || undefined }, { quiet: true }); if (r.ok) setDone({ q: text, found: r.found }); });
+  return (
+    <div ref={box} className="spanel" role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+      <div className="yhead"><h2>{panel.kind === "ask" ? "Ask" : "New note"}</h2><button className="btn ghost icon" aria-label="Close" onClick={onClose}><Icon name="close" size="sm" /></button></div>
+      {quote ? <blockquote className="picked">{quote.length > 160 ? `${quote.slice(0, 157)}…` : quote}</blockquote> : null}
+      {panel.kind === "note" ? <Form op="know.note" args={{ page, quote, section: section || undefined }} fields={[{ name: "text", label: "Note", kind: "text", max: 1000 }, { name: "shared", label: "Teammates can see it", kind: "check", value: "yes" }]} submit="Save note" onDone={onClose} onCancel={onClose} />
+        : done ? <><p className="qwas">{done.q}</p><Answer found={done.found} q={quote ? `${done.q} (“${quote.slice(0, 120)}”)` : done.q} /><button className="btn ghost" onClick={() => setDone(null)}>Ask something else</button></>
+          : <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) void ask(q.trim()); }}><label htmlFor="aq">Your question</label><textarea id="aq" className="field" rows={2} autoFocus maxLength={400} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (q.trim()) void ask(q.trim()); } }} />
+            {quote ? <div className="chips">{["Why?", "What does this mean?", "Where is this in the code?"].map((s) => <button key={s} type="button" onClick={() => void ask(s)}>{s}</button>)}</div> : null}
+            <div className="btnrow"><button className="btn primary" aria-disabled={busy || !q.trim()}>Ask</button></div></form>}
+    </div>
+  );
+}
+
+function NoteRow({ n }: { n: Note }) {
+  const who = useWho();
+  return <li><div className="chead"><Face login={n.by} /><span><b>{who(n.by)}</b>{n.shared ? "" : " · only you see this"}</span><time>{ago(n.at, Date.now())}</time></div><a className="picked" href={n.section ? `#${n.section}` : "#"}>{n.quote.length > 90 ? `${n.quote.slice(0, 87)}…` : n.quote}</a><p>{n.text}</p>{n.mine ? <Do op="know.unnote" args={{ note: n.id }} kind="ghost sm">Delete</Do> : null}</li>;
+}
+
+// ---- where the reader is -------------------------------------------------------------
+
+const heads = (el: HTMLElement | null) => [...(el?.querySelectorAll<HTMLElement>("h2[id],h3[id]") ?? [])];
+
+function useProgress(id: string, body: RefObject<HTMLDivElement>, me: Page["me"] | undefined, text: string, act: ReturnType<typeof useAct>) {
+  const [at, setAt] = useState<string>(), [offer, setOffer] = useState<number | null>(null), [read, setRead] = useState(false), asked = useRef(false), best = useRef(0), { hash } = useLocation();
+  useLayoutEffect(() => {
+    if (!me || asked.current) return;
+    asked.current = true; best.current = me.progress;
+    if (!hash && !me.finished && me.progress > 0.12 && me.progress < 0.95) setOffer(me.progress);
+  }, [me, hash]);
+  // A link to a section works even though the page arrives after the address.
+  useEffect(() => { if (text && hash) document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView(); }, [text, hash]);
+  useEffect(() => {
+    if (!text) return;
+    let timer: number | undefined, moved = false;
+    const look = () => {
+      const el = body.current;
+      if (!el) return;
+      const line = window.innerHeight * 0.3, hs = heads(el);
+      setAt((hs.filter((h) => h.getBoundingClientRect().top < line).at(-1) ?? hs[0])?.id);
+      if (!moved) return;
+      const box = el.getBoundingClientRect(), p = Math.min(1, Math.max(0, (window.innerHeight - box.top) / box.height));
+      if (window.scrollY > 300) setOffer(null);
+      if (p <= best.current + 0.02 && !(p >= 0.98 && best.current < 0.98)) return;
+      best.current = p; if (p >= 0.98) setRead(true);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void act("know.progress", { page: id, progress: Math.round(p * 100) / 100 }, { quiet: true }), 900);
+    };
+    const onScroll = () => { moved = true; look(); };
+    look();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => { window.removeEventListener("scroll", onScroll); window.clearTimeout(timer); };
+  }, [text, id, body, act]);
+  const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const resume = offer === null ? null : () => { const el = body.current!; window.scrollTo({ top: el.getBoundingClientRect().top + window.scrollY + el.offsetHeight * offer - window.innerHeight * 0.8, behavior: still() ? "auto" : "smooth" }); setOffer(null); };
+  return { at, resume, dismiss: () => setOffer(null), read };
+}
+
+function useSelection(body: RefObject<HTMLDivElement>, off: boolean) {
+  const [at, setAt] = useState<Picked | null>(null);
+  useEffect(() => {
+    if (off) { setAt(null); return; }
+    let timer: number | undefined;
+    const look = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const s = getSelection(), el = body.current;
+        const quote = s?.toString().replace(/\s+/g, " ").trim() ?? "";
+        if (!s || s.isCollapsed || !el || quote.length < 3 || !el.contains(s.anchorNode) || !el.contains(s.focusNode)) { setAt(null); return; }
+        const range = s.getRangeAt(0), box = range.getBoundingClientRect(), above = heads(el).filter((h) => h.compareDocumentPosition(range.startContainer) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
+        const below = box.top < 120;
+        setAt({ quote: quote.slice(0, 600), section: above?.id ?? "", x: Math.min(innerWidth - 170, Math.max(170, box.left + box.width / 2)), y: below ? box.bottom + 10 : box.top - 10, below });
+      }, 120);
+    };
+    const gone = () => setAt(null);
+    document.addEventListener("selectionchange", look);
+    window.addEventListener("scroll", look, { passive: true });
+    window.addEventListener("resize", gone);
+    return () => { window.clearTimeout(timer); document.removeEventListener("selectionchange", look); window.removeEventListener("scroll", look); window.removeEventListener("resize", gone); };
+  }, [body, off]);
+  return { at, clear: () => { getSelection()?.removeAllRanges(); setAt(null); } };
+}
+
+/** Underlines noted words without touching the page's own elements. */
+function useMarks(body: RefObject<HTMLDivElement>, notes: Note[], text: string) {
+  const key = notes.map((n) => n.quote).join("\u0001");
+  useEffect(() => {
+    const css = globalThis.CSS as unknown as { highlights?: Map<string, unknown> }, Mark = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
+    if (!css?.highlights || !Mark || !body.current) return;
+    const nodes: Array<{ node: Text; at: number }> = [], walk = document.createTreeWalker(body.current, NodeFilter.SHOW_TEXT);
+    let all = "";
+    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) { nodes.push({ node: n, at: all.length }); all += n.data; }
+    const place = (i: number) => { const n = nodes.filter((x) => x.at <= i).at(-1)!; return [n.node, Math.min(i - n.at, n.node.data.length)] as const; };
+    const ranges = key.split("\u0001").flatMap((q) => {
+      const words = q.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+      const m = words.length ? new RegExp(words.join("\\s*")).exec(all) : null;
+      if (!m) return [];
+      const r = document.createRange(); r.setStart(...place(m.index)); r.setEnd(...place(m.index + m[0].length)); return [r];
+    });
+    css.highlights.set("lattice-note", new Mark(...ranges));
+    return () => { css.highlights!.delete("lattice-note"); };
+  }, [key, text, body]);
+}

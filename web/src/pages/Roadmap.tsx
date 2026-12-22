@@ -1,0 +1,110 @@
+// Projects as roadmaps: the goal, the milestones in order, what holds them up,
+// and only as much progress as finished work can show.
+import { useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import { ago, count, day, Do, Empty, Face, Fold, Form, Missing, PageRow, Stage, Waiting, type Field, type ItemView, type PageRef } from "../bits";
+import { useApp, useWho } from "../ctx";
+import { useRead, useSteady, useTitle } from "../ops";
+import { Icon } from "../ui";
+import { NextLine } from "./Stack";
+
+interface Tally { total: number; done: number; proved: number; working: number; percent: number }
+interface Blocker { id: string; n: number | null; title: string; why: string; who?: string; holdingUp: number }
+interface Stone { id: string; title: string; summary?: string; status: string; stage: string; target?: string; late: boolean; after: string[]; waitsFor: Array<{ id: string; title: string }>; progress: Tally; items: ItemView[]; blockers: Blocker[]; }
+interface Road {
+  at: number; project: { id: string; name: string; status: string; lead?: string; target?: string; repos: string[]; goal?: string; outcomes: string[]; notGoals: string[]; revision: number };
+  progress: Tally; milestones: Stone[]; loose: ItemView[]; blockers: Blocker[]; next: ItemView[]; proof: Array<{ id: string; title: string; summary?: string; at?: number; proof: string; ref?: string }>; reading: PageRef[];
+}
+
+/** Finished work as a bar. The part GitHub confirmed is solid; the rest is outlined. */
+export function Progress({ t, label = true }: { t: Tally; label?: boolean }) {
+  const p = (n: number) => `${t.total ? (100 * n) / t.total : 0}%`;
+  return <span className="prog"><span className="pbar" aria-hidden="true"><i style={{ width: p(t.proved) }} /><i className="said" style={{ width: p(t.done - t.proved) }} /></span>{label ? <span className="ptext">{t.total ? `${t.done} of ${t.total} done` : "Nothing planned yet"}</span> : <span className="sr-only">{t.done} of {t.total} done</span>}</span>;
+}
+
+export function ProjectsRoad() {
+  const r = useSteady<any>(useRead("project.list", { all: true })), [adding, setAdding] = useState(false), who = useWho();
+  useTitle("Projects");
+  if (!r) return <main className="wide"><Waiting /></main>;
+  type P = { id: string; name: string; goal?: string; status: string; target?: string; progress: Tally; milestone?: { id: string; title: string }; milestones: number; reached: number; blockers: number; people: string[]; next?: { id: string; title: string; text: string } };
+  const all = (r.ok ? r.projects : []) as P[], open = all.filter((p) => p.status === "active" || p.status === "paused"), old = all.filter((p) => !open.includes(p));
+  return (
+    <main className="wide">
+      <div className="phead row-h"><div><h1>Projects</h1><p>What the team wants to be true, and how far it is.</p></div>{adding ? null : <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New project</button>}</div>
+      {adding ? <div className="modeform"><h3>New project</h3><Form op="project.add" fields={[{ name: "name", label: "Name", max: 120 }, { name: "goal", label: "What is true when it is finished", kind: "text", max: 400 }, { name: "repos", label: "Repositories, one on each line", kind: "lines", optional: true }, { name: "target", label: "Target date", kind: "date", optional: true }]} map={(v) => ({ ...v, id: String(v.name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) })} submit="Start the project" onDone={() => setAdding(false)} onCancel={() => setAdding(false)} /></div> : null}
+      {!open.length && !adding ? <Empty title="No projects yet"><p>A project gives assignments a goal and an order.</p></Empty> : null}
+      <ul className="projects">{open.map((p) => (
+        <li key={p.id}><Link to={`/projects/${p.id}`} className="pcard">
+          <span className="pname">{p.name}{p.status === "paused" ? <span className="quiet"> · paused</span> : null}</span>
+          {p.goal ? <span className="pgoal">{p.goal}</span> : null}
+          <span className="pinfo"><Progress t={p.progress} /><span>{p.milestones ? `${p.reached} of ${p.milestones} milestones` : ""}</span>{p.blockers ? <span className="warnish">{count(p.blockers, "thing", "things")} held up</span> : null}{p.target ? <span>by {day(p.target)}</span> : null}<span className="faces">{p.people.map((l) => <Face key={l} login={l} />)}<span className="sr-only">{p.people.map((l) => who(l)).join(", ")}</span></span></span>
+          {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}</span> : null}
+        </Link></li>))}</ul>
+      <p className="lfoot"><Link className="lnk" to="/backlogs">Backlogs and repository coverage</Link></p>
+      {old.length ? <Fold title="Finished and stored away" side={old.length}><ul className="plain">{old.map((p) => <li key={p.id}><Link className="ilink" to={`/projects/${p.id}`}>{p.name}</Link></li>)}</ul></Fold> : null}
+    </main>
+  );
+}
+
+export function RoadmapPage() {
+  const { projectId = "" } = useParams(), r = useSteady(useRead<Road>("project.roadmap", { project: projectId })), who = useWho(), { openNew } = useApp();
+  const [mode, setMode] = useState<"goal" | "stone" | null>(null);
+  useTitle(r?.ok ? r.project.name : "Project");
+  if (!r) return <main className="wide"><Waiting rows={7} label="Loading the roadmap" /></main>;
+  if (!r.ok) return <Missing r={r} what="project" />;
+  const p = r.project, stones = r.milestones.filter((m) => m.status !== "dropped"), current = stones.find((m) => m.stage !== "reached");
+  const done = () => setMode(null), movable = r.next.filter((i) => !r.blockers.some((b) => b.id === i.id)).slice(0, 3);
+  return (
+    <main className="wide">
+      <nav className="crumbs" aria-label="Breadcrumb"><Link to="/projects">Projects</Link></nav>
+      <header className="roadhead">
+        <div><h1>{p.name}</h1>{p.goal ? <p className="goal">{p.goal}</p> : <p className="goal quiet">No goal yet. Say what is true when this is finished.</p>}
+          <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <span title="Marked done without a merged pull request">{r.progress.done - r.progress.proved} without proof</span> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
+        <div className="btnrow"><button className="btn" onClick={() => setMode("goal")}>Change the goal</button><Link className="btn ghost" to={`/projects/${p.id}/manage`}>Backlog and settings</Link></div>
+      </header>
+      {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
+      {p.outcomes.length || p.notGoals.length ? <Fold title="What people can then do" side={p.outcomes.length || undefined}><div className="outcomes"><ul>{p.outcomes.map((o) => <li key={o}>{o}</li>)}</ul>{p.notGoals.length ? <p className="quiet">Not part of this: {p.notGoals.map((x) => x[0]!.toLowerCase() + x.slice(1)).join("; ")}.</p> : null}</div></Fold> : null}
+      <div className="roadcols">
+        <section className="road" aria-label="Milestones">
+          <ol>{stones.map((m, n) => <StoneRow key={m.id} m={m} project={p.id} open={m === current} all={stones} n={n + 1} />)}</ol>
+          {mode === "stone" ? <div className="modeform"><h3>New milestone</h3><Form op="milestone.add" args={{ project: p.id }} fields={[{ name: "title", label: "What is true when it is reached", max: 120 }, { name: "summary", label: "More detail", kind: "text", optional: true, max: 1000 }, { name: "target", label: "Target date", kind: "date", optional: true }]} map={(v) => ({ ...v, ...(stones.length ? { after: [stones.at(-1)!.id] } : {}) })} submit="Add the milestone" onDone={done} onCancel={done} /></div> : <button className="addrow" onClick={() => setMode("stone")}><Icon name="plus" size="sm" />Add a milestone</button>}
+          {r.loose.length ? <section className="loose"><h2>Not in a milestone <span>{r.loose.length}</span></h2><Items items={r.loose} /></section> : null}
+        </section>
+        <aside className="roadside">
+          <section><h2>Held up{r.blockers.length ? <span className="n">{r.blockers.length}</span> : null}</h2>{r.blockers.length ? <ul className="held">{r.blockers.map((b) => <li key={b.id}><Link to={`/a/${b.id}`}><b>{b.title}</b><span>{b.why}{b.who ? ` · ${who(b.who)}` : ""}{b.holdingUp ? ` · holds up ${b.holdingUp}` : ""}</span></Link></li>)}</ul> : <p className="calm">Nothing is held up.</p>}</section>
+          <section><h2>Can move now</h2>{movable.length ? <ul className="held">{movable.map((i) => <li key={i.id}><Link to={`/a/${i.id}`}><b>{i.title}</b><span>{i.next.text}</span></Link></li>)}</ul> : <p className="calm">Everything open is waiting.</p>}<button className="btn" onClick={() => openNew?.({ project: p.id, milestone: current?.id, repo: p.repos[0] })}>Add an assignment</button></section>
+          {r.proof.length ? <section><h2>Finished</h2><ul className="held">{r.proof.slice(0, 5).map((x) => <li key={x.id}><Link to={`/a/${x.id}`}><b>{x.summary ?? x.title}</b><span>{x.proof === "merged" ? `Merged${x.ref ? ` in ${x.ref}` : ""}` : "Said to be done, no proof"}{x.at ? ` · ${ago(x.at, r.at)}` : ""}</span></Link></li>)}</ul></section> : null}
+          {r.reading.length ? <section><h2>Read about it</h2>{r.reading.map((x) => <PageRow key={x.id} p={x} />)}</section> : null}
+        </aside>
+      </div>
+    </main>
+  );
+}
+
+const STAGE_WORD: Record<string, string> = { reached: "Reached", waiting: "Waits", ready: "Ready to confirm", "under way": "Under way", "not started": "Not started" };
+function StoneRow({ m, project, open: first, all, n }: { m: Stone; project: string; open: boolean; all: Stone[]; n: number }) {
+  const [open, setOpen] = useState(first || m.stage === "ready" || m.stage === "under way"), [mode, setMode] = useState<"done" | "edit" | null>(null), { openNew } = useApp();
+  const end = () => setMode(null), id = `m-${m.id}`;
+  const edit: Field[] = [{ name: "title", label: "What is true when it is reached", value: m.title, max: 120 }, { name: "summary", label: "More detail", kind: "text", optional: true, value: m.summary, max: 1000 }, { name: "target", label: "Target date", kind: "date", optional: true, value: m.target }];
+  return (
+    <li className={`stone s-${m.stage.replace(" ", "-")}`}>
+      <span className="pin" aria-hidden="true">{m.stage === "reached" ? <Icon name="check" size="sm" /> : n}</span>
+      <button className="shead" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
+        <span className="stitle">{m.title}</span><span className="smeta"><span className={m.late ? "warnish" : ""}>{m.late ? "Late" : STAGE_WORD[m.stage] ?? m.stage}</span>{m.target && m.stage !== "reached" ? <span>by {day(m.target)}</span> : null}<Progress t={m.progress} /></span><Icon name="alt-arrow-down" size="sm" />
+      </button>
+      {open ? <div className="sin" id={id}>
+        {m.summary ? <p className="quiet">{m.summary}</p> : null}
+        {m.waitsFor.length ? <p className="quiet"><Icon name="hourglass" size="sm" /> Comes after “{m.waitsFor[0]!.title}”. Its assignments can already be worked on.</p> : null}
+        {m.items.length ? <Items items={m.items} /> : <p className="calm">No assignments yet.</p>}
+        {mode === "done" ? <div className="modeform"><h3>Confirm that it is reached</h3><Form op="milestone.done" args={{ project, milestone: m.id }} fields={[{ name: "evidence", label: "What shows it", hint: "A link, a result, or what someone tried.", kind: "text", max: 400 }]} submit="It is reached" onDone={end} onCancel={end} /></div>
+          : mode === "edit" ? <div className="modeform"><h3>Change the milestone</h3><Form op="milestone.edit" args={{ project, milestone: m.id }} fields={edit} submit="Save" onDone={end} onCancel={end} />{all.length > 1 ? <div className="btnrow">{n > 1 ? <Do op="milestone.edit" args={{ project, milestone: m.id, at: n - 1 }} kind="ghost" onDone={end}>Move earlier</Do> : null}{n < all.length ? <Do op="milestone.edit" args={{ project, milestone: m.id, at: n + 1 }} kind="ghost" onDone={end}>Move later</Do> : null}</div> : null}</div>
+          : <div className="btnrow">{m.stage === "ready" ? <button className="btn primary" onClick={() => setMode("done")}>Confirm that it is reached</button> : null}{m.stage !== "reached" ? <><button className="btn ghost sm" onClick={() => openNew?.({ project, milestone: m.id })}>Add an assignment</button><button className="btn ghost sm" onClick={() => setMode("edit")}>Change</button></> : <Do op="milestone.edit" args={{ project, milestone: m.id, reopen: true }} kind="ghost sm">Open again</Do>}</div>}
+      </div> : null}
+    </li>
+  );
+}
+
+function Items({ items }: { items: ItemView[] }) {
+  const { viewer } = useApp(), who = useWho();
+  return <ul className="mitems">{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`} className={i.state === "done" ? "isdone" : ""}><span className="mn">{i.state === "done" ? <Icon name="check-circle" size="sm" /> : i.n ? `#${i.n}` : ""}</span><span className="what">{i.title}</span><span className="mnext">{i.state === "done" ? <span className="quiet">{i.proof?.kind === "merged" ? "Merged" : "Done, no proof"}</span> : <NextLine i={i} viewer={viewer} />}</span><Stage state={i.state} label={false} /><Face login={i.owner} /><span className="sr-only">{i.owner ? who(i.owner) : "Free"}</span></Link></li>)}</ul>;
+}

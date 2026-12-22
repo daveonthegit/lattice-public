@@ -191,7 +191,7 @@ export function NowPage() {
         <Landings rows={people.flatMap(p => p.landed)} data={data} names={names} />
         {data.empty && (
           <section className="work-note stack">
-            <Link className="lnk" to="/knowledge">Start with your team’s guides</Link>
+            <Link className="lnk" to="/knowledge/guides">Start with your team’s guides</Link>
             <details>
               <summary>Set up Lattice in your checkout</summary>
               {[`claude plugin install lattice@${org}`, "lattice login", "lattice init"].map(cmd =>

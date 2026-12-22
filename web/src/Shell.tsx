@@ -4,12 +4,15 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import { AllResults, Guard } from "./Search";
 import { Ctx } from "./ctx";
+import { NewAssignment, type NewDefaults } from "./NewAssignment";
 import { avClass, initial } from "./format";
 import { ignoreShortcut } from "./keyboard";
 import { Icon, Kbd, Mark } from "./ui";
 
 const TITLES: Array<[RegExp, string]> = [
-  [/^\/$/, "Now"],
+  [/^\/(a\/.+)?$/, "Now"],
+  [/^\/activity/, "Activity"],
+  [/^\/backlogs/, "Backlogs"],
   [/^\/projects\/.+/, "Project"],
   [/^\/projects/, "Projects"],
   [/^\/asks/, "Asks"],
@@ -18,6 +21,10 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/repos\//, "Repo"],
   [/^\/unannounced/, "Coverage"],
   [/^\/knowledge/, "Knowledge"],
+  [/^\/(safeguards|changes)/, "Safeguards"],
+  [/^\/automations/, "Automatic"],
+  [/^\/approvals/, "Decisions"],
+  [/^\/start/, "First steps"],
   [/^\/text/, "As text"],
   [/^\/signins/, "Your sign-ins"],
 ];
@@ -39,17 +46,24 @@ export function Shell({
   const signOut = useMutation(api.sessions.signOut);
   const nav = useNavigate();
   const loc = useLocation();
-  const [toastMsg, setToast] = useState<string | null>(null);
+  const inbox = useQuery(api.ops.read, { session, op: "inbox.list", args: {} }) as { ok: boolean; count?: number } | undefined;
+  const [toastMsg, setToast] = useState<{ text: string; act?: { label: string; run: () => void } } | null>(null);
+  const [fresh, setFresh] = useState<NewDefaults | null>(null);
+  const [more, setMore] = useState(false);
   const [post, setPost] = useState<{ repo?: string; what?: string; branch?: string } | null>(null);
-  const [account, setAccount] = useState(false);
   const [palette, setPalette] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
 
-  const toast = useCallback((m: string) => {
-    setToast(m);
+  const hideToast = useCallback((after: number) => {
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
+    toastTimer.current = window.setTimeout(() => setToast(null), after);
   }, []);
+  // Long enough to read, and longer when there is something to press.
+  const toast = useCallback((text: string, act?: { label: string; run: () => void }) => {
+    setToast({ text, act });
+    hideToast(act ? 8000 : Math.max(5000, text.length * 70));
+  }, [hideToast]);
+  const openNew = useCallback((d?: NewDefaults) => setFresh(d ?? {}), []);
   const openPost = useCallback((d?: { repo?: string; what?: string; branch?: string }) => setPost(d ?? {}), []);
 
   // The server refused the session mid-use: go back to sign-in.
@@ -66,7 +80,7 @@ export function Shell({
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
-      if (e.key === "p") { e.preventDefault(); setPost({}); }
+      if (e.key === "p") { e.preventDefault(); setFresh({}); }
       else if (e.key === "a") { e.preventDefault(); nav("/asks?new=1"); }
       else if (e.key === "/") { e.preventDefault(); setPalette(true); }
     };
@@ -81,24 +95,28 @@ export function Shell({
   const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1] ?? "Lattice";
   const s = shell && shell.ok ? shell : null;
 
+  const names = useMemo(() => Object.fromEntries((s?.people ?? []).map((p) => [p.login, p.name])), [s?.people]);
+  const waiting = inbox?.ok ? inbox.count ?? 0 : 0;
+
   const doSignOut = async () => {
     try { await signOut({ session }); } catch { /* already gone */ }
     onSignOut();
   };
 
   return (
-    <Ctx.Provider value={{ session, org, viewer, toast, openPost }}>
+    <Ctx.Provider value={{ session, org, viewer, toast, openPost, openNew, names }}>
       <div className="shell">
         <aside className="side" aria-label="Sidebar">
           <Link className="ws" to="/"><Mark />{org}</Link>
           <button className="search" onClick={() => setPalette(true)} aria-label="Search or jump to">
             <Icon name="magnifer" size="sm" />Search or jump to<kbd>⌘</kbd><kbd>K</kbd>
           </button>
-          <NavLink className="it" to="/" end><Icon name="widget-4" />Now<span className="n">{s ? `${s.liveCount} live` : ""}</span></NavLink>
+          <NavLink className="it" to="/" end><Icon name="widget-4" />Now{waiting ? <span className="n hot" aria-label={`${waiting} for you`}>{waiting}</span> : null}</NavLink>
           <NavLink className="it" to="/projects"><Icon name="checklist-minimalistic" />Projects{s && s.projectCount > 0 ? <span className="n">{s.projectCount}</span> : null}</NavLink>
           <NavLink className="it" to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="n hot">{s.asksForYou}</span> : null}</NavLink>
-          <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Coverage{s ? <span className="n">{s.unannounced}</span> : null}</NavLink>
           <NavLink className="it" to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
+          <NavLink className="it" to="/safeguards"><Icon name="shield-check" />Safeguards</NavLink>
+          <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Coverage{s && s.unannounced ? <span className="n">{s.unannounced}</span> : null}</NavLink>
           {s && s.projects.length > 0 && (
             <>
               <div className="lbl">Projects</div>
@@ -122,6 +140,7 @@ export function Shell({
           <div className="foot-s">
             <span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span>
             <span className="who">{viewer}</span>
+            <NavLink to="/automations" aria-label="What happens by itself" title="What happens by itself"><Icon name="settings-minimalistic" size="sm" /></NavLink>
             <NavLink to="/signins" aria-label="Your sign-ins" title="Your sign-ins"><Icon name="login-3" size="sm" /></NavLink>
             <button onClick={doSignOut} aria-label="Sign out" title="Sign out"><Icon name="logout-2" size="sm" /></button>
           </div>
@@ -130,42 +149,37 @@ export function Shell({
           <header className="bar">
             <span className="crumb"><span className="m-only"><Mark /></span><b>{title}</b></span>
             <span className="spacer" />
-            {loc.pathname === "/" && <Link className="btn ghost d-only" to="/knowledge">
-              <Icon name="notebook" size="sm" />Project guides
-            </Link>}
-            <button className="btn ghost icon m-only" aria-label={`Account for ${viewer}`} onClick={() => setAccount(true)}>
-              <span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span>
-            </button>
             <button className="btn ghost icon m-only" aria-label="Search or jump to" onClick={() => setPalette(true)}><Icon name="magnifer" /></button>
-            <button className="btn barcta" aria-label="Post intent" onClick={() => setPost({})}>
-              <Icon name="add-circle" size="sm" /><span className="d-only">Post intent</span><kbd>P</kbd>
+            <button className="btn barcta" onClick={() => setFresh({})}>
+              <Icon name="plus" size="sm" /><span>New<span className="d-only"> assignment</span></span><kbd>P</kbd>
             </button>
           </header>
           {children}
         </div>
       </div>
       <nav className="tabbar" aria-label="Main">
-        <NavLink to="/" end><Icon name="widget-4" />Now</NavLink>
+        <NavLink to="/" end className={({ isActive }) => (isActive || loc.pathname.startsWith("/a/") ? "active" : "")}><Icon name="widget-4" />Now{waiting ? <span className="count ask" aria-label={`${waiting} for you`}>{waiting}</span> : null}</NavLink>
         <NavLink to="/projects"><Icon name="checklist-minimalistic" />Projects</NavLink>
-        <NavLink to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="count ask">{s.asksForYou}</span> : null}</NavLink>
-        <NavLink to="/unannounced"><Icon name="git-branch" />Coverage{s && s.unannounced > 0 ? <span className="count">{s.unannounced}</span> : null}</NavLink>
-        <NavLink to="/knowledge"><Icon name="notebook" />Docs</NavLink>
+        <NavLink to="/asks"><Icon name="inbox" />Asks</NavLink>
+        <NavLink to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
+        <button aria-haspopup="dialog" onClick={() => setMore(true)}><Icon name="hamburger-menu" />More</button>
       </nav>
-      {account && (
-        <Dialog label="Account" onClose={() => setAccount(false)}>
-          <div className="modal">
+      {more ? (
+        <Dialog label="More" onClose={() => setMore(false)}>
+          <div className="modal sheet" onClick={(e) => { if ((e.target as Element).closest("a")) setMore(false); }}>
             <h2>{viewer} · {org}</h2>
-            <div className="btnrow">
-              <button className="btn" onClick={() => setAccount(false)}>Close</button>
-              <Link className="btn" to="/signins" onClick={() => setAccount(false)}>Your sign-ins</Link>
-              <button className="btn" onClick={doSignOut}>Sign out</button>
-            </div>
+            <nav aria-label="More pages">
+              {([["/safeguards", "shield-check", "Safeguards"], ["/unannounced", "git-branch", "Coverage"], ["/activity", "history", "Activity"], ["/automations", "settings-minimalistic", "What happens by itself"], ["/start", "flag", "First steps"], ["/signins", "login-3", "Your sign-ins"]] as const).map(([to, icon, name]) => <Link key={to} to={to}><Icon name={icon} />{name}</Link>)}
+              <button onClick={doSignOut}><Icon name="logout-2" />Sign out</button>
+            </nav>
+            <button className="btn" data-initial onClick={() => setMore(false)}>Close</button>
           </div>
         </Dialog>
-      )}
+      ) : null}
+      {fresh ? <Dialog label="New assignment" onClose={() => setFresh(null)}><NewAssignment defaults={fresh} onClose={() => setFresh(null)} repos={s?.repos.map((r) => r.name) ?? []} /></Dialog> : null}
       {post ? <PostDialog defaults={post} onClose={() => setPost(null)} session={session} toast={toast} repos={s?.repos.map((r) => r.name) ?? []} /> : null}
-      {palette ? <Palette onClose={() => setPalette(false)} shell={s} onPost={() => { setPalette(false); setPost({}); }} /> : null}
-      {toastMsg ? <div className="toast" role="status">{toastMsg}</div> : null}
+      {palette ? <Palette onClose={() => setPalette(false)} shell={s} onPost={() => { setPalette(false); setPost({}); }} onNew={() => { setPalette(false); setFresh({}); }} /> : null}
+      <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(3000)} onFocus={() => window.clearTimeout(toastTimer.current)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}</div> : null}</div>
     </Ctx.Provider>
   );
 }
@@ -188,8 +202,8 @@ function Dialog({ label, onClose, children }: {
       onKeyDown={(e) => {
         if (e.key !== "Tab") return;
         // Keep Tab in the form even in browsers that cycle through browser chrome.
-        const stops = e.currentTarget.querySelectorAll<HTMLElement>("input:enabled, button:enabled, a[href]");
-        const first = stops[0], last = stops[stops.length - 1];
+        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("input:enabled, select:enabled, textarea:enabled, button:enabled, summary, a[href]")].filter((x) => x.checkVisibility());
+        const first = stops[0]!, last = stops[stops.length - 1]!;
         if (document.activeElement === (e.shiftKey ? first : last)) {
           e.preventDefault();
           (e.shiftKey ? last : first).focus();
@@ -256,7 +270,7 @@ function PostDialog({
 }
 
 function Palette({
-  onClose, shell, onPost,
+  onClose, shell, onPost, onNew,
 }: {
   onClose: () => void;
   shell: ({
@@ -265,6 +279,7 @@ function Palette({
     projects?: Array<{ projectId: string; name: string }>;
   }) | null;
   onPost: () => void;
+  onNew: () => void;
 }) {
   const nav = useNavigate();
   const [q, setQ] = useState("");
@@ -277,13 +292,19 @@ function Palette({
   const items = useMemo(() => {
     const base: Array<{ label: string; icon: string; go: () => void }> = [
       { label: "Now", icon: "widget-4", go: () => nav("/") },
-      { label: "Projects · Backlogs & roadmaps", icon: "checklist-minimalistic", go: () => nav("/projects") },
+      { label: "New assignment", icon: "add-circle", go: onNew },
+      { label: "Projects and roadmaps", icon: "checklist-minimalistic", go: () => nav("/projects") },
+      { label: "Knowledge", icon: "notebook", go: () => nav("/knowledge") },
       { label: "Asks", icon: "inbox", go: () => nav("/asks") },
       { label: "New ask", icon: "chat-round-dots", go: () => nav("/asks?new=1") },
+      { label: "Safeguards", icon: "shield-check", go: () => nav("/safeguards") },
+      { label: "First steps", icon: "flag", go: () => nav("/start") },
+      { label: "Coverage: work nobody announced", icon: "git-branch", go: () => nav("/unannounced") },
       { label: "Post an intent", icon: "add-circle", go: onPost },
-      { label: "Coverage · Unannounced work", icon: "git-branch", go: () => nav("/unannounced") },
-      { label: "Start here · Project guides", icon: "checklist-minimalistic", go: () => nav("/knowledge") },
-      { label: "Knowledge", icon: "notebook", go: () => nav("/knowledge") },
+      { label: "What happens by itself", icon: "settings-minimalistic", go: () => nav("/automations") },
+      { label: "Project guides", icon: "notebook", go: () => nav("/knowledge/guides") },
+      { label: "Activity", icon: "history", go: () => nav("/activity") },
+      { label: "Backlogs", icon: "list-check", go: () => nav("/backlogs") },
       { label: "Now, as agent text", icon: "code-square", go: () => nav("/text") },
       ...(shell?.projects?.map((p) => ({ label: `Project: ${p.name}`, icon: "checklist-minimalistic", go: () => nav(`/projects/${p.projectId}`) })) ?? []),
       ...(shell?.people.map((p) => ({ label: `Person: ${p.name}`, icon: "chat-round-line", go: () => nav(`/people/${p.login}`) })) ?? []),
@@ -292,7 +313,7 @@ function Palette({
     const t = q.trim().toLowerCase();
     const hits = t ? base.filter((b) => b.label.toLowerCase().includes(t)) : base;
     return hits.slice(0, 12);
-  }, [q, shell, nav, onPost]);
+  }, [q, shell, nav, onPost, onNew]);
   const searching = term.length >= 2;
   return (
     <Dialog label="Search or jump to" onClose={onClose}>
