@@ -144,6 +144,22 @@ describe("ownership never blocks progress", () => {
     expect(after.item.note.text).toBe("Pushed, indexes are left");
   });
 
+  it("keeps what works through a push, a takeover and a release", async () => {
+    const { t, alexAgent, jordanAgent, add } = await team();
+    const id = await add("Store articles"), now = Date.now(), shown = async () => (await jordanAgent.read("item.show", { id }, { now: now + 31 * HOUR })).item;
+    await alexAgent.act("item.start", { id, branch: "feat/store" }, { now });
+    await alexAgent.act("item.report", { id, text: "Tables exist", next: "Add the index" }, { now });
+    const pushed = await t.mutation(internal.intents.touchIntent, { login: "alex-demo", actor: alexAgent.actor, repo: "reader-app", branch: "feat/store", tenant: "acme", files: ["src/db.ts"] });
+    expect(pushed).toMatchObject({ intent: { workItemId: id } });
+    expect((await shown()).progress.text).toBe("Tables exist");
+    await jordanAgent.act("item.takeover", { id }, { now: now + 30 * HOUR });
+    // The report keeps its author. The new agent counts as present from the takeover, not from the old report.
+    expect(await shown()).toMatchObject({ progress: { text: "Tables exist" }, next: { kind: "do", text: "Add the index" } });
+    expect((await shown()).presence).not.toBe("silent");
+    await jordanAgent.act("item.release", { id }, { now: now + 31 * HOUR });
+    expect((await shown()).progress.text).toBe("Tables exist");
+  });
+
   it("refuses a takeover based on an old view", async () => {
     const { alexAgent, jordanAgent, samAgent, add } = await team();
     const id = await add("Store articles");

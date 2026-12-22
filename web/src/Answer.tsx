@@ -1,0 +1,21 @@
+// Answering a question in the way it was asked.
+import { useId, useState } from "react";
+import { useAct, useBusy } from "./ops";
+
+const BINARY = /^(ok|okay|can|could|may|might|should|shall|is|are|was|were|am|do|does|did|will|would|have|has|had|any|anyone|anybody)\b/i;
+/** Only a question with two answers gets the two buttons. “This or that?” does not. */
+export function yesOrNo(text: string): boolean {
+  const asked = text.split(/(?<=[.!?])\s+/).filter((s) => s.trim().endsWith("?"));
+  return asked.length > 0 && asked.every((s) => BINARY.test(s.trim()) && !/\bor\b(?! not\?)/i.test(s));
+}
+
+export function WordsAnswer({ ask }: { ask: string }) {
+  const act = useAct(), [busy, run] = useBusy(), [text, setText] = useState(""), id = useId();
+  return (
+    <form className="wordsanswer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void run(() => act("ask.answer", { ask, answer: "done", text })); }}>
+      <label htmlFor={id}>Your answer</label>
+      <input id={id} className="field" maxLength={280} value={text} onChange={(e) => setText(e.target.value)} />
+      <button className="btn primary" aria-disabled={busy || !text.trim()}>Send</button>
+    </form>
+  );
+}

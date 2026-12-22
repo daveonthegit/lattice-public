@@ -2,6 +2,7 @@ import { useMutation } from "convex/react";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
+import { WordsAnswer, yesOrNo } from "./Answer";
 import { useApp } from "./ctx";
 import { ignoreShortcut } from "./keyboard";
 import { agoLong } from "./format";
@@ -54,6 +55,7 @@ export function AnswerBar({ a }: { a: AskV }) {
   };
   const can = a.viewerCan;
   if (can === "none") return null;
+  if (can === "answer" && a.text && !yesOrNo(a.text)) return <WordsAnswer ask={a.askId} />;
   if (can === "withdraw") {
     return (
       <div className="answer">

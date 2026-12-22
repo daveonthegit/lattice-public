@@ -3,6 +3,7 @@
 import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ago, count, Do, Empty, Face, Fold, Waiting } from "../bits";
+import { WordsAnswer, yesOrNo } from "../Answer";
 import { useApp, useWho, useWhose } from "../ctx";
 import { useAct, useBusy, useRead, useSteady } from "../ops";
 import { Icon } from "../ui";
@@ -67,7 +68,7 @@ function Ask({ a, now }: { a: Inbox["asks"][number]; now: number }) {
       {settle ? <p className="qwas">You asked: {a.text}</p> : null}
       <p className="ctext">{settle ? a.reply : a.text}</p>
       <About a={a.about} />
-      {own ? <div className="own"><label htmlFor={`o-${a.id}`}>Your answer</label><textarea id={`o-${a.id}`} className="field" rows={2} autoFocus maxLength={280} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setOwn(false); } }} />
+      {!settle && !yesOrNo(a.text) ? <WordsAnswer ask={a.id} /> : own ? <div className="own"><label htmlFor={`o-${a.id}`}>Your answer</label><textarea id={`o-${a.id}`} className="field" rows={2} autoFocus maxLength={280} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setOwn(false); } }} />
         <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => { if (text.trim()) void say("counter", { text }); }}>Send</button><button className="btn ghost" onClick={() => setOwn(false)}>Cancel</button></div></div>
         : <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => void say("yes")}>{settle ? "Agree" : "Yes"}</button><button className="btn" aria-disabled={busy} onClick={() => void say("no")}>No</button>{settle ? null : <button className="btn" onClick={() => setOwn(true)}>Answer in words</button>}</div>}
     </article>

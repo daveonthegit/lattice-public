@@ -62,6 +62,9 @@ async function repoFor(ctx: QueryCtx, c: Caller, item: Item, given?: string): Pr
   return given ?? item.repo ?? (await activeProjects(ctx, c.tenant)).get(item.projectId)?.repos[0];
 }
 
+/** What works does not change with who has it: the last report stays, with its author, until the next one. */
+const keepReport = (i: Item) => (i.progress && !/^(Started|Released|Took over\b.*)$/.test(i.progress.text) ? i.progress : undefined);
+
 async function begin(ctx: MutationCtx, c: Caller, item: Item, a: { branch?: string; repo?: string; paths?: string[] }): Promise<Outcome> {
   const repo = await repoFor(ctx, c, item, a.repo);
   const planned = (await filesOf(ctx, c.tenant, item.itemId)).filter((f) => f.state === "planned").map((f) => f.path);
@@ -80,7 +83,7 @@ async function begin(ctx: MutationCtx, c: Caller, item: Item, a: { branch?: stri
   }
   await ctx.db.patch(item._id, {
     offer: undefined, ...(a.branch ? { branch: a.branch } : {}), ...(repo && !item.repo ? { repo } : {}),
-    ...(again ? {} : { progress: { text: "Started", by: c.actor, at: c.now }, state: item.state === "in_review" ? item.state : ("in_progress" as const) }),
+    ...(again ? {} : { progress: keepReport(item) ?? { text: "Started", by: c.actor, at: c.now }, state: item.state === "in_review" ? item.state : ("in_progress" as const) }),
   });
   const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
   if (!again) await openIntent(ctx, c, fresh, repo, a.branch);
@@ -140,7 +143,7 @@ async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: stri
     ownerLogin: c.login, ownerActor: c.actor, claimedAt: c.now, claimLeaseUntil: undefined, claimVersion: item.claimVersion + 1, offer: undefined, branch,
     vouched: undefined, helpers: item.helpers?.filter((h) => h.actor !== c.actor),
     state: item.state === "backlog" || item.state === "ready" ? "in_progress" : item.state,
-    progress: { text: before.login && before.login !== c.login ? `Took over from ${before.login}` : "Took over", by: c.actor, at: c.now },
+    progress: keepReport(item) ?? { text: before.login && before.login !== c.login ? `Took over from ${before.login}` : "Took over", by: c.actor, at: c.now },
     earlier: before.agent ? { actor: before.actor!, branch: oldBranch, at: c.now, stopped: false } : undefined,
     updatedBy: c.actor, updatedAt: c.now,
   });
@@ -458,7 +461,7 @@ export const WORK: Op[] = [
         ownerLogin: undefined, ownerActor: undefined, claimedAt: undefined, offer: undefined, helpers: undefined, vouched: undefined, state: "ready", claimVersion: item.claimVersion + 1,
         earlier: agent && item.ownerActor !== c.actor ? { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false } : undefined,
         ...(a.note ? { handoffNote: sanitizeOneLine(a.note, 400), handoffBy: c.actor, handoffAt: c.now } : {}),
-        progress: { text: "Released", by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor,
+        progress: keepReport(item) ?? { text: "Released", by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor,
       });
       await record(ctx, c, "item.release", { itemId: item.itemId, note: a.note });
       return { ok: true, id: item.itemId, say: `Released “${item.title}”. Any agent can take it.` };
@@ -764,7 +767,7 @@ export async function packFor(ctx: QueryCtx, c: Caller, item: Item) {
   const view = toView(w, item, c.now);
   const project = w.projects.get(item.projectId);
   const files = await filesOf(ctx, c.tenant, item.itemId);
-  const resume = item.earlier || (item.progress && item.progress.text !== "Started") ? await resumePack(ctx, c, item) : undefined;
+  const resume = item.earlier || keepReport(item) ? await resumePack(ctx, c, item) : undefined;
   return {
     item: view, goal: project?.vision?.summary ?? project?.summary, notGoals: project?.vision?.nonGoals ?? [],
     files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor })), resume, ...(await briefFor(ctx, c, item)),

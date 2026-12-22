@@ -100,14 +100,17 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
 
 function Row({ i, now, open, viewer, place, total, onGrab, onMove }: { i: ItemView; now: number; open: boolean; viewer: string; place: number; total: number; onGrab: (e: React.PointerEvent, id: string) => void; onMove: (id: string, to: number) => void }) {
   const who = useWho(), { search } = window.location;
+  const [menu, setMenu] = useState(false), grip = useRef<HTMLButtonElement>(null), pressed = useRef(0);
   const you = (i.next.who === viewer && ["ask", "settle", "silent", "connect"].includes(i.next.kind)) || i.offer?.to === viewer;
   const meta = [...i.areas.slice(0, 2)];
   return (
     <li className={`srow${open ? " open" : ""}${you ? " you" : ""}`} data-id={i.id}>
-      <button className="grip" aria-label={`${i.title}, ${place} of ${total}. Press up or down to change the order.`} title="Drag, or use the arrow keys" onPointerDown={(e) => onGrab(e, i.id)}
+      <button ref={grip} className="grip" aria-expanded={menu} aria-label={`${i.title}, ${place} of ${total}. Press up or down to change the order.`} title="Drag to move, or press for choices"
+        onPointerDown={(e) => { pressed.current = e.clientY + window.scrollY; onGrab(e, i.id); }} onClick={(e) => { if (e.detail === 0 || Math.abs(e.clientY + window.scrollY - pressed.current) < 5) setMenu((m) => !m); }}
         onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const el = e.currentTarget; onMove(i.id, place + (e.key === "ArrowUp" ? -1 : 1)); requestAnimationFrame(() => el.focus()); } }}>
         <span className="rank">{place}</span><span className="dots" aria-hidden="true" />
       </button>
+      {menu ? <MoveMenu place={place} total={total} title={i.title} onMove={(to) => onMove(i.id, to)} onClose={(back) => { setMenu(false); if (back) grip.current?.focus(); }} grip={grip} /> : null}
       <Link id={`i-${i.id}`} className="sbody" to={{ pathname: `/a/${i.id}`, search }} aria-current={open || undefined}>
         <span className="c1">
           <span className="what">{i.title}</span>
@@ -115,7 +118,7 @@ function Row({ i, now, open, viewer, place, total, onGrab, onMove }: { i: ItemVi
           <Notes i={i} now={now} />
         </span>
         <span className="c2">
-          <span className="did">{i.progress ? <><span className="cut">{i.progress.text}</span><span className="quiet">{age(i.progress.at, now)}</span></> : <span className="quiet">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
+          <span className="did">{i.progress ? <><span className="cut">{i.progress.text}</span></> : <span className="quiet">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
           <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you ? <span className="youtag">You</span> : null}</span>
         </span>
         <span className="c3">
@@ -127,12 +130,35 @@ function Row({ i, now, open, viewer, place, total, onGrab, onMove }: { i: ItemVi
   );
 }
 
+/** The same moves without dragging, for a finger, a keyboard or a long list. */
+function MoveMenu({ place, total, title, onMove, onClose, grip }: { place: number; total: number; title: string; onMove: (to: number) => void; onClose: (back: boolean) => void; grip: React.RefObject<HTMLButtonElement> }) {
+  const box = useRef<HTMLDivElement>(null), [to, setTo] = useState(String(place)), close = useRef(onClose);
+  close.current = onClose;
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    const out = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node) && !grip.current?.contains(e.target as Node)) close.current(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); close.current(true); } };
+    document.addEventListener("pointerdown", out); document.addEventListener("keydown", esc, true);
+    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("keydown", esc, true); };
+  }, [grip]);
+  const go = (n: number) => { onClose(true); onMove(n); };
+  return (
+    <div ref={box} className="menu movemenu" role="group" aria-label={`Move ${title}`}>
+      <p>Now #{place} of {total}</p>
+      <button disabled={place === 1} onClick={() => go(place - 1)}>Move up</button>
+      <button disabled={place === total} onClick={() => go(place + 1)}>Move down</button>
+      {place > 2 ? <button onClick={() => go(1)}>Move to the top</button> : null}
+      <form onSubmit={(e) => { e.preventDefault(); const n = Math.round(Number(to)); if (n >= 1 && n <= total) go(n); }}><label>Move to <input className="field" type="number" inputMode="numeric" min={1} max={total} value={to} onChange={(e) => setTo(e.target.value)} /></label><button className="btn">Move</button></form>
+    </div>
+  );
+}
+
 const ICON: Record<string, string> = { wait: "hourglass", silent: "clock-circle", ask: "chat-round-line", settle: "intersect-minimalistic", connect: "user-circle" };
 export function NextLine({ i, viewer }: { i: ItemView; viewer: string }) {
   const who = useWho(), n = i.next;
   if (n.kind === "free") return <span className="quiet">{n.text}</span>;
   if (n.kind === "ask") return <><Icon name={ICON.ask!} size="sm" /><b>{n.who ? n.who === viewer ? "Waits for your answer" : `Waits for ${who(n.who, false)}’s answer` : n.text}</b></>;
-  if (ICON[n.kind]) return <><Icon name={ICON[n.kind]!} size="sm" /><b>{n.text}</b></>;
+  if (ICON[n.kind] && !n.step) return <><Icon name={ICON[n.kind]!} size="sm" /><b>{n.text}</b></>;
   return <><span className="quiet">Next</span><b className="cut">{n.text}</b></>;
 }
 

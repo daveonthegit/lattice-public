@@ -37,7 +37,7 @@ export function useQuery(ref, args) {
 }
 export const useMutation = (ref) => async (args) => {
   window.__sent.push(args);
-  try { return await call("mutation", getFunctionName(ref), args); } finally { ears.forEach((l) => l()); }
+  try { return await call("mutation", getFunctionName(ref), args); } finally { await Promise.all([...ears].map((l) => l())); } // as in Convex: the page has the change before the call ends
 };
 export const useAction = (ref) => (args) => call("action", getFunctionName(ref), args);
 export class ConvexReactClient {}
@@ -127,6 +127,11 @@ try {
     await until(async () => (await page.evaluate(() => document.activeElement.getAttribute("aria-label"))).startsWith(before[3]), "focus on the moved row");
   });
   for (const size of ["desktop", "phone"]) {
+    await check("a press on the handle moves an assignment without a drag", size, "/", async ({ page, read }) => {
+      const grip = page.locator(".grip").nth(3); await grip.waitFor(); const before = await titles(read);
+      await (size === "phone" ? grip.tap() : grip.click()); await page.getByRole("button", { name: "Move up", exact: true }).click();
+      await until(async () => (await titles(read))[2] === before[3], "one place up");
+    });
     await check("adding work points out what is already there, then goes to the end", size, "/", async ({ page, read }) => {
       await page.locator(".barcta").click(); await page.locator("#n-title").fill("Fetch articles in the background");
       await page.getByText("This looks like work already on the list").waitFor();
@@ -149,7 +154,9 @@ try {
 
     await check("a question is answered once and leaves the page", size, "/", async ({ page, read }) => {
       const you = page.locator(size === "phone" ? ".phone-you" : ".panelside"); await you.getByText("Should the paywall name the price").waitFor();
-      await you.getByRole("button", { name: "Yes", exact: true }).click();
+      // Yes says nothing when the question offers a choice: it takes words.
+      assert.equal(await you.getByRole("button", { name: "Yes", exact: true }).count(), 0);
+      await you.getByLabel("Your answer").fill("Name the price"); await you.getByRole("button", { name: "Send", exact: true }).click();
       await until(async () => (await read("inbox.list")).asks.length === 0, "the answer");
       await you.getByText("Should the paywall name the price").waitFor({ state: "detached" });
       assert.equal(await page.evaluate(() => window.__sent.filter((x) => x.op === "ask.answer").length), 1);

@@ -10,7 +10,7 @@ import { parseActor } from "../sanitize";
 
 type Item = Doc<"work_items">;
 export interface Ref { id: string; n: number | null; title: string; owner?: string; agent?: string }
-export interface Next { text: string; who?: string; kind: "do" | "wait" | "settle" | "review" | "ask" | "free" | "silent" | "connect" | "done" }
+export interface Next { text: string; who?: string; kind: "do" | "wait" | "settle" | "review" | "ask" | "free" | "silent" | "connect" | "done"; /** The next step of the work itself, though no agent is on it yet. */ step?: boolean }
 export interface SharedFile { path: string; mine: "holding" | "waiting"; other: Ref; both: boolean; asked?: boolean }
 
 export interface ItemView {
@@ -112,7 +112,7 @@ function nextOf(w: World, i: Item, now: number): Next {
     if (seen.some((r) => r.state === "approved")) return { kind: "review", text: `Merge ${pr.repo}#${pr.number}`, who: i.ownerLogin };
     return { kind: "review", text: `Review ${pr.repo}#${pr.number}` };
   }
-  if (!agentOf(i.ownerActor)) return { kind: "connect", text: "No agent has started", who: i.ownerLogin };
+  if (!agentOf(i.ownerActor)) return { kind: "connect", text: i.nextStep ?? "No agent has started", ...(i.nextStep ? { step: true } : {}), who: i.ownerLogin };
   if (presenceOf(i, now) === "silent") return { kind: "silent", text: `No report for ${Math.floor((now - lastHeard(i)) / 3_600_000)}h`, who: i.ownerLogin };
   return { kind: "do", text: i.nextStep ?? (i.state === "in_review" ? "Get it reviewed" : "Keep building"), who: i.ownerLogin };
 }

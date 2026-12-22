@@ -375,7 +375,8 @@ export async function onIntentTouched(
   const opened = t.prUrl && !item.linkedPrUrls.includes(t.prUrl);
   const text = opened ? `Opened ${prRef(t.prUrl!)}` : t.files.length ? `Pushed ${t.files.length} ${t.files.length === 1 ? "file" : "files"}` : undefined;
   await ctx.db.patch(item._id, {
-    ...(text ? { progress: { text, by: t.actor, at: t.now } } : {}),
+    // A push shows that someone is there. It does not replace what they said works.
+    ...(text ? (opened || !item.progress || /^(Started|Released|Took over\b.*|Pushed \d.*)$/.test(item.progress.text) ? { progress: { text, by: t.actor, at: t.now } } : { vouched: { by: t.actor, at: t.now } }) : {}),
     ...(t.branch && !item.branch ? { branch: t.branch } : {}),
     ...(opened ? { linkedPrUrls: [...item.linkedPrUrls, t.prUrl!], state: item.state === "in_progress" ? ("in_review" as const) : item.state } : {}),
     updatedAt: t.now, updatedBy: t.actor,

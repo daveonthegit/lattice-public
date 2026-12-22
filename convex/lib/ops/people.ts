@@ -115,7 +115,7 @@ export const PEOPLE: Op[] = [
   }),
   write({
     name: "ask.answer", title: "Answer a question", core: true, typed: ["ask", "answer", "text"],
-    args: { ask: str("Question id", 40), answer: pick("Your answer", ["yes", "no", "counter", "done", "withdraw"]), text: opt(str("More detail, or your other suggestion", 280)) },
+    args: { ask: str("Question id", 40), answer: pick("Your answer", ["yes", "no", "counter", "done", "withdraw"]), text: opt(str("More detail, or your other suggestion. For a question that yes or no cannot answer: done, and the answer here", 280)) },
     run: async (ctx, c, a) => {
       const ask = await findAsk(ctx, c, a.ask);
       if (!ask) return fail(404, "not_found", `There is no question ${a.ask}.`);
@@ -130,7 +130,7 @@ export const PEOPLE: Op[] = [
       await ctx.db.patch(ask._id, { state, repliedBy: c.actor, updatedAt: c.now, ...(a.answer === "counter" ? { counterText: text } : text ? { replyText: text } : {}) });
       await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: state, text } });
       const other = can === "settle" ? (ask.repliedBy ?? "").split("/")[0] : ask.fromLogin;
-      if (state !== "withdrawn") await notify(ctx, c, other, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, needsYou: state === "counter", text: `${c.login}: ${({ yes: "Yes", no: "No", counter: "Suggests", done: "Done" } as Record<string, string>)[state]}${text ? `, ${text}` : ""} — “${ask.text}”` });
+      if (state !== "withdrawn") await notify(ctx, c, other, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, needsYou: state === "counter", text: `${c.login}: ${state === "done" && text ? text : ({ yes: "Yes", no: "No", counter: "Suggests", done: "Done" } as Record<string, string>)[state] + (text ? `, ${text}` : "")} — “${ask.text}”` });
       return { ok: true, id: ask.askId, state, say: state === "withdrawn" ? "Withdrawn." : `Answered. ${other} was told.` };
     },
   }),
