@@ -229,6 +229,22 @@ describe("checks for one exact revision", () => {
     expect(await review()).toBe("ok");
   });
 
+  it("tells whoever continues an assignment what failed on its newest revision, and nobody who may not open it", async () => {
+    const h = await setup();
+    await h.alexAgent.act("project.add", { id: "reader", name: "Reader", repos: [REPO] });
+    const { id } = await h.alexAgent.act("item.add", { project: "reader", title: "Show dates", repo: REPO });
+    await h.alexAgent.act("item.start", { id });
+    await report(h.alexAgent, { item: id, sha: sha("a"), base: sha("0"), rows: [{ id: "tests_kept", state: "failed", text: "An old mistake." }] });
+    await h.t.run(async (ctx) => { for (const k of await ctx.db.query("change_checks").collect()) await ctx.db.patch(k._id, { at: k.at - 60_000 }); });
+    await report(h.alexAgent, { item: id, rows: [{ id: "clean_runs", state: "failed", text: "Passed 2 of 3 times." }] });
+    const seen = (await h.alex.read("item.show", { id })).checked;
+    expect(seen).toMatchObject({ sha: sha("b"), problems: ["Three clean passes: Passed 2 of 3 times."] });
+    expect(briefly("item.show", await h.alex.read("item.show", { id }) as any)!.lines.join()).toContain("problems: Three clean passes: Passed 2 of 3 times. (at ");
+    expect((await h.jordanAgent.act("item.takeover", { id })).resume.verify.join()).toContain("Passed 2 of 3 times.");
+    await h.t.run(async (ctx) => { for (const a of await ctx.db.query("repo_access").collect()) await ctx.db.patch(a._id, { level: "none" }); });
+    expect(JSON.stringify(await h.alex.read("item.show", { id }))).not.toContain("Passed 2 of 3");
+  });
+
   it("asks for a new review when there are newer commits", async () => {
     const h = await setup();
     const id = (await h.alexAgent.act("project.add", { id: "reader", name: "Reader", repos: [REPO] })) && (await h.alexAgent.act("item.add", { project: "reader", title: "Show dates", repo: REPO })).id;

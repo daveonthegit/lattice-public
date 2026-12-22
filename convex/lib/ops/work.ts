@@ -14,7 +14,7 @@ import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
 import { fail, ID, list, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
-import { loadWorld, shutRepos, toView, type World, startFrom, PR_LINK } from "./views";
+import { loadWorld, shutRepos, toView, type World, problemsOf, startFrom, PR_LINK } from "./views";
 
 type Item = Doc<"work_items">;
 
@@ -198,7 +198,7 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
     return { url, ref: prRef(url), state: p?.state ?? "unknown", headSha: p?.headSha };
   }));
   const changed = files.filter((f) => f.editedAt !== undefined).map((f) => f.path);
-  const from = startFrom(item);
+  const from = startFrom(item), checked = await problemsOf(ctx, c, item.itemId);
   return {
     lastProgress: item.progress, note: item.handoffNote, branch: item.branch, earlier: item.earlier, changed, prs,
     verify: [
@@ -207,6 +207,7 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
       ...(changed.length ? [item.earlier && !item.earlier.stopped
         ? `Leave ${changed.map(base).join(", ")} alone until ${item.earlier.actor} has stopped, so that no change is lost. The rest can start now. If you know that it stopped: lattice item stopped ${item.itemId}`
         : `Already changed: ${changed.map(base).join(", ")}. Read ${changed.length === 1 ? "it before changing it" : "them before changing them"} again.`] : []),
+      ...(checked?.problems.length ? [`At ${checked.sha.slice(0, 7)} this failed: ${checked.problems.join(" ")}`] : []),
       "If a command failed half way, read the assignment again before repeating it.",
     ],
   };
@@ -247,6 +248,7 @@ export const WORK: Op[] = [
         files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor, editedAt: f.editedAt, unplanned: f.unplanned ?? false })),
         requests: requests.sort((x, y) => y.createdAt - x.createdAt).map((r) => ({ ...reqView(r), mine: r.toLogin === c.login })),
         prs: prs.map((p) => ({ ref: `${p.repo}#${p.number}`, url: p.url, state: p.state, headSha: p.headSha, reviews: p.reviews, checks: p.checks.filter((k) => k.sha === p.headSha) })),
+        checked: await problemsOf(ctx, c, item.itemId),
         ...(await briefFor(ctx, c, item)),
       };
     },

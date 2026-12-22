@@ -179,7 +179,8 @@ try {
       await until(async () => (await item()).owner === "alex-demo", "the new owner");
       await until(async () => page.evaluate(() => document.activeElement?.classList.contains("dtitle")), "the focus on the title");
       const warn = await page.getByText("may still be working on this").boundingBox(), begin = await page.getByText("Start your agent").boundingBox();
-      assert.ok(warn.y < begin.y, "the warning comes before the instructions");
+      assert.ok(begin.y < warn.y, "the next step comes first");
+      if (size === "desktop") assert.ok(warn.y < page.viewportSize().height, "and the warning is in view with it");
       await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
       await until(async () => (await item()).owner === "sam-demo", "the earlier owner"); assert.equal((await item()).branch, "work/flash"); assert.equal((await item()).agent, "gemini");
     });
@@ -336,6 +337,8 @@ try {
     await page.getByRole("heading", { name: "For you 3", exact: true }).waitFor();
     await button(page, "New assignment", false).first().click(); await page.locator("#n-title").fill("Fetch new articles in the background");
     assert.match(await page.locator(".alike button").first().innerText(), /Free · waits for #1/);
+    await button(page, "Add it anyway", false).click(); await page.locator(".detail .dtitle").waitFor(); await page.getByText("Any agent can take it").first().waitFor();
+    assert.equal(await page.getByText("may be the same work").count(), 0, "whoever answered is not asked again");
   });
   await check("More holds every page the tabs do not", "phone", "/", async ({ page }) => {
     await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Questions" }).click();

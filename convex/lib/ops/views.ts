@@ -5,8 +5,10 @@ import type { QueryCtx } from "../../_generated/server";
 import {
   activeProjects, agentOf, base, byStack, closeTo, lastHeard, openStack, presenceOf, prRef, tenantItems, unmetDeps, type Presence,
 } from "../coord";
+import { BUILTINS } from "../guards";
 import { isClosedState } from "../projects";
 import { parseActor } from "../sanitize";
+import type { Caller } from "./types";
 
 type Item = Doc<"work_items">;
 export interface Ref { id: string; n: number | null; title: string; owner?: string; agent?: string; dropped?: boolean }
@@ -126,3 +128,14 @@ function nextOf(w: World, i: Item, now: number): Next {
 }
 
 export const agentName = (actor: string) => parseActor(actor).agent;
+
+/** What failed on the newest checked revision of an assignment. Whoever continues it has to know. */
+export async function problemsOf(ctx: QueryCtx, c: Caller, itemId: string): Promise<{ sha: string; problems: string[] } | undefined> {
+  const shut = await shutRepos(ctx, c), all = await ctx.db.query("change_checks").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", itemId)).collect();
+  const k = all.filter((x) => !shut.has(x.repo)).sort((x, y) => y.at - x.at)[0];
+  if (!k) return undefined;
+  const named = (id: string) => BUILTINS.find((b) => b.id === id)?.name ?? id;
+  const problems = k.rows.filter((r) => r.state === "failed").map((r) => `${named(r.id)}: ${r.text}`);
+  if (k.reviews.at(-1)?.verdict === "changes") problems.push(`Review: ${k.reviews.at(-1)!.note}`);
+  return { sha: k.sha, problems };
+}

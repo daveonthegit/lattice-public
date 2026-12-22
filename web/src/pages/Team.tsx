@@ -24,7 +24,7 @@ export function WorkRows({ items, now, people = true }: { items: ItemView[]; now
 }
 function DoneRows({ items, now, people }: { items: ItemView[]; now: number; people?: boolean }) {
   const who = useWho();
-  return <ul className="held">{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`}><b>{i.summary ?? i.title}</b><span>{people ? `${who(i.owner)} · ` : ""}{i.proof?.kind === "merged" ? "merged" : "no proof yet"}{i.doneAt ? ` · ${ago(i.doneAt, now)}` : ""}</span></Link></li>)}</ul>;
+  return <ul className="held">{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`}><b>{i.title}</b>{i.summary ? <span className="came">{i.summary}</span> : null}<span>{people ? `${who(i.owner)} · ` : ""}{i.proof?.kind === "merged" ? "merged" : "no proof yet"}{i.doneAt ? ` · ${ago(i.doneAt, now)}` : ""}</span></Link></li>)}</ul>;
 }
 
 /** Pushed work that no assignment explains yet. Linking it takes one choice. */

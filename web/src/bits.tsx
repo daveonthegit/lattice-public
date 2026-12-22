@@ -98,7 +98,7 @@ export function Form({ op, args = {}, fields, submit, onDone, onCancel, danger, 
   const set = (name: string, x: string) => { setV((o) => ({ ...o, [name]: x })); setErr(null); };
   const send = () => run(async () => {
     const empty = fields.find((f) => !f.optional && f.kind !== "check" && !v[f.name]?.trim());
-    if (empty) { setErr({ name: empty.name, text: empty.kind === "person" ? "Choose a person." : empty.kind === "item" ? "Choose an assignment." : `Fill in “${empty.label}”.` }); document.getElementById(`${id}${empty.name}`)?.focus(); return; }
+    if (empty) { setErr({ name: empty.name, text: empty.kind === "person" ? "Choose a person." : empty.kind === "item" ? "Choose an assignment." : empty.kind === "pick" && empty.options?.[0] && !empty.options[0][0] ? `${empty.options[0][1]}.` : `Fill in “${empty.label}”.` }); document.getElementById(`${id}${empty.name}`)?.focus(); return; }
     const given: Record<string, unknown> = Object.fromEntries(fields.flatMap((f): Array<[string, unknown]> => {
       const x = v[f.name]?.trim() ?? "";
       if (f.kind === "check") return x ? [[f.name, true]] : [];

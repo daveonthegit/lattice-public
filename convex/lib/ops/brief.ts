@@ -28,6 +28,7 @@ function item(r: any): Short {
   put("may be the same as", v.closeTo.map((x) => `${x.id} ${x.title}`).join("; "));
   put("pull requests", (r.prs as Array<{ ref: string; state: string }>).map((p) => `${p.ref} ${p.state}`).join(", "));
   put("failing checks", [...new Set((r.prs as Array<{ checks: Array<{ name: string; conclusion: string }> }>).flatMap((p) => p.checks.filter((k) => ["failure", "timed_out", "cancelled", "action_required"].includes(k.conclusion)).map((k) => k.name)))].join(", "));
+  put("problems", r.checked?.problems.length && `${r.checked.problems.join(" ")} (at ${r.checked.sha.slice(0, 7)})`);
   put("files", r.files.length > 0 && `${r.files.slice(0, 3).map((f: any) => f.path).join(", ")}${r.files.length > 3 ? ` and ${r.files.length - 3} more` : ""}`);
   put("read first", (r.reading as Array<{ id: string; title: string }>).map((p) => `${p.title} (lattice know read ${p.id})`).join("; "));
   return { say: `${v.n ? `#${v.n} ` : ""}“${v.title}” is ${state(v.state)}, ${v.owner ? `with ${v.owner}${v.agent ? `/${v.agent}` : ""}` : "and free to take"}.`, lines };

@@ -38,7 +38,7 @@ export function NewAssignment({ defaults, onClose, repos }: { defaults: NewDefau
       if (!p.ok) { setErr(p.say ?? "The project could not be started."); return; }
     }
     if (!into) { miss("n-project", "Choose a project."); return; }
-    const r = await act("item.add", { title: v.title.trim(), project: into, size: v.size, repo: v.repo.trim(), brief: v.brief.trim(), after: v.after ? [v.after] : undefined, milestone: project === defaults.project ? defaults.milestone : undefined, owner: v.mine ? viewer : undefined });
+    const r = await act("item.add", { title: v.title.trim(), project: into, size: v.size, fresh: like.length ? true : undefined, repo: v.repo.trim(), brief: v.brief.trim(), after: v.after ? [v.after] : undefined, milestone: project === defaults.project ? defaults.milestone : undefined, owner: v.mine ? viewer : undefined });
     if (!r.ok) { setErr(r.say ?? "It could not be added."); return; }
     onClose();
     nav(`/a/${r.id}`);
