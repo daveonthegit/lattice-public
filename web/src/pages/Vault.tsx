@@ -192,7 +192,8 @@ export function StartPage() {
   );
 }
 function Connect({ org }: { org: string }) {
-  const site = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_CONVEX_URL?.replace(".convex.cloud", ".convex.site") ?? "https://your-lattice.example.com";
+  // The host that serves this page also serves /api. The dev server does not, so there it is Convex itself.
+  const site = import.meta.env.DEV ? import.meta.env.VITE_CONVEX_URL.replace(".convex.cloud", ".convex.site") : location.origin;
   const { toast } = useApp(), text = `lattice login --url ${site} --org ${org}\nlattice init`;
   return <div className="connect"><p className="hint">Run this in a repository, in a terminal. Your agent then sees the same list and the same pages.</p><div className="copyline"><code className="lines cmd" tabIndex={0}>{text}</code><button className="btn" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it in a terminal." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div><p className="hint">Does it say <span className="mono">lattice: command not found</span>? <a className="lnk" href="https://github.com/daveonthegit/lattice-public#install" target="_blank" rel="noreferrer">Install Lattice first</a>, once on each machine. <Link className="lnk" to="/signins">Machines signed in as you</Link></p></div>;
 }
