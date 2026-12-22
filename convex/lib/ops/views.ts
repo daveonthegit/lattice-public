@@ -29,7 +29,7 @@ export interface ItemView {
 }
 
 export interface World {
-  items: Item[]; byId: Map<string, Item>; stack: Item[]; place: Map<string, number>;
+  items: Item[]; byId: Map<string, Item>; /** Every assignment's state, also of those the viewer may not see: they still hold others up. */ states: Map<string, Pick<Item, "state">>; stack: Item[]; place: Map<string, number>;
   projects: Map<string, Doc<"projects">>;
   files: Doc<"item_files">[]; requests: Doc<"coord_requests">[]; asks: Doc<"asks">[]; prs: Map<string, Doc<"pull_requests">>;
 }
@@ -55,8 +55,8 @@ export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: strin
       ctx.db.query("coord_requests").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", i.itemId)).collect())),
   ]);
   return {
-    items, byId: new Map(items.map((i) => [i.itemId, i])), stack, place: new Map(stack.map((i, n) => [i.itemId, n + 1])),
-    projects, files, asks, requests: requests.flat().filter((r) => r.state === "open"), prs: new Map(prs.map((p) => [p.url, p])),
+    items, byId: new Map(items.map((i) => [i.itemId, i])), states: new Map(all.map((i) => [i.itemId, { state: i.state }])), stack, place: new Map(stack.map((i, n) => [i.itemId, n + 1])),
+    projects, files, asks, requests: requests.flat().filter((r) => r.state === "open"), prs: new Map(prs.filter((p) => !shut.has(p.repo)).map((p) => [p.url, p])),
   };
 }
 
@@ -68,7 +68,7 @@ const refs = (w: World, ids: string[]) => ids.flatMap((id) => refTo(w, id) ?? []
 
 export function toView(w: World, i: Item, now: number): ItemView {
   const presence = presenceOf(i, now);
-  const waitsOn = refs(w, unmetDeps(i, w.byId));
+  const waitsOn = refs(w, unmetDeps(i, w.states));
   const own = w.files.filter((f) => f.itemId === i.itemId);
   const shared: SharedFile[] = own.flatMap((f) => {
     const other = f.state === "waiting"
@@ -103,9 +103,10 @@ function nextOf(w: World, i: Item, now: number): Next {
   if (i.state === "done" || i.state === "dropped") return { kind: "done", text: i.state === "done" ? "Done" : "Dropped" };
   const settle = w.requests.find((r) => r.itemId === i.itemId && (r.kind === "settle" || r.kind === "rebase"));
   if (settle) return { kind: "settle", text: `${settle.kind === "settle" ? "Settle" : "Rebase"} ${base(settle.path ?? "the shared file")}`, who: settle.toLogin };
-  const waits = refs(w, unmetDeps(i, w.byId)), gone = waits.find((r) => w.byId.get(r.id)?.state === "dropped");
+  const unmet = unmetDeps(i, w.states), waits = refs(w, unmet), gone = waits.find((r) => w.byId.get(r.id)?.state === "dropped");
   if (gone) return { kind: "wait", text: `Waits for “${gone.title}”, which was dropped`, who: i.ownerLogin };
   if (waits.length) return { kind: "wait", text: `Waits for ${waits.map((r) => (r.n ? `#${r.n}` : `“${r.title}”`)).join(", ")}` };
+  if (unmet.length) return { kind: "wait", text: "Waits for other work" };
   if (i.state === "blocked") return { kind: "wait", text: i.blockedReason ?? "Blocked", who: i.ownerLogin };
   const q = w.asks.find((a) => a.ref === i.itemId);
   if (q) return { kind: "ask", text: q.to === "@all" ? "Waits on anyone’s answer" : "Waits on an answer", who: q.to === "@all" ? undefined : q.to };

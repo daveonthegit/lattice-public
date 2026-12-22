@@ -144,7 +144,7 @@ export async function chooseNext(ctx: QueryCtx, c: Caller, w: World, f: { projec
     const silent = !!i.ownerLogin && presenceOf(i, c.now) === "silent" && i.ownerActor !== c.actor;
     if (i.ownerLogin && !mineWaiting && !(silent && resume && i.state === "in_progress")) continue;
     if (i.state === "blocked") { passed.push({ item: i, why: i.blockedReason ?? "blocked" }); continue; }
-    const deps = unmetDeps(i, w.byId);
+    const deps = unmetDeps(i, w.states);
     if (deps.length) { passed.push({ item: i, why: `waits for ${deps.flatMap((d) => (w.byId.has(d) ? `“${w.byId.get(d)!.title}”` : [])).join(", ") || "other work"}` }); continue; }
     const twin = closeTo(i, w.stack.filter((o) => agentOf(o.ownerActor)))[0];
     if (twin && !silent) { passed.push({ item: i, why: `looks like “${twin.item.title}”, already under way` }); continue; }
@@ -161,7 +161,7 @@ export async function chooseNext(ctx: QueryCtx, c: Caller, w: World, f: { projec
 async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: string; branch?: string }): Promise<Outcome> {
   const before = { actor: item.ownerActor, login: item.ownerLogin, agent: agentOf(item.ownerActor) };
   const w = await loadWorld(ctx, c);
-  const waits = unmetDeps(item, w.byId);
+  const waits = unmetDeps(item, w.states);
   if (waits.length) return fail(409, "waits", `“${item.title}” still waits for other work.`, { waitsOn: waits.filter((d) => w.byId.has(d)) });
   const oldBranch = item.branch;
   // The earlier agent may still push: give the new one a branch of its own.
@@ -197,8 +197,9 @@ async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: stri
 /** What to check before carrying on, so nothing is done twice. */
 export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
   const files = (await filesOf(ctx, c.tenant, item.itemId)).filter((f) => f.state !== "released");
+  const shut = await shutRepos(ctx, c);
   const prs = await Promise.all(item.linkedPrUrls.map(async (url) => {
-    const p = await ctx.db.query("pull_requests").withIndex("by_url", (q) => q.eq("tenant", c.tenant).eq("url", url)).first();
+    const row = await ctx.db.query("pull_requests").withIndex("by_url", (q) => q.eq("tenant", c.tenant).eq("url", url)).first(), p = row && !shut.has(row.repo) ? row : null;
     return { url, ref: prRef(url), state: p?.state ?? "unknown", headSha: p?.headSha };
   }));
   const changed = files.filter((f) => f.editedAt !== undefined).map((f) => f.path);
@@ -281,7 +282,7 @@ export const WORK: Op[] = [
       if (!(await automationOn(ctx, c.tenant, "next"))) return fail(409, "automation_off", "Taking work automatically is turned off for this team. Wait to be given an assignment, or start one by its id.");
       const w = await loadWorld(ctx, c);
       // An agent that already has work goes back to it instead of collecting more.
-      const mine = w.stack.find((i) => i.ownerActor === c.actor && i.state === "in_progress" && (!a.repo || i.repo === a.repo) && !unmetDeps(i, w.byId).length);
+      const mine = w.stack.find((i) => i.ownerActor === c.actor && i.state === "in_progress" && (!a.repo || i.repo === a.repo) && !unmetDeps(i, w.states).length);
       if (mine) return { ok: true, id: mine.itemId, again: true, say: `You are still on “${mine.title}”. Finish or release it first.`, ...(await packFor(ctx, c, mine)) };
       const { pick: next, resume, passed } = await chooseNext(ctx, c, w, a);
       const over = passed.slice(0, 10).map((p) => ({ id: p.item.itemId, title: p.item.title, why: p.why }));

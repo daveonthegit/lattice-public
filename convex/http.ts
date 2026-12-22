@@ -433,7 +433,11 @@ http.route({
       workItemId: asOptionalString(body.workItemId),
       source,
       intentId: asOptionalString(body.intentId),
+    }).catch((e: unknown) => {
+      if (e instanceof ConvexError && (typeof e.data === "string" ? JSON.parse(e.data) : e.data)?.error === "intent_not_found") return null;
+      throw e;
     });
+    if (!result) return jsonResponse({ ok: false, error: "intent_not_found" }, 404);
 
     const overlapLines = result.overlaps.map(
       (o) => `!overlap ${o.otherIntentId}: ${o.detail} (${o.reason})`,

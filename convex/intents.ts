@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { onIntentTouched } from "./lib/coord";
 import { internalMutation, type MutationCtx } from "./_generated/server";
 import { shutRepos } from "./lib/access";
@@ -28,7 +28,7 @@ function dedupeStrings(items: string[]): string[] {
   return [...new Set(items.filter((s) => s.length > 0))];
 }
 
-/** An overlap names someone else's work, so it is not told to who may not see that repository. */
+/** Announced work in a repository this person may not see is neither shown to them nor theirs to change. */
 const closed = async (ctx: MutationCtx, tenant: string | undefined, login: string, repo: string, now: number) =>
   !!tenant && (await shutRepos(ctx, { tenant, login: normalizeLogin(login), now })).has(repo);
 
@@ -89,6 +89,7 @@ export const postIntent = internalMutation({
           .collect()
       ).find((c) => c.source === "steward");
       if (prior) {
+        if (await closed(ctx, tenant, login, prior.repo, now)) throw new ConvexError({ error: "intent_not_found" });
         return {
           intent: prior,
           overlaps: [] as Awaited<
@@ -113,6 +114,7 @@ export const postIntent = internalMutation({
       if (existing && (existing.tenant ?? undefined) !== tenant) {
         throw new Error("intent belongs to another tenant");
       }
+      if (existing && (await closed(ctx, tenant, login, existing.repo, now))) throw new ConvexError({ error: "intent_not_found" });
     } else if (branch !== undefined && source !== "steward") {
       // Branch refresh is for ordinary posts. A steward key miss always creates
       // a new row, and ordinary posts never refresh a steward row (its task key
@@ -182,6 +184,7 @@ export const postIntent = internalMutation({
         await attachActivityToWorkItem(ctx, {
           workItemId: updated.workItemId,
           tenant,
+          login,
           intentId: updated.intentId,
           prUrl: updated.prUrl,
           actor: args.actor,
@@ -240,6 +243,7 @@ export const postIntent = internalMutation({
       await attachActivityToWorkItem(ctx, {
         workItemId,
         tenant,
+        login,
         intentId,
         prUrl,
         actor: args.actor,
@@ -263,6 +267,8 @@ export const touchIntent = internalMutation({
     what: v.optional(v.string()),
     size: v.optional(intentSizeValidator),
     tenant: v.optional(v.string()),
+    /** GitHub reports it, so nobody's access is asked for. */
+    fromGithub: v.optional(v.boolean()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -282,6 +288,9 @@ export const touchIntent = internalMutation({
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
       if (target && (target.tenant ?? undefined) !== tenant) {
+        target = null;
+      }
+      if (target && !args.fromGithub && (await closed(ctx, tenant, args.login, target.repo, now))) {
         target = null;
       }
     } else if (args.repo && args.branch) {
@@ -389,7 +398,7 @@ export const dropIntent = internalMutation({
       .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
       .first();
 
-    if (!target || (target.tenant ?? undefined) !== tenant) {
+    if (!target || (target.tenant ?? undefined) !== tenant || (await closed(ctx, tenant, args.login, target.repo, now))) {
       return null;
     }
 

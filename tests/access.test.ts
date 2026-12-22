@@ -269,6 +269,92 @@ describe("assignments of a connected repository", () => {
   });
 });
 
+describe("work that waits for a closed assignment", () => {
+  /** reader-app's assignment waits for payroll's, which alex may not see. */
+  async function waiting() {
+    const x = await assigned();
+    await x.t.run(async (ctx) => { const row = (await ctx.db.query("work_items").collect()).find((i) => i.itemId === x.plain)!; await ctx.db.patch(row._id, { dependsOn: [x.secret] }); });
+    return x;
+  }
+
+  it("cannot be started by any way, and says only that it waits", async () => {
+    const x = await waiting(), http = await x.call("alex-demo");
+    const claim = await http("POST", "/api/projects/items/claim", { itemId: x.plain });
+    expect(claim.status).toBe(409); expect(JSON.parse(claim.text)).toMatchObject({ error: "unmet_dependencies", unmetDependencies: [] });
+    const web = await x.t.mutation(api.web.claimWorkItem, { session: x.alex.session, itemId: x.plain });
+    expect(web).toMatchObject({ ok: false, error: "unmet_dependencies" });
+    const start = await x.alexAgent.act("item.start", { id: x.plain }), take = await x.alexAgent.act("item.takeover", { id: x.plain }), next = await x.alexAgent.act("item.next");
+    expect(start).toMatchObject({ ok: false, error: "waits", say: "“Store articles” waits for other work.", waitsOn: [] });
+    expect(take).toMatchObject({ ok: false, error: "waits", waitsOn: [] });
+    expect(next).toMatchObject({ id: null, passed: [{ id: x.plain, why: "waits for other work" }] });
+    expect((await x.alex.read("item.show", { id: x.plain })).item).toMatchObject({ next: { kind: "wait", text: "Waits for other work" }, waitsOn: [] });
+    for (const r of [claim, web, start, take, next]) { expect(JSON.stringify(r)).not.toMatch(/salar/i); expect(JSON.stringify(r)).not.toContain(x.secret); }
+    // Someone who may see it is told what it is.
+    expect((await x.jordan.read("item.show", { id: x.plain })).item.waitsOn).toMatchObject([{ id: x.secret, title: "Fix salary rounding" }]);
+  });
+
+  it("can start once that is done", async () => {
+    const take = async (go: (x: Assigned) => Promise<any>) => { const x = await waiting(); await x.jordanAgent.act("item.done", { id: x.secret, summary: "Rounded" }); return { x, r: await go(x) }; };
+    const { x, r } = await take((x) => x.alexAgent.act("item.next"));
+    expect(r).toMatchObject({ ok: true, id: x.plain });
+    expect((await take((x) => x.alexAgent.act("item.takeover", { id: x.plain }))).r.ok).toBe(true);
+    expect((await take(async (x) => (await x.call("alex-demo"))("POST", "/api/projects/items/claim", { itemId: x.plain }))).r.status).toBe(200);
+  });
+});
+
+describe("announced work in a closed repository, reached by its id", () => {
+  const states = (x: Assigned) => x.t.run(async (ctx) => (await ctx.db.query("intents").collect()).find((i) => i.intentId === x.intent)!);
+
+  it.each(NO)("is neither shown nor changed when GitHub's answer is: %s", async (_n, level, age) => {
+    const x = await assigned(), http = await x.call("alex-demo"), before = await states(x);
+    await answer(x.t, "alex-demo", CLOSED, level, age);
+    for (const [path, body] of [["/api/intents/touch", { intentId: x.intent, what: "Mine now" }], ["/api/intents/drop", { intentId: x.intent }], ["/api/intents", { intentId: x.intent, repo: OPEN, what: "Mine now" }]] as const) {
+      const r = await http("POST", path, body);
+      expect([path, r.status, JSON.parse(r.text)]).toEqual([path, 404, { ok: false, error: "intent_not_found" }]);
+    }
+    const landed = await http("POST", "/api/landings", { repo: OPEN, prUrl: "https://github.com/example-org/reader-app/pull/3", whatExists: "Mine", auto: true, intentId: x.intent, workItemId: x.secret });
+    expect(landed.status).toBe(200); expect(landed.text).not.toMatch(/salar/i); expect(JSON.parse(landed.text)).not.toHaveProperty("closedIntentId");
+    expect(await states(x)).toEqual(before);
+    const item = await x.t.run(async (ctx) => (await ctx.db.query("work_items").collect()).find((i) => i.itemId === x.secret)!);
+    expect(item.linkedLandingIds).toEqual([]);
+  });
+
+  it("stays open to who may see it, and to what GitHub reports about anyone", async () => {
+    const x = await assigned(), http = await x.call("jordan-demo");
+    expect((await http("POST", "/api/intents/touch", { intentId: x.intent, files: ["src/salary.ts"] })).status).toBe(200);
+    await answer(x.t, "jordan-demo", CLOSED);
+    const who = { actor: "jordan-demo/codex", login: "jordan-demo", tenant: "acme", intentId: x.intent };
+    expect(await x.t.mutation(internal.intents.touchIntent, { ...who, files: [] })).toBeNull();
+    expect((await x.t.mutation(internal.intents.touchIntent, { ...who, files: [], fromGithub: true }))?.intent.intentId).toBe(x.intent);
+    const landing = { ...who, repo: CLOSED, prUrl: "https://github.com/example-org/payroll/pull/8", whatExists: "Done" };
+    expect((await x.t.mutation(internal.landings.recordLanding, { ...landing, auto: true, fromGithub: true })).closedIntentId).toBe(x.intent);
+  });
+
+  it("is not replayed to someone who sends the same task again", async () => {
+    const x = await assigned(), body = { repo: CLOSED, what: "Salary import", source: "steward", task: "t-1" };
+    const post = async (login: string) => (await x.call(login))("POST", "/api/intents", body);
+    expect((await post("jordan-demo")).status).toBe(200); expect((await post("jordan-demo")).status).toBe(200);
+    const other = await post("alex-demo");
+    expect(other.status).toBe(404); expect(other.text).not.toMatch(/salar/i);
+  });
+
+  it("is left out of a project whose open assignment links to it", async () => {
+    const x = await assigned();
+    await x.t.run(async (ctx) => {
+      const row = (await ctx.db.query("work_items").collect()).find((i) => i.itemId === x.plain)!, url = "https://github.com/example-org/payroll/pull/9";
+      await ctx.db.patch(row._id, { linkedIntentIds: [x.intent], linkedLandingIds: ["l900"], linkedPrUrls: [url] });
+      await ctx.db.insert("pull_requests", { tenant: "acme", repo: CLOSED, number: 9, url, title: "Salary", author: "jordan-demo", branch: "b", headSha: "c".repeat(40), state: "open", checks: [], reviews: [], openedAt: 1, updatedAt: 1 } as any);
+    });
+    const show = async (who: typeof x.alex) => (await x.t.query(api.web.projectDetail, { session: who.session, projectId: "reader" })) as any;
+    expect(await show(x.jordan)).toMatchObject({ linkedIntents: [{ intentId: x.intent }], linkedLandings: [{ landingId: "l900" }] });
+    expect(await show(x.alex)).toMatchObject({ linkedIntents: [], linkedLandings: [] });
+    const http = await (await x.call("alex-demo"))("GET", "/api/projects/show?project=reader");
+    expect(JSON.parse(http.text)).toMatchObject({ linkedIntents: [], linkedLandings: [] }); expect(http.text).not.toMatch(/salar/i);
+    expect((await x.jordan.read("item.show", { id: x.plain })).prs).toHaveLength(1);
+    expect((await x.alex.read("item.show", { id: x.plain })).prs).toEqual([]);
+  });
+});
+
 describe("assignments of a repository GitHub does not decide about", () => {
   it("stay open to the organization when nobody connected it, except to who was refused", async () => {
     const x = await team(), id = await x.add("Store articles");

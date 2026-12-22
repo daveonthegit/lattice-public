@@ -157,6 +157,7 @@ async function touchMatched(
     files,
     prUrl,
     tenant: intent.tenant,
+    fromGithub: true,
     now,
   });
 }
@@ -439,6 +440,7 @@ export const processEvent = internalMutation({
         mergedSha: ev.mergeSha,
         files: intent?.files,
         auto: true,
+        fromGithub: true,
         now,
       });
       await appendEvent(ctx, {

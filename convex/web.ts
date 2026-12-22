@@ -1292,7 +1292,7 @@ export const postIntent = mutation({
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
-      if (!own || own.tenant !== me.tenant) return fail("not_found");
+      if (!own || own.tenant !== me.tenant || !(await openTo(ctx, me.tenant, me.login))(own)) return fail("not_found");
       if (own.login !== me.login) return fail("forbidden");
       if (own.state !== "live" && own.state !== "quiet") return fail("not_active");
     }
@@ -1340,7 +1340,7 @@ export const dropIntent = mutation({
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
       .first();
-    if (!row || row.tenant !== me.tenant) return fail("not_found");
+    if (!row || row.tenant !== me.tenant || !(await openTo(ctx, me.tenant, me.login))(row)) return fail("not_found");
     if (row.login !== me.login) return fail("forbidden");
     await ctx.runMutation(internal.intents.dropIntent, {
       actor: `${me.login}/web`,
@@ -1376,7 +1376,7 @@ export const ackOverlap = mutation({
       .query("overlaps")
       .withIndex("by_overlapKey", (q) => q.eq("overlapKey", args.overlapKey))
       .first();
-    if (!ov) return fail("not_found");
+    if (!ov || !(await openTo(ctx, me.tenant, me.login))(ov)) return fail("not_found");
     const sides = await Promise.all(
       [ov.a, ov.b].map((id) =>
         ctx.db
@@ -1410,7 +1410,7 @@ export const writeLanding = mutation({
       .query("landings")
       .withIndex("by_landingId", (q) => q.eq("landingId", args.landingId))
       .first();
-    if (!row || row.tenant !== me.tenant) return fail("not_found");
+    if (!row || row.tenant !== me.tenant || !(await openTo(ctx, me.tenant, me.login))(row)) return fail("not_found");
     if (row.login !== me.login) return fail("forbidden");
     const line = sanitizeOneLine(args.whatExists, 120);
     if (!line) return fail("text_required");

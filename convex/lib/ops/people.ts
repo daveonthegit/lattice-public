@@ -265,7 +265,7 @@ export const PEOPLE: Op[] = [
     run: async (ctx, c, a) => {
       const o = await ctx.db.query("overlaps").withIndex("by_overlapKey", (q) => q.eq("overlapKey", a.key)).first();
       const sides = o ? await Promise.all([o.a, o.b].map((id) => ctx.db.query("intents").withIndex("by_intentId", (q) => q.eq("intentId", id)).first())) : [];
-      if (!o || !sides.every((s) => s?.tenant === c.tenant)) return fail(404, "not_found", "There is no such overlap here.");
+      if (!o || !sides.every((s) => s?.tenant === c.tenant) || (await shutRepos(ctx, c)).has(o.repo)) return fail(404, "not_found", "There is no such overlap here.");
       if (!sides.some((s) => s?.login === c.login)) return fail(403, "not_yours", "Only the two people working on it can say that.");
       if (o.ackedAt === undefined) {
         await ctx.db.patch(o._id, { ackedAt: c.now, ackedBy: c.login });

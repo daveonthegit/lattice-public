@@ -134,7 +134,7 @@ export function agentOf(actor: string | undefined): string | undefined {
   return agent && agent !== "handoff" && agent !== "web" ? agent : undefined;
 }
 
-export function unmetDeps(item: Item, byId: Map<string, Item>): string[] {
+export function unmetDeps(item: Item, byId: Map<string, Pick<Item, "state">>): string[] {
   return item.dependsOn.filter((d) => byId.get(d)?.state !== "done");
 }
 

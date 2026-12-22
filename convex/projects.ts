@@ -938,7 +938,8 @@ export async function showProjectCore(
     .query("work_items")
     .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
     .collect();
-  const enrichedAll = enrichItems(allTenantItems, await shutRepos(ctx, { tenant, login: viewerLogin, now }));
+  const shut = await shutRepos(ctx, { tenant, login: viewerLogin, now });
+  const enrichedAll = enrichItems(allTenantItems, shut);
   const items = enrichedAll.filter((it) => it.projectId === project.projectId);
 
   const milestones = toMilestoneViews(milestonesRaw, items);
@@ -969,7 +970,7 @@ export async function showProjectCore(
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", id))
       .first();
-    if (row && row.tenant === tenant) {
+    if (row && row.tenant === tenant && !shut.has(row.repo)) {
       linkedIntents.push({
         intentId: row.intentId,
         repo: row.repo,
@@ -1026,7 +1027,7 @@ export async function showProjectCore(
       .query("landings")
       .withIndex("by_landingId", (q) => q.eq("landingId", id))
       .first();
-    if (row && row.tenant === tenant) {
+    if (row && row.tenant === tenant && !shut.has(row.repo)) {
       linkedLandings.push({
         landingId: row.landingId,
         repo: row.repo,
@@ -2207,7 +2208,7 @@ export async function claimItemCore(
     return { ok: false as const, status: 404, error: "not_found" };
   }
 
-  const { all } = await buildDepGraph(ctx, tenant);
+  const { all, byId } = await buildDepGraph(ctx, tenant);
   const currentView = enrichItems(all, shut).find((x) => x.itemId === item.itemId)!;
 
   if (isClosedState(item.state)) {
@@ -2278,7 +2279,8 @@ export async function claimItemCore(
     }
   }
 
-  if (currentView.unmetDependencies.length > 0 && !args.allowBlocked) {
+  // The view leaves out closed work, which holds this up all the same.
+  if (item.dependsOn.some((depId) => byId.get(depId)?.state !== "done") && !args.allowBlocked) {
     return {
       ok: false as const,
       status: 409,
@@ -3385,6 +3387,8 @@ export async function attachActivityToWorkItem(
   args: {
     workItemId: string;
     tenant?: string;
+    /** Who asked. Left out when GitHub reports it. */
+    login?: string;
     intentId?: string;
     landingId?: string;
     prUrl?: string;
@@ -3398,6 +3402,7 @@ export async function attachActivityToWorkItem(
     .first();
   if (!item) return;
   if (!args.tenant || item.tenant !== args.tenant.trim().toLowerCase()) return;
+  if (args.login !== undefined && inRepo(await shutRepos(ctx, { tenant: item.tenant, login: normalizeLogin(args.login), now: args.now }))(item)) return;
 
   const nextIntents = args.intentId
     ? normalizeIdList([...item.linkedIntentIds, args.intentId])
