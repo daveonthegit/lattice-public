@@ -1,0 +1,205 @@
+// Run with: node tests/stack.browser.mjs
+// The real web app in headless Chromium, on the real rules: the backend runs in
+// memory (convex-test) with the invented team of convex/seedTeam.ts. Only the
+// network client is replaced. Phone and desktop.
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import react from "@vitejs/plugin-react";
+import { chromium } from "playwright-core";
+import { createServer } from "vite";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+Object.assign(process.env, { LATTICE_ALLOW_DEMO_SEED: "1", LATTICE_GITHUB_ORG: "example-org" });
+
+// Reads again after every action, as a live subscription would.
+const CLIENT = `
+import React, { useEffect, useState } from "react";
+import { getFunctionName } from "convex/server";
+import { ConvexError } from "convex/values";
+const ears = new Set(); window.__sent = [];
+async function call(kind, name, args) {
+  const r = await fetch("/__convex", { method: "POST", body: JSON.stringify({ kind, name, args }) }).then((x) => x.json());
+  if ("refused" in r) throw new ConvexError(r.refused);
+  if ("broken" in r) throw new Error(r.broken);
+  return r.value;
+}
+export function useQuery(ref, args) {
+  const name = getFunctionName(ref), key = JSON.stringify([name, args]), [got, set] = useState({});
+  useEffect(() => {
+    if (args === "skip") return;
+    let on = true; const look = () => call("query", name, args).then((value) => on && set({ key, value }), (e) => console.error(name, e.message));
+    look(); ears.add(look); return () => { on = false; ears.delete(look); };
+  }, [key]);
+  return got.key === key ? got.value : undefined;
+}
+export const useMutation = (ref) => async (args) => {
+  window.__sent.push(args);
+  try { return await call("mutation", getFunctionName(ref), args); } finally { ears.forEach((l) => l()); }
+};
+export const useAction = (ref) => (args) => call("action", getFunctionName(ref), args);
+export class ConvexReactClient {}
+export const ConvexProvider = ({ children }) => children;
+`;
+
+const cache = mkdtempSync(join(tmpdir(), "lattice-stack-browser-"));
+let backend;
+const open = new Set(); // questions the page asked that have no answer yet
+const server = await createServer({
+  configFile: false, root: `${root}web`, logLevel: "error", appType: "spa", define: { "import.meta.env.VITE_CONVEX_URL": JSON.stringify("http://unused.example.com") },
+  server: { port: 0, host: "127.0.0.1", hmr: false, watch: null, fs: { allow: [root] } }, cacheDir: cache,
+  // Every package is prepared before the first page, so none makes a page reload halfway.
+  optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime", "react-router-dom", "convex/server", "convex/values"] }, ssr: { noExternal: ["convex-test"] },
+  plugins: [react(), {
+    name: "convex-in-memory", enforce: "pre",
+    resolveId: (id) => (id === "convex/react" ? "\0convex-in-memory.js" : undefined),
+    load: (id) => (id === "\0convex-in-memory.js" ? CLIENT : undefined),
+    configureServer(s) {
+      s.middlewares.use("/__convex", async (req, res) => {
+        let body = ""; for await (const c of req) body += c;
+        const { kind, name, args } = JSON.parse(body), [file, fn] = name.split(":");
+        const asked = backend.t[kind](backend.api[file][fn], args ?? {}).then((value) => ({ value }), (e) => (e.data !== undefined ? { refused: e.data } : { broken: String(e.message) }));
+        open.add(asked); const answer = await asked; open.delete(asked);
+        res.setHeader("content-type", "application/json"); res.end(JSON.stringify(answer, (_k, v) => (typeof v === "bigint" ? Number(v) : v)) );
+      });
+    },
+  }],
+});
+
+async function launch() {
+  if (process.env.CHROME_PATH) return chromium.launch({ executablePath: process.env.CHROME_PATH, headless: true });
+  let last;
+  for (const opts of [{ channel: "chrome", headless: true }, { headless: true }]) try { return await chromium.launch(opts); } catch (e) { last = e; }
+  throw last;
+}
+
+let browser, failed = 0;
+const errors = [];
+try {
+  const { createTestBackend } = await server.ssrLoadModule("/../tests/helpers.ts");
+  const { api, internal } = await server.ssrLoadModule("/../convex/_generated/api.js");
+  const fresh = async () => { const t = createTestBackend(); const seed = await t.action(internal.seedTeam.team, {}); backend = { t, api, seed }; return seed; };
+  await server.listen();
+  const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+  browser = await launch();
+
+  async function start(size, path = "/") {
+    const seed = await fresh(), phone = size === "phone";
+    const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 }, isMobile: phone, hasTouch: phone, reducedMotion: "reduce" });
+    await context.addInitScript((s) => localStorage.setItem("lattice.session", s), seed.session);
+    const page = await context.newPage(); page.setDefaultTimeout(8000);
+    page.on("pageerror", (e) => errors.push(e.message)); page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(base + (typeof path === "function" ? path(seed.ids) : path));
+    return { page, seed, close: () => context.close(), read: (op, args = {}) => backend.t.query(api.ops.read, { session: seed.session, op, args }) };
+  }
+  async function check(name, size, path, run) {
+    const x = await start(size, path);
+    try { await run(x); console.log(`ok   ${size}: ${name}`); } catch (e) { failed++; console.log(`FAIL ${size}: ${name}\n     ${String(e.message).split("\n").slice(0, 12).join("\n     ")}`); } finally {
+      await x.close();
+      // The in-memory backend is one for the process: let this team finish before the next one starts.
+      while (open.size) await Promise.all(open);
+      await backend.t.finishInProgressScheduledFunctions();
+    }
+  }
+  const titles = async (read) => (await read("stack.list")).items.map((i) => i.title);
+
+  const until = async (f, what) => { for (let n = 0; n < 80; n++) { if (await f()) return; await new Promise((r) => setTimeout(r, 50)); } assert.fail(`never happened: ${what}`); };
+  const button = (page, name, exact = true) => page.getByRole("button", { name, exact });
+
+  // ---- the ranked list -------------------------------------------------------
+
+  await check("a dragged assignment moves for everyone, and Undo puts it back", "desktop", "/", async ({ page, read }) => {
+    await page.locator(".srow").nth(4).waitFor();
+    const before = await titles(read), box = await page.locator(".grip").nth(4).boundingBox(), top = await page.locator(".srow").nth(1).boundingBox();
+    await page.mouse.move(box.x + 8, box.y + 12); await page.mouse.down(); await page.mouse.move(box.x + 8, top.y + 4, { steps: 10 }); await page.mouse.up();
+    const want = [...before]; want.splice(1, 0, want.splice(4, 1)[0]);
+    await until(async () => (await titles(read)).join() === want.join(), "the new order");
+    assert.equal(await page.locator(".srow .what").nth(1).textContent(), before[4]);
+    await button(page, "Undo").click();
+    await until(async () => (await titles(read)).join() === before.join(), "the old order");
+  });
+  await check("the arrow keys move an assignment and keep the focus on it", "desktop", "/", async ({ page, read }) => {
+    const grip = page.locator(".grip").nth(3); await grip.waitFor();
+    const before = await titles(read); await grip.focus(); await page.keyboard.press("ArrowUp");
+    await until(async () => (await titles(read))[2] === before[3], "one place up");
+    await until(async () => (await page.evaluate(() => document.activeElement.getAttribute("aria-label"))).startsWith(before[3]), "focus on the moved row");
+  });
+  for (const size of ["desktop", "phone"]) {
+    await check("adding work points out what is already there, then goes to the end", size, "/", async ({ page, read }) => {
+      await page.locator(".barcta").click(); await page.locator("#n-title").fill("Fetch articles in the background");
+      await page.getByText("This looks like work already on the list").waitFor();
+      await page.locator("#n-title").fill("Show how long an article takes to read"); await page.getByText("This looks like work already on the list").waitFor({ state: "detached" });
+      await page.locator("dialog select").first().selectOption({ label: "Offline reader" }); await button(page, "Add it", false).click();
+      await until(async () => (await titles(read)).at(-1) === "Show how long an article takes to read", "the new assignment at the end");
+    });
+    await check("a free assignment can be taken from its page", size, (ids) => `/a/${ids.missing}`, async ({ page, read, seed }) => {
+      await button(page, "Take it").click();
+      await until(async () => (await read("item.show", { id: seed.ids.missing })).item.owner === "alex-demo", "the new owner");
+    });
+    await check("someone else's work can be taken over without asking them", size, (ids) => `/a/${ids.flash}`, async ({ page, read, seed }) => {
+      assert.equal((await read("item.show", { id: seed.ids.flash })).item.owner, "sam-demo");
+      await button(page, "Take over").click(); await page.locator(".modeform button[type=submit], .modeform .btn.primary").first().click();
+      await until(async () => (await read("item.show", { id: seed.ids.flash })).item.owner === "alex-demo", "the new owner");
+      assert.equal((await read("item.show", { id: seed.ids.flash })).item.earlier.actor, "sam-demo/gemini");
+    });
+
+    // ---- what needs this person ------------------------------------------------
+
+    await check("a question is answered once and leaves the page", size, "/", async ({ page, read }) => {
+      const you = page.locator(size === "phone" ? ".phone-you" : ".panelside"); await you.getByText("Should the paywall name the price").waitFor();
+      await you.getByRole("button", { name: "Yes", exact: true }).click();
+      await until(async () => (await read("inbox.list")).asks.length === 0, "the answer");
+      await you.getByText("Should the paywall name the price").waitFor({ state: "detached" });
+      assert.equal(await page.evaluate(() => window.__sent.filter((x) => x.op === "ask.answer").length), 1);
+    });
+    await check("a person decides what an agent asked, with its reason in view", size, "/", async ({ page, read }) => {
+      const you = page.locator(size === "phone" ? ".phone-you" : ".panelside"), card = you.locator(".cwrap", { hasText: "start counting" }); await card.waitFor();
+      if (!(await card.getByRole("button", { name: "Agree", exact: true }).isVisible())) await card.locator(".cover").click();
+      await card.getByText("The sync client is easy to find by name").waitFor();
+      const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
+      assert.equal(await level(), "proposed"); await card.getByRole("button", { name: "Agree", exact: true }).click();
+      await until(async () => (await level()) === "observe", "the safeguard counts");
+    });
+
+    // ---- reading ---------------------------------------------------------------
+
+    await check("selected words can be asked about, and the reason comes with its page", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
+      await page.locator(".rbody").getByText("losing your place is worse").first().waitFor();
+      await page.evaluate(() => { const p = [...document.querySelectorAll(".rbody p")].find((x) => x.textContent.includes("losing your place is worse")), r = document.createRange(); p.scrollIntoView({ block: "center" }); r.selectNodeContents(p); getSelection().removeAllRanges(); getSelection().addRange(r); });
+      await button(page, "Ask about this").click(); await button(page, "Why?").click();
+      const answer = page.getByRole("region", { name: "Answer" }); await answer.getByText("because losing your place").waitFor();
+      await answer.getByRole("link").first().click();
+      await page.getByRole("heading", { name: "What happens to your place between two phones", level: 1 }).waitFor();
+    });
+    await check("a link into the technical version opens that version", size, "/knowledge/page/article%3Awhat-happens-to-your-place-between-two-phones#contract-with-the-service", async ({ page }) => {
+      await page.getByRole("heading", { name: "Contract with the service" }).waitFor();
+      assert.equal(await page.getByRole("button", { name: /^Technical/ }).getAttribute("aria-pressed"), "true");
+    });
+  }
+
+  // ---- every page, three widths ------------------------------------------------
+
+  const PAGES = ["/", (ids) => `/a/${ids.margins}`, "/projects", "/projects/offline-reader", "/projects/offline-reader/manage", "/backlogs", "/asks", "/activity", "/unannounced", "/knowledge", "/knowledge/page/reader-app%3Adocs%2Foffline.md", "/knowledge/map", "/knowledge/changes", "/knowledge/history", "/knowledge/sources", "/knowledge/guides", "/knowledge?q=how%20does%20offline%20work", "/safeguards", "/safeguards/repos/reader-app", "/safeguards/results", "/safeguards/changes", "/automations", "/start", "/signins"];
+  for (const width of [320, 390, 820, 1100, 1440]) await check(`every page fits ${width} pixels and names itself once`, width < 700 ? "phone" : "desktop", "/", async ({ page, seed }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const wrong = [];
+    for (const p of PAGES) {
+      const path = typeof p === "function" ? p(seed.ids) : p;
+      await page.goto(base + path); await page.locator("h1:visible").first().waitFor({ timeout: 8000 }).catch(() => wrong.push(`${path}: no heading`)); await page.waitForTimeout(150);
+      const x = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - document.documentElement.clientWidth, h1: [...document.querySelectorAll("h1")].filter((h) => h.offsetParent).length,
+        tiny: innerWidth < 700 ? [...document.querySelectorAll("main button, main select, main a.btn, nav a")].filter((e) => e.offsetParent && e.getBoundingClientRect().height < 24).map((e) => `${e.className || e.tagName} ${Math.round(e.getBoundingClientRect().height)}`).slice(0, 3) : [] }));
+      if (x.over > 0) wrong.push(`${path}: ${x.over} pixels too wide`); if (x.h1 !== 1) wrong.push(`${path}: ${x.h1} main headings`); if (x.tiny.length) wrong.push(`${path}: hard to touch: ${x.tiny.join(", ")}`);
+    }
+    assert.deepEqual(wrong, []);
+  });
+  await check("More holds every page the tabs do not", "phone", "/", async ({ page }) => {
+    await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Safeguards" }).click();
+    await page.getByRole("heading", { name: "Mistakes that should not come back", level: 1 }).waitFor(); assert.equal(await page.locator("dialog[open]").count(), 0);
+  });
+} finally {
+  await browser?.close(); await server.close(); rmSync(cache, { recursive: true, force: true });
+}
+if (errors.length) { console.log(`FAIL the console was not clean:\n     ${[...new Set(errors)].slice(0, 8).join("\n     ")}`); failed++; }
+process.exit(failed ? 1 : 0);

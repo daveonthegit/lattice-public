@@ -20,9 +20,16 @@ interface Shown {
 }
 type Mode = "offer" | "give" | "release" | "takeover" | "join" | "edit" | "wait" | "split" | "merge" | "done" | "drop" | "ask" | "reopen" | null;
 
+/** On a narrow window the assignment replaces the list, so its title names the page. */
+function useAlone() {
+  const [alone, set] = useState(() => matchMedia("(max-width: 1240px)").matches);
+  useEffect(() => { const m = matchMedia("(max-width: 1240px)"), on = () => set(m.matches); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, []);
+  return alone;
+}
+
 export function Assignment({ id, onClose, total, items }: { id: string; onClose: () => void; total: number; items: ItemView[] }) {
   const data = useSteady(useRead<Shown>("item.show", { id })), head = useRef<HTMLHeadingElement>(null);
-  const { toast } = useApp();
+  const { toast } = useApp(), Title = useAlone() ? "h1" : "h2";
   useTitle(data?.ok ? data.item.title : "Assignment");
   const ready = !!data;
   useEffect(() => { if (ready) head.current?.focus({ preventScroll: true }); }, [ready]);
@@ -37,7 +44,7 @@ export function Assignment({ id, onClose, total, items }: { id: string; onClose:
         <button className="idbtn mono" aria-label={`Copy the id ${i.id}`} title="Copy the id" onClick={() => void copyText(i.id).then((ok) => toast(ok ? `Copied ${i.id}` : "Could not copy it"))}>{i.id}<Icon name="copy" size="sm" /></button>
         <button className="btn ghost icon closebtn" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
       </header>
-      <h2 ref={head} tabIndex={-1}>{i.title}</h2>
+      <Title ref={head} className="dtitle" tabIndex={-1}>{i.title}</Title>
       {i.brief ? <div className="brief">{i.brief.split(/\n{2,}/).map((p, n) => <p key={n}>{inline(p, "")}</p>)}</div> : null}
       <Body d={data} items={items} />
     </article>

@@ -61,7 +61,7 @@ npx convex run seedTeam:team                        # prints a session for alex-
 npx convex run seedTeam:team '{"as":"jordan-demo"}' # the same team, seen by someone else
 ```
 
-It wipes the tables, then plays a few weeks of an invented team through the real actions. Connected repositories count as accessible for six hours; run it again after that.
+It wipes the tables, then plays a few weeks of an invented team through the real actions.
 
 ## First day
 

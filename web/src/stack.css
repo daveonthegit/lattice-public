@@ -137,7 +137,7 @@ main.two { padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(
 .dtop { display: flex; align-items: center; gap: 10px; color: var(--fg-3); font-size: 13px; margin: -6px -6px 10px 0; } .dtop > span { flex: 1; min-width: 0; } .dtop b { color: var(--fg); }
 .idbtn { background: none; border: 0; color: var(--fg-3); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; min-height: 28px; font-size: 12px; } .idbtn:hover { color: var(--fg); }
 .backbtn { display: none; }
-main.two .detail > h2 { font-size: 21px; line-height: 1.28; letter-spacing: -.012em; outline: none; text-wrap: balance; overflow-wrap: anywhere; }
+main.two .dtitle { font-size: 21px; line-height: 1.28; letter-spacing: -.012em; outline: none; text-wrap: balance; overflow-wrap: anywhere; }
 .brief { margin-top: 8px; color: var(--fg-2); display: grid; gap: 8px; }
 .facts { margin: 18px 0 0; display: grid; gap: 10px; }
 .facts > div { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; } .facts dt { color: var(--fg-3); }
@@ -301,7 +301,7 @@ main .rbody .doc ul { list-style: disc; padding-left: 22px; margin-bottom: 18px;
   .srow { grid-template-columns: 40px minmax(0, 1fr); } .grip { flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; padding: 14px 0 0; font-size: 15px; } .grip .dots { margin: 0; } .owner .avatar { width: 18px; height: 18px; }
   .done-today a { grid-template-columns: 16px minmax(0, 1fr); padding-left: 12px; } .done-today .quiet { grid-column: 2; } .addrow { padding-left: 12px; }
   .cards { gap: 10px; } .yhead .lnk0, .more, .idbtn { min-height: 40px; display: inline-flex; align-items: center; } .news li a { padding: 10px 0; } .fold > summary { min-height: 48px; } .menu { position: fixed; left: 12px; right: 12px; top: auto; bottom: 84px; border-radius: 14px; transform-origin: bottom; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); z-index: 30; } .menu button { min-height: 46px; font-size: 16px; } .brow { grid-template-columns: 1fr; }
-  .dtop { margin: -8px 0 8px -10px; } main.two .detail > h2 { font-size: 24px; } .facts > div { grid-template-columns: 96px minmax(0, 1fr); }
+  .dtop { margin: -8px 0 8px -10px; } main.two .dtitle { font-size: 24px; } .facts > div { grid-template-columns: 96px minmax(0, 1fr); }
   .mitems a { grid-template-columns: 26px minmax(0, 1fr) auto 20px; min-height: 52px; } .mnext { grid-column: 2 / -1; grid-row: 2; padding-bottom: 6px; } .mitems a { row-gap: 0; } .roadhead .btnrow { width: 100%; }
   .shelves { grid-template-columns: minmax(0, 1fr); } .subnav { gap: 4px; margin: -12px -16px 22px; padding: 0 12px; } .subnav a { padding: 12px 8px; } main .vsearch h1 { font-size: 24px; } main .rhead h1 { font-size: 28px; } .prow { padding: 12px 0; } .prow .pt { font-size: 16px; } .chips button { height: 40px; border-radius: 20px; padding: 0 16px; font-size: 14px; } .chips.big button { height: 44px; border-radius: 22px; } .check { min-height: 44px; } .toc-in a { padding: 10px 0; }
   .areas-l li { grid-template-columns: minmax(0, 1fr) auto 36px; } .areas-l .abar { display: none; } .selbar { left: 16px; right: 16px; top: auto; bottom: 92px; transform: none; justify-content: space-between; } .selbar.below { transform: none; } .selbar button { height: 44px; } .resume { left: 50%; bottom: 88px; width: max-content; } .rfoot .trust { width: 100%; margin: 0; }
@@ -312,5 +312,9 @@ main .rbody .doc ul { list-style: disc; padding-left: 22px; margin-bottom: 18px;
   .modal-bg:has(.sheet) { padding: 0; } .sheet { position: absolute; bottom: 0; max-width: none; border-radius: 16px 16px 0 0; padding-bottom: max(18px, env(safe-area-inset-bottom)); animation: rise .28s var(--ease); } .sheet > .btn { width: 100%; }
   .fpair { grid-template-columns: minmax(0, 1fr); } .newitem .sizepick button { height: 44px; width: 56px; } .modal h2 { font-size: 18px; } .mapcols { gap: 28px; }
 }
+/* The older pages keep their look; on a phone their small controls grow and long names break. */
+@media (max-width: 900px) { main .mono, main code { overflow-wrap: anywhere; } main .note.mono { white-space: normal; } }
+@media (max-width: 760px) { main .seg button { height: 36px; } main .linkbtn, main .crumbs a, main .lnk0 { min-height: 32px; display: inline-flex; align-items: center; } }
+@media (max-width: 360px) { main.two .btn, main.wide .btn { padding-inline: 10px; } .filters button { padding: 0 7px; } }
 @media (prefers-reduced-motion: reduce) { .btn:active, .filters button:active, .chips button:active { transform: none; } }
 @media (prefers-contrast: more) { :root { --line: #44444d; --line-2: #6a6a75; --fg-3: #b9b9c2; --fg-2: #cfcfd6; } }
