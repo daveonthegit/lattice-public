@@ -435,6 +435,16 @@ try {
     }
     assert.deepEqual(wrong, []);
   });
+  await check("a project's progress stops before its date at every width", "desktop", "/projects", async ({ page }) => {
+    for (const width of [1100, 1200, 1280, 1366, 1440]) {
+      await page.setViewportSize({ width, height: 800 }); await page.locator(".pcard").first().waitFor();
+      const met = await page.evaluate(() => [...document.querySelectorAll(".pcard")].flatMap((c) => {
+        const parts = [...c.querySelectorAll(".ptext, .pend > *")].map((e) => [e.textContent, e.getBoundingClientRect()]).filter(([t]) => t.trim());
+        return parts.flatMap(([a, x], i) => parts.slice(i + 1).filter(([, y]) => x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1).map(([b]) => `${a} / ${b}`));
+      }));
+      assert.deepEqual(met, [], `at ${width}`);
+    }
+  });
   await check("choosing a repository on the map brings what is inside it into view", "phone", "/knowledge/map", async ({ page }) => {
     const about = page.locator(".mapin"); await about.waitFor();
     assert.ok(await about.evaluate((e) => e.getBoundingClientRect().top > innerHeight * 0.6), "it starts out of sight");

@@ -24,8 +24,8 @@ export function Icon({ name, size, style }: { name: string; size?: "sm" | "lg"; 
 export function Mark() {
   return (
     <svg className="mark" viewBox="0 0 18 18" aria-hidden="true">
-      <rect x="0.5" y="0.5" width="17" height="17" rx="4.5" fill="#e8e8ea" />
-      <path d="M6 4.5v9M12 4.5v9M4.5 6h9M4.5 12h9" stroke="#111113" strokeWidth="1.5" strokeLinecap="round" />
+      <rect x="0.5" y="0.5" width="17" height="17" rx="4.5" className="mark-face" />
+      <path d="M6 4.5v9M12 4.5v9M4.5 6h9M4.5 12h9" className="mark-line" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }

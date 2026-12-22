@@ -1,33 +1,9 @@
-/* Lattice v2: Constellation layout, quiet neutral app language.
-   Neutral greys, one accent (blue), hairline borders, dense 13px rows, keyboard hints.
-   Status is a small glyph plus a word; no glows, gradients, link lines or decorative motifs. */
+/* The shell, the older pages and the shared controls. Colours come from tokens.css, the look from theme.css. */
+@import "./tokens.css";
 @font-face { font-family: "Public Sans"; src: url(./fonts/public-sans-latin-wght-normal.woff2); font-weight: 100 900; font-display: swap; }
 @font-face { font-family: "JetBrains Mono"; src: url(./fonts/jetbrains-mono-latin-wght-normal.woff2); font-weight: 100 800; font-display: swap; }
 
-:root {
-  --bg: #0c0c0e;          /* app ground, sidebar */
-  --panel: #111113;       /* main panel */
-  --raised: #161619;      /* group headers, cards */
-  --hover: #19191c;
-  --sel: #1e1e23;
-  --line: #222227;        /* hairline */
-  --line-2: #2c2c33;      /* control outline */
-  --fg: #e8e8ea;
-  --fg-2: #a3a3ab;
-  --fg-3: #92929c;
-  --accent: #6e8bff;      /* the one accent: selection, focus, asks, landed */
-  --accent-btn: #4f63d6;  /* primary button fill, white text 5.1:1 */
-  --live: #4cb782;        /* status glyph only */
-  --overlap: #e5a33b;     /* status glyph only */
-  --font: "Public Sans", ui-sans-serif, sans-serif;
-  --mono: "JetBrains Mono", ui-monospace, monospace;
-  --r: 8px;
-  --r-sm: 6px;
-  --side: 232px;
-  /* aliases kept for inline styles in page sources */
-  --surface: var(--raised); --control: var(--line-2); --line-strong: var(--line-2); --ask: var(--accent); --no: var(--fg-2); --primary: var(--accent-btn); --primary-ink: #fff;
-  --pad: 28px;
-}
+:root { --side: 232px; --pad: 28px; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 400 13px/1.45 var(--font); font-feature-settings: "tnum"; -webkit-font-smoothing: antialiased; }
@@ -40,9 +16,9 @@ button { font: inherit; color: inherit; }
 .ic.sm { width: 14px; height: 14px; vertical-align: -2px; }
 .ic.lg { width: 18px; height: 18px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 5px; }
-kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px; background: #232328; color: var(--fg-2); font: 500 11px var(--font); line-height: 1; }
-.btn kbd { margin-left: 4px; background: rgba(255,255,255,.07); }
-.btn.primary kbd { background: rgba(0,0,0,.28); color: #fff; }
+kbd { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 4px; border-radius: 4px; background: var(--fill); color: var(--fg-2); font: 500 11px var(--font); line-height: 1; }
+.btn kbd { margin-left: 4px; background: var(--fill); }
+.btn.primary kbd { background: var(--key-on); color: var(--on-accent); }
 
 /* ---------- shell: sidebar + main panel ---------- */
 .shell { display: grid; grid-template-columns: var(--side) minmax(0, 1fr); min-height: 100vh; }
@@ -88,24 +64,24 @@ main { padding: 22px var(--pad) 64px; min-width: 0; }
 .speclabel { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 4px; border: 1px solid var(--line-2); color: var(--fg-2); font-size: 11px; font-weight: 500; }
 
 /* ---------- buttons, avatars, labels ---------- */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: #1b1b1f; color: var(--fg); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
-.btn:hover { background: #222227; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--r-sm); border: 1px solid var(--line-2); background: var(--btn); color: var(--fg); font-size: 13px; font-weight: 500; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--btn-hover); }
 .btn .ic { color: var(--fg-2); }
-.btn.primary, .btn.yes { background: var(--accent-btn); border-color: var(--accent-btn); color: #fff; }
-.btn.primary .ic, .btn.yes .ic { color: #fff; }
+.btn.primary, .btn.yes { background: var(--accent-btn); border-color: var(--accent-btn); color: var(--on-accent); }
+.btn.primary .ic, .btn.yes .ic { color: var(--on-accent); }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--fg-2); }
 .btn.ghost:hover { background: var(--hover); color: var(--fg); }
 .btn.sm { height: 24px; padding: 0 8px; font-size: 12px; }
 .btn.no { color: var(--fg); }
 .btn[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); color: var(--fg); }
 .searchbtn, .top .btn.primary { display: none; }
-.avatar, .av { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; background: #2a2a30; color: var(--fg); }
-.av-d { background: #2b3a36; color: #cfe6dd; }
-.av-i { background: #36304a; color: #ddd6f3; }
-.av-x { background: #2a2a30; }
+.avatar, .av { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; font-weight: 600; flex: none; background: var(--fill); color: var(--fg); }
+.av-d { background: var(--av-1); color: var(--av-1-fg); }
+.av-i { background: var(--av-2); color: var(--av-2-fg); }
+.av-x { background: var(--av-3); color: var(--av-3-fg); }
 .avatar.lg { width: 32px; height: 32px; font-size: 13px; }
-.count { font-size: 11px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; background: #26262b; color: var(--fg-2); font-weight: 600; }
-.count.ask { background: var(--accent-btn); color: #fff; }
+.count { font-size: 11px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-grid; place-items: center; background: var(--fill); color: var(--fg-2); font-weight: 600; }
+.count.ask { background: var(--accent-btn); color: var(--on-accent); }
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; color: var(--fg-2); font-size: 12px; font-weight: 400; white-space: nowrap; }
 .chip + .chip { margin-left: 4px; }
 .chip.agent::before { content: ""; width: 6px; height: 6px; border-radius: 50%; border: 1.2px solid var(--fg-3); box-sizing: border-box; }
@@ -129,7 +105,7 @@ main { padding: 22px var(--pad) 64px; min-width: 0; }
 .node { width: 14px; height: 14px; border-radius: 50%; justify-self: center; flex: none; display: inline-block; position: relative; }
 .n-live { border: 1.5px solid var(--live); background: var(--live) content-box; padding: 2.5px; }
 .n-quiet { border: 1.5px solid var(--fg-3); }
-.n-landed { background: #8b8b94 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4 7.2l2 2 4-4.4' fill='none' stroke='%23111113' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/14px no-repeat; }
+.n-landed { background: var(--good) var(--tick) center/14px no-repeat; }
 .n-unann { border: 1.5px dashed var(--fg-3); }
 svg.links, .spine { display: none !important; }
 
@@ -284,7 +260,7 @@ mark { background: none; color: var(--fg); font-weight: 600; }
 .doc h1 { font-size: 22px; line-height: 1.3; margin: 0 0 10px; font-weight: 600; letter-spacing: -.01em; }
 .doc h2 { font-size: 14px; margin: 24px 0 6px; font-weight: 600; }
 .doc p, .doc ul { margin: 0 0 10px; color: var(--fg-2); }
-.doc code { font: 400 .86em var(--mono); color: var(--fg); background: #1b1b1f; border: 1px solid var(--line); padding: 0 4px; border-radius: 4px; white-space: nowrap; }
+.doc code { font: 400 .86em var(--mono); color: var(--fg); background: var(--btn); border: 1px solid var(--line); padding: 0 4px; border-radius: 4px; white-space: nowrap; }
 .doc a { color: var(--fg); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; }
 .textview { font: 400 12px/1.7 var(--mono); color: var(--fg-2); background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 12px 14px; white-space: pre; overflow-x: auto; }
 .textview.scroll { white-space: pre; overflow-x: auto; }

@@ -1,0 +1,78 @@
+/* How the app looks: type, surfaces, controls and what each colour is for. The other files arrange; this one, read last, dresses. */
+/* ---- type ---- */
+main.wide h1, main.two h1, .lhead h1, .phead h1 { font-weight: 700; letter-spacing: -.024em; }
+:where(main.wide, main.two) h2 { font-size: 16px; font-weight: 650; letter-spacing: -.012em; }
+.modal h2, .stitle, .pname, .carry b { letter-spacing: -.012em; }
+.stack-list .sbody .what { letter-spacing: -.012em; }
+
+/* ---- places: the sidebar, the bar, what needs you ---- */
+.shell { background: var(--side-bg); }
+.side a.it, .side button.it { min-height: 32px; border-radius: 8px; }
+.side a.it .ic { color: var(--fg-3); }
+.side a.it[aria-current] { background: var(--mine-strong); color: var(--info-fg); font-weight: 600; } .side a.it[aria-current] :is(.ic, .n) { color: inherit; }
+.side a.it:hover:not([aria-current]) { background: var(--fill); }
+.side .search { background: var(--panel); border-color: transparent; box-shadow: var(--e1); height: 32px; }
+.bar { background: var(--bar); backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); }
+.mainwrap { background: var(--bg); } .mainwrap:has(main.reader) { background: var(--panel); }
+.panelside { border-left-color: transparent; }
+
+/* ---- controls ---- */
+.btn { border-radius: 8px; background: var(--btn); border-color: var(--line-2); box-shadow: 0 1px 1px var(--fade); transition: background-color .12s, transform .1s ease-out; }
+.btn:hover { background: var(--btn-hover); } .btn:active:not([aria-disabled="true"], :disabled) { transform: scale(.97); }
+.btn.primary, .btn.yes { background: var(--accent-btn); border-color: transparent; font-weight: 600; } .btn.primary:hover, .btn.yes:hover { background: var(--accent-btn-hover); }
+main .cwrap:not(.on) .btn:not(.ghost, .short) { background: var(--btn); }
+.roadhead .quietrow .btn { box-shadow: none; }
+/* New work can start from anywhere, so its button carries the colour, quietly. */
+.bar .barcta { background: var(--mine-strong); border-color: transparent; color: var(--info-fg); font-weight: 600; box-shadow: none; } .bar .barcta:hover { background: var(--mine-line); } .bar .barcta .ic { color: inherit; } .bar .barcta kbd { background: var(--mine); color: inherit; }
+.btn.ghost, .btn.short, .btn[aria-disabled="true"] { box-shadow: none; } .btn.ghost { color: var(--link); } .btn.ghost .ic { color: inherit; } .btn.ghost.icon { color: var(--fg-2); }
+main .btn.btn.btn:is(.short, :disabled, [aria-disabled="true"]), .modal .btn.btn.btn:is(.short, :disabled, [aria-disabled="true"]) { background: transparent; border: 1px dashed var(--line-3); color: var(--fg-3); opacity: 1; box-shadow: none; }
+.field, .bigsearch { background: var(--panel); border-color: var(--line-3); } .field:focus-visible { border-color: var(--accent); }
+.filters { background: var(--fill); box-shadow: none; border-radius: 10px; } .filters button { border-radius: 8px; } .filters button[aria-pressed="true"] { background: var(--thumb); box-shadow: var(--e1); font-weight: 600; } .filters button[aria-pressed="true"] span { color: inherit; }
+.chips button[aria-pressed="true"] { background: var(--accent-btn); border-color: transparent; color: var(--on-accent); }
+.switch[aria-checked="true"] { background: var(--good); }
+.subnav a[aria-current] { color: var(--link); box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* ---- surfaces that stand off the page ---- */
+.ycard, .carry, .note-card, .modeform, .startcard, .startline, .pair .newsline, .mrepo, .decide, .resume { box-shadow: var(--e2); }
+.cwrap:not(.on) .ycard, .ycard.link, .carry, .note-card:not(.hot), .modeform, .mrepo:not([aria-pressed="true"]), .decide { border-color: var(--line); }
+.modal, .menu, .toasts .toast, .selbar { box-shadow: var(--e3); }
+.modal { border-color: transparent; border-radius: 16px; } .menu { border-color: transparent; border-radius: 12px; } .menu .btn { border: 1px solid var(--line-2); background: var(--btn); }
+.modal .mfoot { border-radius: 0 0 16px 16px; }
+.note-card.hot { background: var(--warn-bg); border-color: var(--warn-line); }
+
+/* ---- rows that belong together sit on one sheet ---- */
+main :is(.stack-list, .projects, .glist, .wrows, .logl, .qlist, .sources, .autos, .profile, .hits, .excs, .loose-l, .firsts, .road, .numbers, .folds, .facts.big, .areas-l, .done-today ul, .vsec > .fold) { background: var(--raised); border: 0; border-radius: 14px; box-shadow: var(--e1); }
+main :is(.glist, .wrows, .logl, .qlist, .sources, .autos, .profile, .hits, .excs, .loose-l, .firsts, .areas-l) > li, main .folds > .fold, main .facts.big > div, main .vsec > .fold { padding-inline: 16px; }
+main :is(.glist, .wrows, .logl, .qlist, .sources, .autos, .profile, .hits, .excs, .loose-l, .firsts, .areas-l, .stack-list, .projects, .folds) > :first-child { border-top: 0; }
+main :is(.glist, .wrows, .logl, .qlist, .sources, .autos, .profile, .hits, .excs, .loose-l, .firsts, .areas-l, .folds, .facts.big) > :last-child:last-child > .prow { border-bottom: 0; }
+main .projects .pcard { margin: 0; padding: 18px 20px; border-radius: 14px; }
+main .road { padding: 20px 20px 10px; } main .numbers { padding: 0 20px; overflow: hidden; } main .numbers > div { margin-top: -1px; }
+main:not(.reader) .prow:not(.hit .prow) { padding: 12px 16px; background: var(--raised); box-shadow: var(--e1); border-bottom-color: var(--line); clip-path: inset(0 -4px); } main:not(.reader) .prow:not(.prow + .prow, .hit .prow) { border-radius: 14px 14px 0 0; clip-path: inset(-4px -4px 0); } main:not(.reader) .prow:not(:has(+ .prow), .hit .prow) { border-bottom: 0; border-radius: 0 0 14px 14px; clip-path: inset(0 -4px -4px); } main:not(.reader) .prow:not(.prow + .prow, :has(+ .prow), .hit .prow) { border-radius: 14px; clip-path: none; }
+main:not(.reader) .held { background: var(--raised); border-radius: 14px; box-shadow: var(--e1); } main:not(.reader) .held > li { padding: 3px 14px; } main :is(section, .vsec) > :is(p, h2, h3):has(+ :is(.held, .prow)) { margin-bottom: 10px; }
+main:not(.reader) .held > li + li { border-top: 1px solid var(--line); }
+.vault > .diagram, main .tbl:has(> .effect) { background: var(--raised); border-color: transparent; border-radius: 14px; box-shadow: var(--e1); } main .tbl:has(> .effect) { padding: 14px 18px 4px; }
+.stack-list .srow { background: none; } .stack-list .srow:hover { background: var(--hover); } .stack-list .srow.open { background: var(--sel); } .stack-list .srow.lifted { background: var(--raised); }
+.stack-list .srow:first-child { border-radius: 14px 14px 0 0; } .stack-list .srow:last-child { border-radius: 0 0 14px 14px; } .stack-list .srow:is(.open, .lifted) { border-radius: 12px; }
+
+/* ---- the list ---- */
+.srow.open { box-shadow: inset 0 0 0 1px var(--mine-line); }
+.grip .rank { background: var(--fill); box-shadow: none; } .srow.you .rank { background: var(--mine-strong); color: var(--info-fg); }
+.stagebar i { width: 10px; height: 5px; border-radius: 3px; } .stagebar i.now { background: var(--accent); }
+.next .ic, .nextbig .ic { color: var(--link); } .next.k-silent .ic, .next.k-settle .ic, .next.k-stop .ic, .next.k-wait .ic { color: var(--warn); }
+.addrow { color: var(--link); } .addrow:hover { color: var(--link); }
+
+/* ---- a road, proof and levels ---- */
+.s-reached .pin, .did .pin { background: var(--good); color: var(--on-fg); } .stone.s-reached.unproved .pin { background: var(--panel); color: var(--good); }
+.s-under-way .pin, .s-ready .pin, .steps .now .pin, .nowpill { background: var(--accent-btn); color: var(--on-accent); }
+.pbar { height: 8px; border-radius: 4px; }
+.textview, .cmd, .copyline code, .diagram { background: var(--well); }
+.compare > div:has(+ div) .textview { background: var(--bad-bg); border-color: transparent; } .compare > div:last-child:not(:first-child) .textview { background: var(--good-bg); border-color: transparent; }
+@media (min-width: 761px) { .toasts { right: 206px; } }
+@media (max-width: 760px) {
+  main .effect tbody tr:first-child { border-top: 0; padding-top: 0; }
+  .phone-you .yhead h2 { font-size: 22px; font-weight: 700; letter-spacing: -.02em; }
+  main :is(.glist, .wrows, .logl, .qlist, .sources, .autos, .profile, .hits, .excs, .loose-l, .firsts, .areas-l) > li, main .folds > .fold, main .facts.big > div, main .vsec > .fold { padding-inline: 14px; } main .projects .pcard { padding: 16px 14px; } main .road { padding: 16px 14px 6px; }
+  .tabbar { background: var(--bar); backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); } .tabbar a[aria-current], .tabbar a.active { color: var(--link); }
+  .toasts .toast { background: var(--pop); } .menu { box-shadow: var(--e3), 0 0 0 100vmax var(--scrim); }
+}
+.mark-face { fill: var(--mark); } .mark-line { stroke: var(--mark-line); }

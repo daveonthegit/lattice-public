@@ -53,6 +53,8 @@ Keys: P adds an assignment. / or Control/Command + K searches work, pages, peopl
 
 Replies never authorize a merge. Only the asker settles a suggestion. No reported work does not mean that nobody is working; the pages say so where it matters.
 
+Light is the default look and dark follows the system setting. Every colour lives in `web/src/tokens.css` under the job it does: blue acts or is chosen, green is proved or live, amber waits, red stops. The other style files use those names, and `tests/theme.test.ts` checks that and the contrast of text in both looks.
+
 ### A synthetic team to try it with
 
 ```bash
