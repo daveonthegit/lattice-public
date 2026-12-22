@@ -96,7 +96,7 @@ function SelectBar({ at, title, onPick, onDone }: { at: Picked; title: string; o
 
 function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: string; onClose: () => void }) {
   const act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [done, setDone] = useState<Parameters<typeof Answer>[0] | null>(null), box = useRef<HTMLDivElement>(null);
-  const { quote, section } = panel.at;
+  const { quote, section } = panel.at, close = useRef(onClose); close.current = onClose;
   useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, [done]);
   // Over the page on a small screen, the keyboard stays with what can be seen, and goes back afterwards.
   useEffect(() => {
@@ -106,12 +106,13 @@ function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: 
       const all = [...box.current.querySelectorAll<HTMLElement>("a[href], button, input, textarea, select")], at = all.indexOf(document.activeElement as HTMLElement), next = e.shiftKey ? at - 1 : at + 1;
       if (at < 0 || next < 0 || next >= all.length) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0]?.focus(); }
     };
-    document.addEventListener("keydown", keep, true);
-    return () => { document.removeEventListener("keydown", keep, true); if (from?.isConnected) from.focus({ preventScroll: true }); else document.querySelector<HTMLElement>(".asktop, .askline")?.focus({ preventScroll: true }); };
+    const outside = (e: PointerEvent) => { if (over() && !box.current!.contains(e.target as Node)) close.current(); };
+    document.addEventListener("keydown", keep, true); document.addEventListener("pointerdown", outside);
+    return () => { document.removeEventListener("keydown", keep, true); document.removeEventListener("pointerdown", outside); if (from?.isConnected) from.focus({ preventScroll: true }); else document.querySelector<HTMLElement>(".asktop, .askline")?.focus({ preventScroll: true }); };
   }, []);
   const ask = (text: string) => run(async () => { const r = await act("know.ask", { text, page, quote: quote || undefined }, { quiet: true }); if (r.ok) setDone({ q: text, found: r.found, files: r.files }); });
   return (
-    <div ref={box} className="spanel" role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+    <div ref={box} className="spanel" role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onClick={(e) => { if ((e.target as Element).closest("a[href]") && getComputedStyle(e.currentTarget).position === "fixed") onClose(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className="yhead"><h2>{panel.kind === "ask" ? "Ask" : "New note"}</h2><button className="btn ghost icon" aria-label="Close" onClick={onClose}><Icon name="close" size="sm" /></button></div>
       {quote ? <blockquote className="picked" aria-label="About these words">{quote.length > 160 ? `${quote.slice(0, 157)}…` : quote}</blockquote> : null}
       {panel.kind === "note" ? <Form op="know.note" args={{ page, quote, section: section || undefined }} fields={[{ name: "text", label: "Note", kind: "text", max: 1000 }, { name: "shared", label: "Teammates can see it", kind: "check", value: "yes" }]} submit="Save note" onDone={onClose} onCancel={onClose} />
@@ -125,7 +126,7 @@ function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: 
 
 function NoteRow({ n }: { n: Note }) {
   const who = useWho();
-  return <li><div className="chead"><Face login={n.by} /><span><b>{who(n.by)}</b>{n.shared ? "" : " · only you see this"}</span><time>{ago(n.at, Date.now())}</time></div><a className="picked" href={n.section ? `#${n.section}` : "#"}>{n.quote.length > 90 ? `${n.quote.slice(0, 87)}…` : n.quote}</a><p>{n.text}</p>{n.mine ? <Do op="know.unnote" args={{ note: n.id }} kind="ghost sm">Delete</Do> : null}</li>;
+  return <li><div className="chead"><Face login={n.by} /><span><b>{who(n.by)}</b>{n.shared ? "" : " · only you see this"}</span><time>{ago(n.at, Date.now())}</time></div><button className="picked" title="Show it on the page" onClick={() => showWords(n.quote)}>{n.quote.length > 90 ? `${n.quote.slice(0, 87)}…` : n.quote}</button><p>{n.text}</p>{n.mine ? <Do op="know.unnote" args={{ note: n.id }} kind="ghost sm">Delete</Do> : null}</li>;
 }
 
 // ---- where the reader is -------------------------------------------------------------
@@ -152,7 +153,8 @@ function useProgress(id: string, body: RefObject<HTMLDivElement>, me: Page["me"]
     const look = () => {
       const el = body.current;
       if (!el) return;
-      const line = window.innerHeight * 0.3, hs = heads(el);
+      // Just under the top bar, where a link to a section puts it; at the very end, whatever is in the upper half.
+      const end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4, line = end ? window.innerHeight / 2 : 140, hs = heads(el);
       setAt((hs.filter((h) => h.getBoundingClientRect().top < line).at(-1) ?? hs[0])?.id);
       if (!moved) return;
       const box = el.getBoundingClientRect(), p = Math.min(1, Math.max(0, (window.innerHeight - box.top) / box.height));
@@ -197,22 +199,34 @@ function useSelection(body: RefObject<HTMLDivElement>, off: boolean) {
   return { at, clear: () => { getSelection()?.removeAllRanges(); setAt(null); } };
 }
 
+/** Where each quote stands in the page, whatever elements it runs through. */
+function findWords(within: Element, quotes: string[]): Range[] {
+  const nodes: Array<{ node: Text; at: number }> = [], walk = document.createTreeWalker(within, NodeFilter.SHOW_TEXT);
+  let all = "";
+  for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) { nodes.push({ node: n, at: all.length }); all += n.data; }
+  const place = (i: number) => { const n = nodes.filter((x) => x.at <= i).at(-1)!; return [n.node, Math.min(i - n.at, n.node.data.length)] as const; };
+  return quotes.flatMap((q) => {
+    const words = q.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    const m = words.length ? new RegExp(words.join("\\s*")).exec(all) : null;
+    if (!m) return [];
+    const r = document.createRange(); r.setStart(...place(m.index)); r.setEnd(...place(m.index + m[0].length)); return [r];
+  });
+}
+/** Brings noted words into view and marks their paragraph for a moment. */
+function showWords(quote: string) {
+  const body = document.querySelector(".rbody"), range = body && findWords(body, [quote])[0], at = range?.startContainer.parentElement?.closest<HTMLElement>("p, li, blockquote, h2, h3, td, pre");
+  if (!at) return;
+  at.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  at.tabIndex = -1; at.focus({ preventScroll: true }); at.classList.add("shown"); setTimeout(() => at.classList.remove("shown"), 1800);
+}
+
 /** Underlines noted words without touching the page's own elements. */
 function useMarks(body: RefObject<HTMLDivElement>, notes: Note[], text: string) {
   const key = notes.map((n) => n.quote).join("\u0001");
   useEffect(() => {
     const css = globalThis.CSS as unknown as { highlights?: Map<string, unknown> }, Mark = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
     if (!css?.highlights || !Mark || !body.current) return;
-    const nodes: Array<{ node: Text; at: number }> = [], walk = document.createTreeWalker(body.current, NodeFilter.SHOW_TEXT);
-    let all = "";
-    for (let n = walk.nextNode() as Text | null; n; n = walk.nextNode() as Text | null) { nodes.push({ node: n, at: all.length }); all += n.data; }
-    const place = (i: number) => { const n = nodes.filter((x) => x.at <= i).at(-1)!; return [n.node, Math.min(i - n.at, n.node.data.length)] as const; };
-    const ranges = key.split("\u0001").flatMap((q) => {
-      const words = q.trim().split(/\s+/).filter(Boolean).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-      const m = words.length ? new RegExp(words.join("\\s*")).exec(all) : null;
-      if (!m) return [];
-      const r = document.createRange(); r.setStart(...place(m.index)); r.setEnd(...place(m.index + m[0].length)); return [r];
-    });
+    const ranges = findWords(body.current, key.split("\u0001"));
     css.highlights.set("lattice-note", new Mark(...ranges));
     return () => { css.highlights!.delete("lattice-note"); };
   }, [key, text, body]);

@@ -40,7 +40,7 @@ export function StackPage() {
             {FILTERS.map(([k, name]) => <button key={k} aria-pressed={filter === k} onClick={() => setParams((p) => { if (k === "all") p.delete("show"); else p.set("show", k); return p; }, { replace: true })}>{name}<span>{stack?.ok ? stack.counts[k] : ""}</span></button>)}
           </div>}
         </div>
-        <p className="lsub">{empty ? "One order for the whole team. Agents take work from the top." : filter === "all" ? "One order for the whole team. Agents take work from the top. Click or drag a number to move its row." : filter === "mine" ? "What you are responsible for." : filter === "person" ? "An agent cannot move these on alone." : "Nobody has these yet. Any agent can take one."}</p>
+        <p className="lsub">{empty ? "One order for the whole team. Agents take work from the top." : filter === "all" ? `One order for the whole team. Agents take work from the top. ${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click or drag"} a number to move its row.` : filter === "mine" ? "What you are responsible for." : filter === "person" ? "These wait for a person. Silent work can also be picked up by an agent." : "Nobody has these yet. Any agent can take one."}</p>
         {!stack ? <Waiting rows={7} label="Loading assignments" /> : !stack.ok ? <Empty title="The list could not be shown"><p>{stack.say}</p></Empty>
           : empty ? <FirstRun />
           : <List stack={stack} filter={filter} openId={id} viewer={viewer} />}
@@ -70,7 +70,10 @@ const show = (f: Filter, v: ItemView, me: string) => f === "all" || (f === "mine
 function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean }; filter: Filter; openId?: string; viewer: string }) {
   const act = useAct(), box = useRef<HTMLOListElement>(null);
   // Where a row was dropped, shown at once and kept until the server agrees.
-  const [order, setOrder] = useState<string[] | null>(null);
+  const [order, setOrder] = useState<string[] | null>(null), [moved, setMoved] = useState<string | null>(null), listed = !!openId && stack.items.some((i) => i.id === openId);
+  useEffect(() => { if (!moved) return; const t = setTimeout(() => setMoved(null), 1600); return () => clearTimeout(t); }, [moved]);
+  // The open assignment is in sight in the list as well, also right after it was added.
+  useEffect(() => { if (listed) document.getElementById(`i-${openId}`)?.scrollIntoView({ block: "nearest" }); }, [listed, openId]);
   const items = useMemo(() => {
     if (!order) return stack.items;
     const by = new Map(stack.items.map((i) => [i.id, i]));
@@ -83,6 +86,7 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
     if (from < 0 || from === at) return;
     ids.splice(at, 0, ids.splice(from, 1)[0]!);
     setOrder(ids);
+    setMoved(id);
     await act("item.move", { id, to: at + 1 }, { undo: { op: "item.move", args: { id, to: from + 1 } } });
     setOrder(null);
   }, [act, items]);
@@ -94,18 +98,18 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
   if (!shown.length) return <Empty title={{ all: "Everything is done", mine: "You are not responsible for anything", person: "Nothing needs a person", free: "Everything has someone" }[filter]}><p>{{ all: "Add the next thing, or look at the roadmap.", mine: "Take something free, or let an agent pick the next one.", person: "Agents can carry on by themselves.", free: "Add something new when there is room." }[filter]}</p></Empty>;
   return (
     <ol className="stack-list" ref={box} aria-label="Assignments, most important first">
-      {shown.map((i) => <Row key={i.id} i={i} now={stack.at} open={i.id === openId} viewer={viewer} place={items.indexOf(i) + 1} total={items.length} onGrab={drag} onMove={move} />)}
+      {shown.map((i) => <Row key={i.id} i={i} now={stack.at} open={i.id === openId} moved={i.id === moved} viewer={viewer} place={items.indexOf(i) + 1} total={items.length} onGrab={drag} onMove={move} />)}
     </ol>
   );
 }
 
-function Row({ i, now, open, viewer, place, total, onGrab, onMove }: { i: ItemView; now: number; open: boolean; viewer: string; place: number; total: number; onGrab: (e: React.PointerEvent, id: string) => void; onMove: (id: string, to: number) => void }) {
+function Row({ i, now, open, moved, viewer, place, total, onGrab, onMove }: { i: ItemView; now: number; open: boolean; moved: boolean; viewer: string; place: number; total: number; onGrab: (e: React.PointerEvent, id: string) => void; onMove: (id: string, to: number) => void }) {
   const who = useWho(), { search } = window.location;
   const [menu, setMenu] = useState(false), grip = useRef<HTMLButtonElement>(null), pressed = useRef(0);
   const you = (i.next.who === viewer && ["ask", "settle", "silent", "connect"].includes(i.next.kind)) || i.offer?.to === viewer;
   const meta = i.areas.slice(0, 1);
   return (
-    <li className={`srow${open ? " open" : ""}${you ? " you" : ""}`} data-id={i.id}>
+    <li className={`srow${open ? " open" : ""}${moved ? " justmoved" : ""}${i.owner ? "" : " unowned"}${you ? " you" : ""}`} data-id={i.id}>
       <button ref={grip} className="grip" aria-expanded={menu} aria-label={`${i.title}, ${place} of ${total}. Press up or down to change the order.`} title="Drag to move, or press for choices"
         onPointerDown={(e) => { pressed.current = e.clientY + window.scrollY; onGrab(e, i.id); }} onClick={(e) => { if (e.detail === 0 || Math.abs(e.clientY + window.scrollY - pressed.current) < 5) setMenu((m) => !m); }}
         onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const el = e.currentTarget; onMove(i.id, place + (e.key === "ArrowUp" ? -1 : 1)); requestAnimationFrame(() => el.focus()); } }}>
@@ -119,8 +123,8 @@ function Row({ i, now, open, viewer, place, total, onGrab, onMove }: { i: ItemVi
           <Notes i={i} now={now} />
         </span>
         <span className="c2">
-          <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you ? <span className="youtag">You</span> : null}</span>
-          <span className="did">{i.progress ? <><span className="cut">{i.progress.text}</span></> : <span className="quiet">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
+          <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}</span>
+          <span className="did">{i.progress ? <><span className="cut">{i.progress.text}</span></> : <span className="quiet added">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
         </span>
         <span className="c3">
           <span className="owner"><Face login={i.owner} /><span>{i.owner ? who(i.owner) : "Free"}</span></span>

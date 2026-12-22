@@ -26,7 +26,8 @@ function item(r: any): Short {
   for (const s of v.shared) put("shared file", `${s.path} with ${s.other.id} ${s.other.title}`);
   put("may be the same as", v.closeTo.map((x) => `${x.id} ${x.title}`).join("; "));
   put("pull requests", (r.prs as Array<{ ref: string; state: string }>).map((p) => `${p.ref} ${p.state}`).join(", "));
-  put("files", r.files.length > 0 && some(r.files.length, "file"));
+  put("failing checks", [...new Set((r.prs as Array<{ checks: Array<{ name: string; conclusion: string }> }>).flatMap((p) => p.checks.filter((k) => ["failure", "timed_out", "cancelled", "action_required"].includes(k.conclusion)).map((k) => k.name)))].join(", "));
+  put("files", r.files.length > 0 && `${r.files.slice(0, 3).map((f: any) => f.path).join(", ")}${r.files.length > 3 ? ` and ${r.files.length - 3} more` : ""}`);
   put("read first", (r.reading as Array<{ id: string; title: string }>).map((p) => `${p.title} (lattice know show ${p.id})`).join("; "));
   return { say: `${v.n ? `#${v.n} ` : ""}“${v.title}” is ${state(v.state)}, ${v.owner ? `with ${v.owner}${v.agent ? `/${v.agent}` : ""}` : "and free to take"}.`, lines };
 }
@@ -38,6 +39,14 @@ const SHORT: Record<string, (r: any) => Short> = {
     lines: r.items.map((v: ItemView) => row(v, r.at)),
   }),
   "item.show": item,
+  "guard.list": (r) => ({
+    say: r.guards.length || r.patterns.length ? `${some(r.guards.length, "safeguard")}. ${some(r.patterns.length, "mistake")} came back without one.` : "Nothing keeps being corrected.",
+    lines: [
+      ...r.guards.map((g: any) => cut(`${g.id} · ${g.title} · ${g.levelName} · ${g.repos.join(", ")} · corrected ${g.corrections} times, found ${g.caught}`, 260)),
+      ...r.patterns.map((p: any) => cut(`no rule yet: ${p.cause} · ${p.times} changes · last time: ${p.said}`, 260)),
+      ...r.exceptions.filter((e: any) => e.state === "asked").map((e: any) => cut(`exception asked ${e.id} · ${e.path} · ${e.why}`, 260)),
+    ],
+  }),
   "project.list": (r) => ({
     say: r.projects.length ? `${some(r.projects.length, "project")}.` : "No project yet.",
     lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.milestone ? `, now: ${p.milestone.title}` : ""}`, 260)),

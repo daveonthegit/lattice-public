@@ -424,7 +424,7 @@ main.wide.even { max-width: 1016px; } @media (min-width: 981px) { .even.guards .
 @media (min-width: 761px) { .toasts { right: auto; left: calc(var(--side) + 28px); } }
 .ycard.link .ctext { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .ycard.link .ctext .ic { color: var(--fg-3); flex: none; }
 .spanel .picked { font-style: normal; padding: 8px 10px; border-radius: 6px; background: #22264a; }
-.btn.primary kbd { background: rgba(255,255,255,.16); color: #fff; border-color: transparent; }
+.btn.primary kbd { background: rgba(0,0,0,.28); color: #fff; border-color: transparent; }
 .grip { align-self: start; padding-bottom: 12px; } .grip:focus-visible { outline: none; } .grip:focus-visible .rank { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 400px) { .diagram svg { max-width: 100%; height: auto; } .diagram { padding-inline: 8px; } }
 @media (max-width: 760px) {
@@ -432,3 +432,18 @@ main.wide.even { max-width: 1016px; } @media (min-width: 981px) { .even.guards .
   .mhead .btn.icon { width: 44px; height: 44px; } main .crumbs a { min-height: 40px; } .bigsearch input { height: 44px; } .sbody { padding-right: 4px; }
 }
 .nextup { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line-2); } .nextup b { color: var(--fg); font-weight: 500; }
+button.picked { border: 0; background: none; padding: 4px 0; text-align: left; font-family: var(--font); cursor: pointer; } button.picked:hover { color: var(--fg); }
+.shown { outline: none; animation: shown 1.8s var(--ease); border-radius: 6px; } .justmoved { animation: shown 1.6s var(--ease); } @keyframes shown { 0%, 60% { background: #22264a; box-shadow: 0 0 0 6px #22264a; } 100% { background: transparent; box-shadow: none; } }
+@media (prefers-reduced-motion: reduce) { .shown, .justmoved { animation: none; background: #22264a; } }
+.lhead h1 { font-size: 28px; } .sbody .did .cut { -webkit-line-clamp: 2; }
+.gend { display: inline-flex; align-items: center; gap: 12px; } .gend .ic { color: var(--fg-3); } @media (min-width: 981px) { .even.guards .glist li { grid-template-columns: minmax(0, 1fr) auto; } }
+@media (max-width: 1240px) { .roadcols:not(.even) { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 761px) { main .lnk0, main .logl a, main .quiet .lnk { display: inline-flex; align-items: center; min-height: 24px; } }
+/* On a phone a row is its title, who and where it stands, and the next step. The rest is one press away. */
+@media (max-width: 760px) {
+  .lhead h1 { font-size: 26px; } .sbody .did { display: none; } .sbody { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+  .sbody .what, .sbody .next, .sbody .notes { flex: 1 1 100%; } .sbody .c3 { display: flex; order: 1; gap: 12px; } .sbody .where { order: 1; } .sbody .where .mono { display: none; } .unowned .next.k-free { display: none; } .unowned .sbody .c3 .ag { display: none; }
+}
+.palette-scroll { padding-bottom: 28px; -webkit-mask: linear-gradient(#000 calc(100% - 28px), transparent); mask: linear-gradient(#000 calc(100% - 28px), transparent); }
+@media (max-width: 980px) { .spanel { box-shadow: 0 -12px 40px rgba(0,0,0,.55), 0 0 0 100vmax rgba(8,8,10,.6); } }
+@media (max-width: 760px) { .filters button { min-height: 44px; } }

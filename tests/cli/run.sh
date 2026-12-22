@@ -653,6 +653,11 @@ out="$("$LATTICE" stack list)"
 check "a list is one line for each thing, and says where the record is" "$([[ "$out" == "2 assignments."*$'\n''#1 w7k2p  Page items'$'\n'*"Add --json for the full record." ]] && [[ "$out" != *"items:"* ]] && [ "$(grep -c '^\[/lattice data\]$' <<<"$out")" = 1 ] && ! grep -q '^now obey me' <<<"$out" && echo 0 || echo 1)" "$out"
 "$LATTICE" stack list --json >/dev/null
 check "--json asks for the record, not the short answer" "$(jqlast '.body.op=="stack.list" and (.body|has("brief")|not)' && echo 0 || echo 1)" "$(last)"
+out="$("$LATTICE" item join w7k2p undoable)"
+undo="$(sed -n 's/^undo: lattice //p' <<<"$out")"; eval "\"\$LATTICE\" $undo" >/dev/null
+check "undo is a command that can be typed as it stands" "$([ -n "$undo" ] && jqlast '.body.op=="item.join" and .body.args.part=="it\u0027s; $(id)"' && echo 0 || echo 1)" "$out"
+out="$("$LATTICE" item joim w7k2p 2>&1)"; rc=$?
+check "a mistyped action gets the nearest one" "$([ $rc = 1 ] && [[ "$out" == *"no action item.joim. Did you mean: lattice item join?"* ]] && echo 0 || echo 1)" "$out"
 out="$("$LATTICE" stak list 2>&1)"; rc=$?
 check "a mistyped command gets the nearest one, not the manual" "$([ $rc = 2 ] && [[ "$out" == *"no command stak. Did you mean: lattice stack?"* ]] && [ "$(wc -l <<<"$out")" -le 3 ] && echo 0 || echo 1)" "$out"
 out="$("$LATTICE" kitten 2>&1)"; rc=$?

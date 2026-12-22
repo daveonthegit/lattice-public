@@ -283,6 +283,15 @@ describe("ownership never blocks progress", () => {
     expect(after.item.note.text).toBe("Pushed, indexes are left");
   });
 
+  it("takes a place in the list as the name of an assignment, and an added one can be taken back", async () => {
+    const { alex, jordanAgent } = await team();
+    const added = await alex.act("item.add", { project: "reader", title: "Store articles" });
+    for (const id of ["1", "#1"]) expect((await jordanAgent.read("item.show", { id })).item.id).toBe(added.id);
+    expect(await jordanAgent.read("item.show", { id: "#9" })).toMatchObject({ ok: false, error: "not_found" });
+    expect(await alex.act(added.undo.op, added.undo.args)).toMatchObject({ ok: true });
+    expect((await alex.read("stack.list")).items).toHaveLength(0);
+  });
+
   it("says when something was moved ahead of what it waits for", async () => {
     const { alex, add } = await team();
     const [first, second] = [await add("Store articles"), await add("Read articles offline")];
@@ -311,6 +320,8 @@ describe("ownership never blocks progress", () => {
     const { item } = await alexAgent.read("item.show", { id });
     expect(item).toMatchObject({ owner: "alex-demo", agent: "claude", branch: "feat/store", progress: { text: "Tables exist" } });
     expect(item.earlier).toBeUndefined();
+    // Being given the work back is not a sign of life.
+    expect(item.heardAt).toBe(item.progress.at);
     expect((await alexAgent.read("request.list")).requests.filter((r: { state: string }) => r.state === "open")).toEqual([]);
     expect(await alexAgent.act("item.report", { id, text: "Indexes too" })).toMatchObject({ ok: true });
     expect(await jordanAgent.act("item.report", { id, text: "Mine?" })).toMatchObject({ ok: false, error: "moved_on" });

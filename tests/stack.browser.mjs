@@ -182,7 +182,7 @@ try {
     });
     await check("the new owner can say that the earlier agent stopped, and is told what can start", size, (ids) => `/a/${ids.flash}`, async ({ page, read, seed }) => {
       await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click();
-      await page.getByText("You can start now.").waitFor(); await button(page, "It has stopped").click();
+      await page.getByText("may not be pushed yet").waitFor(); await button(page, "It has stopped").click();
       await until(async () => !(await read("item.show", { id: seed.ids.flash })).item.earlier, "the earlier agent is gone");
       await page.getByText("may still be working on this").waitFor({ state: "detached" });
       // An open menu is never under a message.
@@ -200,7 +200,7 @@ try {
       await page.waitForURL("**/projects/offline-reader");
     });
     if (size === "phone") await check("the keyboard stays in the sheet that asks, and goes back when it closes", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
-      await button(page, "Ask about this page").click(); const sheet = page.locator(".spanel"); await sheet.getByLabel("Your question").fill("Why does the furthest position win?"); await page.keyboard.press("Enter");
+      await page.locator(".asktop").click(); const sheet = page.locator(".spanel"); await sheet.getByLabel("Your question").fill("Why does the furthest position win?"); await page.keyboard.press("Enter");
       await button(sheet, "Ask something else").waitFor();
       for (let n = 0; n < 12; n++) { await page.keyboard.press(n < 8 ? "Tab" : "Shift+Tab"); assert.ok(await sheet.evaluate((e) => e.contains(document.activeElement)), `after ${n + 1} presses`); }
       await button(sheet, "Close").click(); await until(async () => page.evaluate(() => document.activeElement?.classList.contains("asktop")), "the focus back on Ask");
@@ -208,6 +208,10 @@ try {
     await check("a message does not push the list down", size, "/", async ({ page }) => {
       const gap = () => page.evaluate(() => { const y = document.querySelector(".phone-you"); return y ? parseFloat(getComputedStyle(y).paddingBottom) : 0; });
       const before = await gap(); await page.getByLabel("Your answer").first().fill("Name it"); await button(page, "Send").first().click(); await page.locator(".toast").waitFor(); assert.equal(await gap(), before);
+    });
+    await check("the words of a note lead to where they stand", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
+      await page.locator(".mnotes .picked").first().click(); await until(async () => page.evaluate(() => document.activeElement?.textContent.includes("furthest position wins")), "the passage has the focus");
+      await until(async () => page.evaluate(() => { const b = document.activeElement.getBoundingClientRect(); return b.top > 0 && b.bottom < innerHeight; }), "the passage is in view");
     });
     await check("a missing page has a heading and the right way back", size, "/safeguards/nope", async ({ page }) => {
       await page.getByRole("heading", { level: 1, name: "This safeguard cannot be shown" }).waitFor(); await page.getByRole("link", { name: "Back to Safeguards" }).click(); await page.waitForURL("**/safeguards");

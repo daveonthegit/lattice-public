@@ -44,7 +44,7 @@ function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
     progress: t, items: views, blockers: blockersOf(open), next: open.filter((v) => v.next.kind === "free" || v.next.kind === "do" || v.next.kind === "review" || v.next.kind === "connect").slice(0, 3),
   };
 }
-const blockersOf = (open: ItemView[]) => open.filter((v) => ["wait", "settle", "ask", "silent"].includes(v.next.kind)).map((v) => ({ id: v.id, n: v.n, title: v.title, why: v.next.text, who: v.next.who, holdingUp: v.holdingUp.length }));
+const blockersOf = (open: ItemView[]) => open.filter((v) => ["wait", "settle", "ask", "silent"].includes(v.next.kind)).map((v) => ({ id: v.id, n: v.n, title: v.title, why: v.next.kind === "wait" && v.waitsOn.length && !v.waitsOn.some((r) => r.dropped) ? `Waits for ${v.waitsOn.map((r) => `${r.n ? `#${r.n} ` : ""}“${r.title}”`).join(", ")}` : v.next.text, who: v.next.who, holdingUp: v.holdingUp.length }));
 
 async function editStone(ctx: MutationCtx, c: Caller, m: Milestone, patch: Partial<Milestone>) {
   await ctx.db.patch(m._id, { ...patch, updatedBy: c.actor, updatedAt: c.now });

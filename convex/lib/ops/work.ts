@@ -21,7 +21,9 @@ type Item = Doc<"work_items">;
 const PATHS = list("Files or folders in the repository, such as src/reader/ReaderScreen.tsx or src/reader/");
 
 export async function findItem(ctx: QueryCtx, c: Caller, id: string): Promise<Item | Failure> {
-  const item = await getItem(ctx, c.tenant, id.replace(/^#/, ""));
+  // The list prints places, so a place is also a way to name an assignment. Ids never consist of digits only.
+  const place = /^#?(\d{1,4})$/.exec(id.trim())?.[1];
+  const item = place ? (await loadWorld(ctx, c)).stack[Number(place) - 1] ?? null : await getItem(ctx, c.tenant, id.replace(/^#/, ""));
   if (!item || (item.repo && (await shutRepos(ctx, c)).has(item.repo))) return fail(404, "not_found", `There is no assignment ${id}.`);
   return item;
 }
@@ -201,7 +203,7 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
       ...prs.map((p) => p.state === "merged" ? `${p.ref} already merged. Do not redo it.` : `Check whether ${p.ref} is still open${p.headSha ? ` at ${p.headSha.slice(0, 7)}` : ""}, and use it instead of opening another.`),
       ...(changed.length ? [item.earlier && !item.earlier.stopped
         ? `Leave ${changed.map(base).join(", ")} alone until ${item.earlier.actor} has stopped, so that no change is lost. The rest can start now. If you know that it stopped: lattice item stopped ${item.itemId}`
-        : `Already changed: ${changed.map(base).join(", ")}. Read them before changing them again.`] : []),
+        : `Already changed: ${changed.map(base).join(", ")}. Read ${changed.length === 1 ? "it before changing it" : "them before changing them"} again.`] : []),
       "If a command failed half way, read the assignment again before repeating it.",
     ],
   };
@@ -305,7 +307,7 @@ export const WORK: Op[] = [
       if (a.repo && a.paths?.length) await takeFiles(ctx, c, item, a.repo, cleanPaths(a.paths), false);
       const { to } = await placeInStack(ctx, c, item.itemId, a.at ?? stack.length + 1);
       const similar = a.fresh ? [] : close.map((x) => ({ id: x.item.itemId, title: x.item.title, owner: x.item.ownerLogin, state: x.item.state }));
-      return { ok: true, id: item.itemId, n: to, similar, say: `Added “${item.title}” at #${to}.${similar.length ? ` It looks like “${similar[0]!.title}”. Join that, or say it is different.` : ""}` };
+      return { ok: true, id: item.itemId, n: to, similar, undo: { op: "item.drop", args: { id: item.itemId, why: "Added by mistake" } }, say: `Added “${item.title}” at #${to}.${similar.length ? ` It looks like “${similar[0]!.title}”. Join that, or say it is different.` : ""}` };
     },
   }),
   write({
@@ -660,7 +662,7 @@ export const WORK: Op[] = [
         if (r.kind === "stop") await ctx.db.patch(r._id, { state: "withdrawn", updatedAt: c.now });
         else if (r.toLogin === c.login) await ctx.db.patch(r._id, { toLogin: theirs, toActor: e.actor, updatedAt: c.now });
       }
-      await ctx.db.patch(item._id, { ownerLogin: theirs, ownerActor: e.actor, claimedAt: c.now, claimVersion: item.claimVersion + 1, offer: undefined, vouched: undefined, branch: e.branch ?? item.branch, earlier: undefined, updatedAt: c.now, updatedBy: c.actor });
+      await ctx.db.patch(item._id, { ownerLogin: theirs, ownerActor: e.actor, /* Giving it back is not a report from that agent. */ claimedAt: item.progress?.at ?? e.at, claimVersion: item.claimVersion + 1, offer: undefined, vouched: undefined, branch: e.branch ?? item.branch, earlier: undefined, updatedAt: c.now, updatedBy: c.actor });
       await resumeIntent(ctx, c, item, e.actor);
       await notify(ctx, c, theirs, { kind: "given", itemId: item.itemId, text: `${c.login} gave “${item.title}” back. Your ${agentOf(e.actor)} can carry on${e.branch ? ` on ${e.branch}` : ""}.` });
       await record(ctx, c, "item.return", { itemId: item.itemId, to: e.actor });

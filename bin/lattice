@@ -1395,7 +1395,12 @@ readable() { # $1=file
       | if type=="object" then "\($k|text):", (lines|"  "+.)
         elif type=="array" then "\($k|text):", (.[] | select(bare|not) | if type=="object" then ([lines] | to_entries[] | (if .key==0 then "- " else "  " end)+.value) else "- "+text end)
         else "\($k|text): \(value($k))" end;
-    if (.brief|type)=="array" then (.brief[]|text) else del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end end' "$1"
+    if (.brief|type)=="array" then (.brief[]|text) else (if (.undo|type)=="object" and (.undo.op|type)=="string" then .undo|="lattice do \(.op) --args-json \(.args|tojson|@sh)" else . end) | del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end end' "$1"
+}
+
+# The closest line of the input to $1, if it is close enough to be a slip.
+nearest() {
+  awk -v w="$1" 'function min(a,b){return a<b?a:b} {n=length(w);m=length($0);for(j=0;j<=m;j++)d[0,j]=j;for(i=1;i<=n;i++){d[i,0]=i;for(j=1;j<=m;j++)d[i,j]=min(min(d[i-1,j]+1,d[i,j-1]+1),d[i-1,j-1]+(substr(w,i,1)!=substr($0,j,1)))} if(best==""||d[n,m]<low){low=d[n,m];best=$0}} END{if(low<=2&&low<length(w))print best}'
 }
 
 cmd_do() {
@@ -1411,7 +1416,7 @@ cmd_do() {
   done
   load_config; load_ops
   jq -e --arg o "$op" 'any(.ops[]; .name==$o)' "$OPS_FILE" >/dev/null 2>&1 || load_ops fresh
-  jq -e --arg o "$op" 'any(.ops[]; .name==$o)' "$OPS_FILE" >/dev/null 2>&1 || die "there is no action $op. See: lattice ops ${op%%.*}"
+  jq -e --arg o "$op" 'any(.ops[]; .name==$o)' "$OPS_FILE" >/dev/null 2>&1 || { local near; near="$(jq -r '.ops[].name' "$OPS_FILE" | nearest "$op")"; die "there is no action $op.${near:+ Did you mean: lattice ${near/./ }?} See: lattice ops ${op%%.*}"; }
   local args
   if [ -n "$raw" ]; then
     args="$(printf '%s' "$raw" | jq -c 'if type=="object" then . else error("x") end' 2>/dev/null)" || die "do: --args-json needs a JSON object"
@@ -1650,8 +1655,7 @@ case "$cmd" in
   stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *)
     # Say what was wrong and the nearest command, not the whole manual.
-    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait ops do next inbox stack request file guard change milestone start auto branch overlap approval people repo log |
-      awk -v w="$cmd" 'function min(a,b){return a<b?a:b} {n=length(w);m=length($0);for(j=0;j<=m;j++)d[0,j]=j;for(i=1;i<=n;i++){d[i,0]=i;for(j=1;j<=m;j++)d[i,j]=min(min(d[i-1,j]+1,d[i,j-1]+1),d[i-1,j-1]+(substr(w,i,1)!=substr($0,j,1)))} if(best==""||d[n,m]<low){low=d[n,m];best=$0}} END{if(low<=2&&low<length(w))print best}')"
+    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait ops do next inbox stack request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
     printf 'lattice: there is no command %s.%s\n  every command: lattice help\n  every action:  lattice ops\n' "$(printf '%q' "$cmd")" "${near:+ Did you mean: lattice $near?}" >&2
     exit 2;;
 esac

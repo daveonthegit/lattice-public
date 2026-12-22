@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { internal } from "../convex/_generated/api";
 import { badRule } from "../convex/lib/guards";
+import { briefly } from "../convex/lib/ops/brief";
 import { createTestBackend } from "./helpers";
 import { agent, person, type Hand } from "./team";
 
@@ -45,6 +46,8 @@ describe("a person's second thoughts", () => {
   it("stops telling that a safeguard waits to be started once it was", async () => {
     const h = await setup(), id = await proposed(h), waits = async () => (await h.alex.read("inbox.list")).notices.filter((n: any) => /until you start it/.test(n.text)).length;
     expect(await waits()).toBe(1);
+    const list = await h.alex.read("guard.list");
+    expect(briefly("guard.list", list as any)).toMatchObject({ say: "1 safeguard. 0 mistakes came back without one.", lines: [`${id} · Dates go through showDate · ${list.guards[0].levelName} · reader-app · corrected 2 times, found 0`] });
     await h.alexAgent.act("guard.prove", { guard: id, ...TRIAL }); await h.alex.act("guard.level", { guard: id, level: "observe" });
     expect(await waits()).toBe(0);
   });
