@@ -578,7 +578,7 @@ describe("work in a repository the caller cannot open", () => {
 
   it("is not named as similar when an assignment starts", async () => {
     const { alexAgent, samAgent, add, secret } = await closed();
-    const one = await add("Sync payroll between both offices"), two = await add("Sync payroll between the two offices");
+    const one = await add("Sync payroll between the two offices"), two = await add("Sync payroll between these two offices");
     const r = await alexAgent.act("item.start", { id: one });
     expect(r).toMatchObject({ ok: true, similar: [] }); expect(JSON.stringify(r)).not.toMatch(HIDDEN); expect(JSON.stringify(r)).not.toContain(secret);
     expect((await samAgent.act("item.start", { id: two })).similar.map((s: any) => s.id)).toEqual(expect.arrayContaining([one, secret]));
