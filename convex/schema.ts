@@ -417,7 +417,7 @@ export default defineSchema({
     mergedInto: v.optional(v.string()),
     /** The agent before this one, until it confirms that it stopped. */
     earlier: v.optional(
-      v.object({ actor: v.string(), branch: v.optional(v.string()), at: v.number(), stopped: v.boolean() }),
+      v.object({ actor: v.string(), branch: v.optional(v.string()), /** Where the work was, when that branch had nothing of its own yet. */ from: v.optional(v.string()), at: v.number(), stopped: v.boolean() }),
     ),
     proof: v.optional(
       v.object({ kind: v.union(v.literal("merged"), v.literal("said")), ref: v.optional(v.string()), at: v.number() }),

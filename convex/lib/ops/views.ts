@@ -37,9 +37,12 @@ export async function shutRepos(ctx: QueryCtx, c: { tenant: string; login: strin
   return new Set(rows.filter((r) => r.level === "none").map((r) => r.repo));
 }
 
+/** The only kind of link that is ever shown as one. */
+export const PR_LINK = /^https:\/\/[a-z0-9.-]+\/[\w.-]+\/[\w.-]+\/pull\/\d+$/i;
+
 /** A branch named at takeover may hold nothing yet: the earlier agent's stays the place to start until an agent reports again. */
 export const startFrom = (i: Pick<Item, "branch" | "earlier" | "progress">) =>
-  i.earlier?.branch && !(i.progress && i.progress.at > i.earlier.at && agentOf(i.progress.by)) ? i.earlier.branch : i.branch;
+  i.earlier?.branch && !(i.progress && i.progress.at > i.earlier.at && agentOf(i.progress.by)) ? i.earlier.from ?? i.earlier.branch : i.branch;
 
 export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: string }): Promise<World> {
   const [all, projects, shut] = await Promise.all([tenantItems(ctx, c.tenant), activeProjects(ctx, c.tenant), shutRepos(ctx, c)]);
@@ -92,7 +95,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
     closeTo: isClosedState(i.state) ? [] : refs(w, closeTo(i, w.stack).map((x) => x.item.itemId)),
     offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],
     moved: i.movedBy && i.movedAt && i.movedFrom ? { by: i.movedBy, at: i.movedAt, from: i.movedFrom } : undefined,
-    prs: i.linkedPrUrls.map((url) => ({ ref: prRef(url), url })), branch: i.branch, startFrom: startFrom(i), version: i.claimVersion,
+    prs: i.linkedPrUrls.filter((url) => PR_LINK.test(url)).map((url) => ({ ref: prRef(url), url })), branch: i.branch, startFrom: startFrom(i), version: i.claimVersion,
     blockedReason: i.blockedReason, proof: i.proof, doneAt: i.completedAt, summary: i.completedSummary,
     note: i.handoffNote && i.handoffBy && i.handoffAt ? { text: i.handoffNote, by: i.handoffBy, at: i.handoffAt } : undefined,
     createdBy: i.createdBy, createdAt: i.createdAt,

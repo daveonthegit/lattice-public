@@ -261,6 +261,20 @@ describe("one person, one repository, everyone", () => {
   });
 });
 
+describe("a link in a report", () => {
+  it("is only taken when it is a pull request, and never shown otherwise", async () => {
+    const { t, alexAgent, add } = await team(), id = await add("Store articles");
+    await alexAgent.act("item.start", { id });
+    for (const pr of ["javascript:alert(1)//x/y/pull/1", "http://example.com/a/b/pull/1", "#5"]) {
+      expect(await alexAgent.act("item.report", { id, text: "Opened", pr })).toMatchObject({ ok: false, error: "bad_link" });
+      expect(await alexAgent.act("item.done", { id, summary: "Exists", pr })).toMatchObject({ ok: false, error: "bad_link" });
+    }
+    // Older tools may have stored anything.
+    await t.run(async (ctx: any) => { const row = (await ctx.db.query("work_items").collect()).find((x: any) => x.itemId === id); await ctx.db.patch(row._id, { linkedPrUrls: ["javascript:alert(1)//x/y/pull/1", "https://github.com/example-org/reader-app/pull/7"] }); });
+    expect((await alexAgent.read("item.show", { id })).item.prs).toEqual([{ ref: "reader-app#7", url: "https://github.com/example-org/reader-app/pull/7" }]);
+  });
+});
+
 describe("a milestone's date is judged by what is left", () => {
   it("says so in the last week, and never for a reached or finished one", () => {
     const day = Date.parse("2030-05-10"), of = (now: number, done = 0, total = 3, status: any = "active") => pressing({ targetDate: "2030-05-10", status }, { total, done }, now);
@@ -301,6 +315,12 @@ describe("ownership never blocks progress", () => {
     await jordanAgent.act("item.report", { id, text: "Indexes exist" });
     expect((await jordanAgent.read("item.context", { id })).resume.verify[0]).toContain("last commit on feat/store-codex in");
     expect((await jordanAgent.read("item.show", { id })).item.startFrom).toBe("feat/store-codex");
+    // Taken twice with nothing in between: the work is still where the first agent left it.
+    const next = await add("Sync articles");
+    await alexAgent.act("item.start", { id: next, branch: "feat/sync" });
+    await jordanAgent.act("item.takeover", { id: next, why: "Alex is away" });
+    await alexAgent.act("item.takeover", { id: next, why: "Back again" });
+    expect((await alexAgent.read("item.show", { id: next })).item).toMatchObject({ branch: "feat/sync-codex-claude", startFrom: "feat/sync" });
   });
 
   it("takes a place in the list to look at an assignment but not to change it, and an added one can be taken back", async () => {

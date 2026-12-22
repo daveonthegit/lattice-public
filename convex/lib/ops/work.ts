@@ -14,7 +14,7 @@ import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
 import { fail, ID, list, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
-import { loadWorld, shutRepos, toView, type World, startFrom } from "./views";
+import { loadWorld, shutRepos, toView, type World, startFrom, PR_LINK } from "./views";
 
 type Item = Doc<"work_items">;
 
@@ -59,6 +59,8 @@ function mayReport(item: Item, c: Caller): Failure | null {
     owner: item.ownerLogin, actor: item.ownerActor, version: item.claimVersion, do: `item.stopped ${item.itemId}`,
   });
 }
+
+const badLink = (pr?: string): Failure | null => (pr === undefined || PR_LINK.test(pr) ? null : fail(400, "bad_link", "Give the whole link of the pull request, such as https://github.com/example-org/reader-app/pull/12."));
 
 /** Opens the "what I am doing" row older tools read, linked to the assignment. */
 async function openIntent(ctx: MutationCtx, c: Ident, item: Item, repo: string | undefined, branch?: string): Promise<void> {
@@ -171,7 +173,7 @@ async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: stri
     vouched: undefined, helpers: item.helpers?.filter((h) => h.actor !== c.actor),
     state: item.state === "backlog" || item.state === "ready" ? "in_progress" : item.state,
     progress: keepReport(item) ?? { text: before.login && before.login !== c.login ? `Took over from ${before.login}` : "Took over", by: c.actor, at: c.now },
-    earlier: before.agent ? { actor: before.actor!, branch: oldBranch, at: c.now, stopped: false } : undefined,
+    earlier: before.agent ? { actor: before.actor!, branch: oldBranch, ...(startFrom(item) !== oldBranch ? { from: startFrom(item) } : {}), at: c.now, stopped: false } : undefined,
     updatedBy: c.actor, updatedAt: c.now,
   });
   const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
@@ -422,7 +424,7 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      const no = mayReport(item, c);
+      const no = mayReport(item, c) ?? badLink(a.pr);
       if (no) return no;
       const helper = item.ownerActor !== c.actor && !c.person;
       const state = a.blocked ? "blocked" : a.state ?? (a.pr ? "in_review" : item.state === "blocked" || item.state === "ready" || item.state === "backlog" ? "in_progress" : item.state);
@@ -453,7 +455,8 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      if (item.ownerLogin) { const no = mayReport(item, c); if (no) return no; }
+      const no = (item.ownerLogin ? mayReport(item, c) : null) ?? badLink(a.pr);
+      if (no) return no;
       const urls = [...new Set([...item.linkedPrUrls, ...(a.pr ? [a.pr as string] : [])])];
       const prs = (await Promise.all(urls.map((url) => ctx.db.query("pull_requests").withIndex("by_url", (q) => q.eq("tenant", c.tenant).eq("url", url)).first()))).filter((p) => p !== null);
       const open = prs.find((p) => p.state === "open");

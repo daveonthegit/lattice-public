@@ -453,4 +453,3 @@ button.picked { border: 0; background: none; padding: 4px 0; text-align: left; f
 .rnote:not(.warn) { color: var(--fg-3); } .glist time, .chead time, .sbody .ag { white-space: nowrap; }
 /* What holds the project up comes before the plan on a phone, when there is any. */
 @media (max-width: 760px) { .roadcols:not(.even) .roadside { display: contents; } .roadside > * { order: 2; } .roadside > #held-up:has(.held) { order: -1; } .roadcols .road { order: 1; } }
-.nowrap { white-space: nowrap; }

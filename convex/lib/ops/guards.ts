@@ -259,7 +259,7 @@ export const GUARDS: Op[] = [
     },
     run: async (ctx, c, a) => {
       const e = await ctx.db.query("guard_exceptions").withIndex("by_exceptionId", (q) => q.eq("tenant", c.tenant).eq("exceptionId", a.exception)).first();
-      if (!e) return fail(404, "not_found", "There is no such exception.");
+      if (!e || !(await findGuard(ctx, c, e.guardId))) return fail(404, "not_found", "There is no such exception.");
       const no = await mayDecide(ctx, c, [e.repo]);
       if (no) return fail(403, "not_allowed", no);
       if (a.answer === "reopen") {
