@@ -32,6 +32,8 @@ The responsible person is a contact, not a lock.
 - **Two assignments, one file:** the first keeps the file. The other is told to leave *that file* and carry on with the rest, and hears when it is free. `lattice file settle` changes who goes first.
 - **Duplicates** are pointed out while a title is typed, and when an agent adds work. `item merge` folds one into the other. `item distinct` says they are different, and nobody is told again.
 
+Work is offered or given only to someone who has used Lattice in this organization, so it never waits for a name that nobody answers to. When an assignment is dropped, whoever waits for it is told, and can let theirs start.
+
 What still stops: an assignment that waits for another, a safeguard set to block, and a decision only a person may make.
 
 ## Questions and the team
