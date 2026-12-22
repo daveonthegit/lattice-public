@@ -21,7 +21,7 @@ S, N, B, L = {"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type
 OPS = [op("item.next", {"repo": S, "branch": S}, []), op("item.move", {"id": S, "to": N, "why": S}, ["id", "to"]), op("item.start", {"id": S, "branch": S, "paths": L}, ["id"]),
        op("item.join", {"id": S, "part": S, "leave": B}, ["id", "part"]), op("inbox.list", {}, [], write=False), op("inbox.hear", {}, []), op("stack.list", {"filter": S}, ["filter"], write=False),
        op("know.search", {"q": S}, ["q"], write=False), op("know.read", {"page": S, "depth": S}, ["page", "depth"], write=False),
-       op("ask.answer", {"ask": S, "answer": S, "text": S}, ["ask", "answer", "text"]), op("ask.list", {"closed": B}, [], write=False),
+       op("ask.answer", {"ask": S, "answer": {**S, "description": "yes, no, or your own words"}, "text": S}, ["ask", "answer", "text"]), op("ask.list", {"closed": B}, [], write=False),
        op("guard.level", {"guard": S, "level": S}, ["guard", "level"], person=True)]
 
 class H(BaseHTTPRequestHandler):

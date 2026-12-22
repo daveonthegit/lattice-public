@@ -17,6 +17,9 @@ interface Road {
   progress: Tally; milestones: Stone[]; loose: ItemView[]; blockers: Blocker[]; next: ItemView[]; proof: Array<{ id: string; title: string; summary?: string; at?: number; proof: string; ref?: string }>; reading: PageRef[];
 }
 
+/** How much of the finished work still has nothing to show for it. */
+const unproved = (t: Tally) => { const n = t.done - t.proved; return n < t.done ? `${n} of those ${n === 1 ? "awaits" : "await"} proof` : n === 1 ? "awaiting proof" : `${n === 2 ? "both" : "all"} awaiting proof`; };
+
 /** Finished work as a bar. */
 export function Progress({ t, label = true }: { t: Tally; label?: boolean }) {
   const p = (n: number) => `${t.total ? (100 * n) / t.total : 0}%`;
@@ -30,7 +33,7 @@ export function ProjectsRoad() {
   type P = { id: string; name: string; goal?: string; status: string; target?: string; progress: Tally; milestone?: { id: string; title: string }; milestones: number; reached: number; blockers: number; people: string[]; next?: { id: string; title: string; text: string } };
   const all = (r.ok ? r.projects : []) as P[], open = all.filter((p) => p.status === "active" || p.status === "paused"), old = all.filter((p) => !open.includes(p));
   return (
-    <main className="wide mid">
+    <main className="wide">
       <div className="phead row-h"><div><h1>Projects</h1><p>What the team wants to be true, and how far it is.</p></div>{adding ? null : <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New project</button>}</div>
       {adding ? <div className="modeform"><h3>New project</h3><Form op="project.add" fields={[{ name: "name", label: "Name", max: 120 }, { name: "goal", label: "What is true when it is finished", kind: "text", max: 400 }, { name: "repos", label: "Repositories, one on each line", kind: "lines", optional: true }, { name: "target", label: "Target date", kind: "date", optional: true }]} map={(v) => ({ ...v, id: projectId(String(v.name)) })} submit="Start the project" onDone={() => setAdding(false)} onCancel={() => setAdding(false)} /></div> : null}
       {!open.length && !adding ? <Empty title="No projects yet"><p>A project gives assignments a goal and an order.</p></Empty> : null}
@@ -38,7 +41,8 @@ export function ProjectsRoad() {
         <li key={p.id}><Link to={`/projects/${p.id}`} className="pcard">
           <span className="ptop"><span className="pname">{p.name}{p.status === "paused" ? <span className="quiet"> · paused</span> : null}</span>
           {p.goal ? <span className="pgoal">{p.goal}</span> : null}
-          {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}</span> : null}</span>
+          {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}</span> : null}
+          {p.next ? <span className="pnow"><span className="quiet">Can move now</span> {p.next.title}</span> : null}</span>
           <span className="pcols"><Progress t={p.progress} /><span>{p.milestones ? `${p.reached} of ${p.milestones} milestones` : ""}</span><span className={p.blockers ? "warnish" : "quiet"}>{p.blockers ? `${p.blockers} held up` : "Nothing held up"}</span><span>{p.target ? `by ${day(p.target)}` : "No date"}</span><span className="faces">{p.people.map((l) => <Face key={l} login={l} />)}<span className="sr-only">{p.people.map((l) => who(l)).join(", ")}</span></span></span>
         </Link></li>))}</ul>
       <p className="lfoot"><Link className="lnk" to="/backlogs">Import a project from a file</Link></p>
@@ -60,7 +64,7 @@ export function RoadmapPage() {
       <nav className="crumbs" aria-label="Breadcrumb"><Link to="/projects">Projects</Link></nav>
       <header className="roadhead">
         <div><h1>{p.name}</h1>{p.goal ? <p className="goal">{p.goal}</p> : <p className="goal quiet">No goal yet. Say what is true when this is finished.</p>}
-          <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <span title="Marked done without a merged pull request">{r.progress.done - r.progress.proved} without proof</span> : null}{r.blockers.length ? <a className="warnish" href="#held-up">{r.blockers.length} held up</a> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
+          <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <a href="#finished" title="Marked done, with no merged pull request yet">{unproved(r.progress)}</a> : null}{r.blockers.length ? <a className="warnish" href="#held-up">{r.blockers.length} held up</a> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
         <div className="btnrow"><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
       </header>
       {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
@@ -74,7 +78,7 @@ export function RoadmapPage() {
         <aside className="roadside">
           <section id="held-up"><h2>Held up{r.blockers.length ? <span className="n">{r.blockers.length}</span> : null}</h2>{r.blockers.length ? <ul className="held">{r.blockers.map((b) => <li key={b.id}><Link to={`/a/${b.id}`}><b>{b.title}</b><span>{b.why}{b.who ? ` · ${who(b.who)}` : ""}{b.holdingUp ? ` · holds up ${b.holdingUp}` : ""}</span></Link></li>)}</ul> : <p className="calm">Nothing is held up.</p>}</section>
           <section><h2>Can move now</h2>{movable.length ? <ul className="held">{movable.map((i) => <li key={i.id}><Link to={`/a/${i.id}`}><b>{i.title}</b><span>{i.next.text}</span></Link></li>)}</ul> : <p className="calm">Everything open is waiting.</p>}<button className="btn" onClick={() => openNew?.({ project: p.id, milestone: current?.id, repo: p.repos[0] })}>Add an assignment</button></section>
-          {r.proof.length ? <section><h2>Finished</h2><ul className="held">{r.proof.slice(0, 5).map((x) => <li key={x.id}><Link to={`/a/${x.id}`}><b>{x.summary ?? x.title}</b><span>{x.proof === "merged" ? `Merged${x.ref ? ` in ${x.ref}` : ""}` : "Said to be done, no proof"}{x.at ? ` · ${ago(x.at, r.at)}` : ""}</span></Link></li>)}</ul></section> : null}
+          {r.proof.length ? <section id="finished"><h2>Finished</h2><ul className="held">{r.proof.slice(0, 5).map((x) => <li key={x.id}><Link to={`/a/${x.id}`}><b>{x.summary ?? x.title}</b><span>{x.proof === "merged" ? `Merged${x.ref ? ` in ${x.ref}` : ""}` : "Said to be done, no proof"}{x.at ? ` · ${ago(x.at, r.at)}` : ""}</span></Link></li>)}</ul></section> : null}
           <p className="hint"><Link className="lnk" to={`/projects/${p.id}/manage`}>Export, goal history and handoffs</Link></p>
           {r.reading.length ? <section><h2>Read about it</h2>{r.reading.map((x) => <PageRow key={x.id} p={x} />)}</section> : null}
         </aside>

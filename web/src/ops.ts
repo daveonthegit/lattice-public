@@ -42,7 +42,8 @@ export function useAct() {
       r = e instanceof ConvexError ? ((typeof e.data === "string" ? JSON.parse(e.data) : e.data) as Reply) : { ok: false, error: "offline", say: "Lattice did not answer. Look again before you retry." };
     }
     if (!r.ok) toast(named(r.say ?? "That did not work."));
-    else if (!how.quiet && r.say) toast(brief(named(r.say)), how.undo && { label: "Undo", run: () => void send({ session, ...how.undo!, key: newKey() }).then((x) => toast(brief(named((x as Reply).say ?? "Undone"))), () => toast("Could not undo that.")) });
+    const undo = how.undo ?? (r.undo as { op: string; args: Args } | undefined);
+    if (r.ok && !how.quiet && r.say) toast(brief(named(r.say)), undo && { label: "Undo", run: () => void send({ session, ...undo!, key: newKey() }).then((x) => toast(brief(named((x as Reply).say ?? "Undone"))), () => toast("Could not undo that.")) });
     return r;
   }, [send, session, toast, named]);
 }

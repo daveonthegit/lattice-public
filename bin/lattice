@@ -1345,7 +1345,11 @@ cmd_ops() {
   while [ $# -gt 0 ]; do case "$1" in --json) json=1;; *) word="$1";; esac; shift; done
   load_config; load_ops fresh
   if [ "$json" = 1 ]; then jq -c --arg w "$word" '.ops |= map(select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase))))' "$OPS_FILE"
-  else jq -r --arg w "$word" '.ops[] | select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase))) | "\(.title)\(if .person then " (a person decides)" else "" end)\n    \(.usage)"' "$OPS_FILE"; fi
+  else jq -r --arg w "$word" '
+      {stack:"The list",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",guard:"Safeguards",change:"Checked changes",
+       inbox:"What needs you",ask:"Questions",people:"People",branch:"Branches",repo:"Repositories",log:"Activity",auto:"What happens by itself",approval:"Decisions kept for people",overlap:"Overlaps",start:"First steps"} as $names
+      | [.ops[] | select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase)))] | (length <= 8) as $few | group_by(.name|split(".")[0]) | sort_by(.[0].name|split(".")[0] as $g | ($names|keys_unsorted|index($g)) // 99)[]
+      | (.[0].name|split(".")[0] as $g | "# " + ($names[$g] // $g)), (.[] | "\(.title)\(if .person then " (a person decides)" else "" end)\n    \(.usage)", (select($few) | .input.properties // {} | to_entries[] | "      \(.key): \(.value.description // "")\(if .value.enum then " (\(.value.enum|join(", ")))" else "" end)")), ""' "$OPS_FILE"; fi
 }
 
 # Turns typed words into the action's JSON arguments. Typed values come first in

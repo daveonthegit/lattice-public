@@ -5,6 +5,7 @@ import { Link, Navigate, NavLink, useSearchParams } from "react-router-dom";
 import { ago, count, day, Do, Empty, Fold, Form, kindName, PageRow, pageUrl, Waiting, type PageRef } from "../bits";
 import { useApp, useWho } from "../ctx";
 import { Diagram } from "../Diagram";
+import { copyText } from "../format";
 import { useAct, useBusy, useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
 
@@ -31,7 +32,7 @@ export function VaultHome() {
     <main className="wide vault">
       <VaultNav />
       <div className="vsearch"><h1>What do you want to know?</h1>
-        <form role="search" className="bigsearch" onSubmit={(e) => { e.preventDefault(); setParams((p) => { if (q.trim()) p.set("q", q.trim()); return p; }, { replace: true }); setGo((n) => n + 1); }}><Icon name="magnifer" /><input type="search" aria-label="Search knowledge" placeholder="Ask a question, or search for a word" value={q} onChange={(e) => setQ(e.target.value)} />{q ? <button type="button" className="btn ghost icon" aria-label="Clear" onClick={() => setQ("")}><Icon name="close" size="sm" /></button> : null}</form>
+        {h?.ok && !h.total && !h.connected && !asked ? null : <form role="search" className="bigsearch" onSubmit={(e) => { e.preventDefault(); setParams((p) => { if (q.trim()) p.set("q", q.trim()); return p; }, { replace: true }); setGo((n) => n + 1); }}><Icon name="magnifer" /><input type="search" aria-label="Search knowledge" placeholder="Ask a question, or search for a word" value={q} onChange={(e) => setQ(e.target.value)} />{q ? <button type="button" className="btn ghost icon" aria-label="Clear" onClick={() => setQ("")}><Icon name="close" size="sm" /></button> : null}</form>}
       </div>
       {asked.length > 1 ? <Results q={asked} go={go} /> : !h ? <Waiting rows={6} label="Loading knowledge" /> : !h.ok ? <Empty title="Knowledge could not be shown"><p>{h.say}</p></Empty>
         : !h.total ? <Empty title={h.checking ? "Checking what you may open" : h.connected ? "Reading your repositories" : "No repository is connected yet"}><p>{h.checking ? "GitHub decides which pages you see. This usually takes less than a minute." : h.connected ? "Pages appear here as they are read." : "Connect one, and its documents, decisions and commands become pages everyone can read."}</p><Link className={h.connected || h.checking ? "btn" : "btn primary"} to="/knowledge/sources">{h.connected || h.checking ? "Sources" : "Connect a repository"}</Link></Empty>
@@ -98,14 +99,15 @@ export function VaultMap() {
   useTitle("Map");
   if (!m) return <main className="wide vault"><VaultNav /><Waiting /></main>;
   const repos = m.ok ? m.repos : [], links = m.ok ? m.links : [], shown = repos.find((r) => r.repo === on) ?? repos[0];
+  const beside = shown ? [...new Set(links.flatMap((l) => (l.from === shown.repo ? [l.to] : l.to === shown.repo ? [l.from] : [])))] : [];
   const near = (r: string) => !on || r === on || links.some((l) => (l.from === on && l.to === r) || (l.to === on && l.from === r));
   return (
     <main className="wide vault"><VaultNav />
       <div className="phead"><h1>How the repositories fit together</h1><p>Drawn from what their own pages say. Choose one to look inside.</p></div>
-      {!repos.length ? <Empty title="Nothing to draw yet"><p>Connect a repository first.</p><Link className="btn primary" to="/knowledge/sources">Connect a repository</Link></Empty> : <>{links.length ? <Diagram source={`flowchart LR\n${repos.map((r, n) => `r${n}[${r.repo}]`).join("\n")}\n${links.map((l) => `r${repos.findIndex((r) => r.repo === l.from)} --> r${repos.findIndex((r) => r.repo === l.to)}`).join("\n")}`} /> : null}<div className="mapcols">
-        <div className="mapbox" role="group" aria-label="Repositories">{repos.map((r) => <button key={r.repo} className={`mrepo${near(r.repo) ? "" : " far"}`} aria-pressed={shown?.repo === r.repo} onClick={() => setOn(r.repo)}><b className="mono">{r.repo}</b><span>{r.what}</span><span className="quiet">{count(r.pages, "page")}{r.open ? ` · ${r.open} open` : ""}</span></button>)}
-          {links.length ? <ul className="maplinks" aria-label="Connections">{links.filter((l) => !on || l.from === on || l.to === on).map((l) => <li key={`${l.from}${l.to}`}><span className="mono">{l.from}</span><Icon name="alt-arrow-right" size="sm" /><span className="mono">{l.to}</span><Link className="lnk small" to={pageUrl(l.via)}>{l.title}</Link></li>)}</ul> : null}</div>
+      {!repos.length ? <Empty title="Nothing to draw yet"><p>Connect a repository first.</p><Link className="btn primary" to="/knowledge/sources">Connect a repository</Link></Empty> : <><div className="mapcols">
+        <div>{links.length ? <Diagram source={`flowchart LR\n${repos.map((r, n) => `r${n}[${r.repo}]`).join("\n")}\n${links.map((l) => `r${repos.findIndex((r) => r.repo === l.from)} --> r${repos.findIndex((r) => r.repo === l.to)}`).join("\n")}`} /> : null}<div className="mapbox" role="group" aria-label="Repositories">{repos.map((r) => <button key={r.repo} className={`mrepo${near(r.repo) ? "" : " far"}`} aria-pressed={shown?.repo === r.repo} onClick={() => setOn(r.repo)}><b className="mono">{r.repo}</b><span>{r.what}</span><span className="quiet">{count(r.pages, "page")}{r.open ? ` · ${r.open} open` : ""}</span></button>)}</div></div>
         {shown ? <section className="mapin" aria-live="polite"><h2><span className="mono">{shown.repo}</span></h2><p>{shown.what}</p>{shown.main ? <Link className="btn" to={pageUrl(shown.main)}>How it works</Link> : null}
+          {beside.length ? <><h3>Connected to</h3><ul className="maplinks">{beside.map((x) => <li key={x}><span className="mono">{x}</span>{links.filter((l) => (l.from === shown.repo && l.to === x) || (l.to === shown.repo && l.from === x)).map((l) => <Link key={l.via} className="lnk small" to={pageUrl(l.via)}>{l.title}</Link>)}</li>)}</ul></> : null}
           <h3>Inside</h3><ul className="areas-l">{shown.areas.map((a) => <li key={a.path}><span><span className="mono">{a.path}</span>{a.working.map((id) => <Link key={id} className="lnk small" to={`/a/${id}`}>Being changed</Link>)}</span><span className="abar" aria-hidden="true"><i style={{ width: `${Math.max(6, (100 * a.files) / Math.max(...shown.areas.map((x) => x.files)))}%` }} /></span><span className="quiet">{count(a.files, "file")}</span>{a.page ? <Link className="lnk small" to={pageUrl(a.page)}>Read</Link> : <span />}</li>)}</ul></section> : null}
       </div></>}
     </main>
@@ -122,7 +124,7 @@ export function VaultChanges() {
   const quiet = days === undefined && none(asked), week = useRead<Changes>("know.changes", { days: 7 }, quiet), r = quiet && week && !none(week) ? week : asked;
   useTitle("Changes");
   return (
-    <main className="wide mid vault"><VaultNav />
+    <main className="wide vault"><VaultNav />
       <div className="phead row-h"><div><h1>What changed</h1><p>{!r?.ok ? " " : r === week && quiet ? "Nothing new since your last visit. This is the last week." : `Since ${day(r.since)}. Finished work first, then the pages behind it.`}</p></div><div className="filters" role="group" aria-label="How far back">{([[undefined, "Last visit"], [7, "7 days"], [30, "30 days"]] as const).map(([d, name]) => <button key={name} aria-pressed={days === d} onClick={() => setDays(d)}>{name}</button>)}</div></div>
       {!r ? <Waiting /> : !r.ok ? null : !r.pages.length && !r.work.length ? <Empty title="You are up to date"><p>Nothing new {days ? `in ${days} days` : "since your last visit"}.</p>{days === 30 ? null : <button className="btn" onClick={() => setDays(30)}>Show the last 30 days</button>}</Empty> : <div className="briefing">
         {r.work.length ? <section className="vsec"><h2>Finished</h2><ul className="held">{r.work.map((w) => <li key={w.id}><Link to={`/a/${w.id}`}><b>{w.summary ?? w.title}</b><span>{who(w.by)} · {ago(w.at, Date.now())} · {w.proof === "merged" ? "merged" : "no proof yet"}</span></Link></li>)}</ul></section> : null}
@@ -151,11 +153,11 @@ export function VaultSources() {
   useTitle("Sources");
   const rows = (r?.ok ? r.sources : []).filter((s) => s.state !== "disconnected");
   return (
-    <main className="wide mid vault"><VaultNav />
+    <main className="wide vault"><VaultNav />
       <div className="phead row-h"><div><h1>Where this knowledge comes from</h1><p>Documents, decisions, owners and commands in your repositories. Read again whenever they change.</p></div><div className="btnrow"><Do op="know.connect">Add every repository</Do><button className="btn" onClick={() => setMode("add")}>Add one</button></div></div>
       {mode === "add" ? <div className="modeform"><h3>Add a repository</h3><Form op="know.connect" fields={[{ name: "repo", label: "Repository" }, { name: "dir", label: "Read only this folder", optional: true, hint: "For a repository that holds only notes." }]} submit="Add it" onDone={() => setMode(null)} onCancel={() => setMode(null)} /></div> : null}
       <div className="note-card slim"><p className="nt"><Icon name="lock-keyhole-minimalistic" />GitHub decides who sees what</p><p>A page is shown only to people GitHub lets open its repository, checked every few hours. Files that usually hold secrets are never read, and lines that look like one are held back.</p></div>
-      {!r ? <Waiting /> : !rows.length ? <Empty title="No repository is connected"><p>Add one to begin.</p></Empty> : <ul className="sources">{rows.map((s) => <li key={s.repo}><div><b className="mono">{s.repo}</b><span className={s.state === "failed" || s.error ? "warnish" : "quiet"}>{s.error ?? SOURCE[s.state]}{s.syncedAt ? ` · ${ago(s.syncedAt, Date.now())}` : ""}</span></div><span className="quiet">{count(s.pages, "page")}{s.held ? ` · ${count(s.held, "line")} held back` : ""} · added by {who(s.by, "you")}</span><div className="btnrow"><Do op="know.refresh" args={{ repo: s.repo }} kind="ghost sm">Read again</Do>{mode === s.repo ? <><Do op="know.disconnect" args={{ repo: s.repo }} kind="sm warnbtn" onDone={() => setMode(null)}>Remove its pages</Do><button className="btn ghost sm" onClick={() => setMode(null)}>Keep it</button></> : <button className="btn ghost sm" onClick={() => setMode(s.repo)}>Remove</button>}</div></li>)}</ul>}
+      {!r ? <Waiting /> : !rows.length ? <Empty title="No repository is connected"><p>Add one to begin.</p></Empty> : <ul className="sources">{rows.map((s) => <li key={s.repo}><div><b className="mono">{s.repo}</b><span className={s.state === "failed" || s.error ? "warnish" : "quiet"}>{s.error ?? SOURCE[s.state]}{s.syncedAt ? ` · ${ago(s.syncedAt, Date.now())}` : ""}</span></div><span className="quiet">Made {count(s.pages, "page")}{s.held ? ` · ${count(s.held, "line")} held back` : ""} · added by {who(s.by, "you")}</span><div className="btnrow"><Do op="know.refresh" args={{ repo: s.repo }} kind="ghost sm">Read again</Do>{mode === s.repo ? <><Do op="know.disconnect" args={{ repo: s.repo }} kind="sm warnbtn" onDone={() => setMode(null)}>Remove its pages</Do><button className="btn ghost sm" onClick={() => setMode(null)}>Keep it</button></> : <button className="btn ghost sm" onClick={() => setMode(s.repo)}>Remove</button>}</div></li>)}</ul>}
       <p className="lfoot"><Link className="lnk" to="/knowledge/guides">Older project guides</Link></p>
     </main>
   );
@@ -180,7 +182,7 @@ export function StartPage() {
     finish: <p className="hint">Tell your agent <span className="mono">Take my next Lattice assignment</span>. It gets the pages you read, the files to stay out of, and the safeguards. You see its progress on the list.</p>,
   };
   return (
-    <main className="wide narrowpage"><div className="phead"><h1>Welcome to {org}</h1><p>{r.complete ? "You have done all of this." : "From nothing to a first finished assignment. You and your agent start from the same pages."}</p></div>
+    <main className="wide"><div className="phead"><h1>Welcome to {org}</h1><p>{r.complete ? "You have done all of this." : "From nothing to a first finished assignment. You and your agent start from the same pages."}</p></div>
       <ol className="steps">{steps.map((s, n) => <li key={s.key} className={s.done ? "did" : s.key === now ? "now" : ""}><span className="pin" aria-hidden="true">{s.done ? <Icon name="check" size="sm" /> : n + 1}</span><div><h2>{s.title}{s.done ? <span className="sr-only"> (done)</span> : null}</h2>{s.detail && !(s.key === "task" && r.mine.length) ? <p className="hint">{s.detail}</p> : null}{s.key === now || s.key === "role" || (["repo", "agent", "add"].includes(s.key) && !s.done) || (s.key === "read" && r.role) || (s.key === "task" && !s.done) ? body[s.key] : null}</div></li>)}</ol>
       <p className="lfoot">{r.hidden ? <button className="lnk0" onClick={() => void act("start.hide", { show: true })}>Show these steps on Now again</button> : <button className="lnk0" onClick={() => void act("start.hide", {})}>Hide these steps</button>}</p>
     </main>
@@ -188,5 +190,6 @@ export function StartPage() {
 }
 function Connect({ org }: { org: string }) {
   const site = (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_CONVEX_URL?.replace(".convex.cloud", ".convex.site") ?? "https://your-lattice.example.com";
-  return <><p className="hint">Run this in a repository. Your agent then sees the same list and the same pages.</p><pre className="textview scroll" tabIndex={0}>{`lattice login --url ${site} --org ${org}\nlattice init`}</pre><p className="hint"><Link className="lnk" to="/signins">Machines signed in as you</Link></p></>;
+  const { toast } = useApp(), text = `lattice login --url ${site} --org ${org}\nlattice init`;
+  return <><p className="hint">Run this in a repository. Your agent then sees the same list and the same pages.</p><div className="copyline"><code className="lines">{text}</code><button className="btn" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it in a terminal." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div><p className="hint"><Link className="lnk" to="/signins">Machines signed in as you</Link></p></>;
 }

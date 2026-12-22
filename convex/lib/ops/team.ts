@@ -34,7 +34,8 @@ export const TEAM: Op[] = [
       const [w, branches, actors] = await Promise.all([loadWorld(ctx, c), looseBranches(ctx, c), ctx.db.query("actors").withIndex("by_login", (q) => q.eq("login", login)).collect()]);
       return {
         ok: true, at: c.now, login, name: m.nameOf.get(login) ?? login, you: login === c.login,
-        agents: actors.flatMap((x) => { const seen = x.seenTenants?.find((t) => t.tenant === c.tenant)?.lastSeenAt; return seen && agentOf(x.actorId) ? [{ agent: x.agent, seenAt: seen }] : []; }).sort((x, y) => y.seenAt - x.seenAt),
+        // The same clock as the rows below: the latest of a sign of life and a report on their work.
+        agents: actors.flatMap((x) => { const seen = x.seenTenants?.find((t) => t.tenant === c.tenant)?.lastSeenAt; const said = Math.max(seen ?? 0, ...w.stack.filter((i) => i.ownerActor === x.actorId).map((i) => toView(w, i, c.now).heardAt ?? 0)); return said && agentOf(x.actorId) ? [{ agent: x.agent, seenAt: said }] : []; }).sort((x, y) => y.seenAt - x.seenAt),
         items: w.stack.filter((i) => i.ownerLogin === login).map((i) => toView(w, i, c.now)),
         helping: w.stack.filter((i) => i.ownerLogin !== login && i.helpers?.some((h) => h.actor.split("/")[0] === login)).map((i) => toView(w, i, c.now)),
         done: finished(w, c, 14, (i) => byLogin(i, login)), branches: branches.filter((b) => b.by === login),

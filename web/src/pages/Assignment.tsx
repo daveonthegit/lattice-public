@@ -21,7 +21,7 @@ interface Shown {
 type Mode = "offer" | "give" | "release" | "takeover" | "join" | "edit" | "wait" | "split" | "merge" | "done" | "drop" | "ask" | "reopen" | null;
 
 /** On a narrow window the assignment replaces the list, so its title names the page. */
-function useAlone() {
+export function useAlone() {
   const [alone, set] = useState(() => matchMedia("(max-width: 1240px)").matches);
   useEffect(() => { const m = matchMedia("(max-width: 1240px)"), on = () => set(m.matches); m.addEventListener("change", on); return () => m.removeEventListener("change", on); }, []);
   return alone;
@@ -92,23 +92,36 @@ function Closed({ i, now, onReopen }: { i: ItemView; now: number; onReopen: () =
 
 /** Cards for the few situations where the plan changed. Each says what happens if nobody acts. */
 function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
-  const { viewer } = useApp(), who = useWho(), whose = useWhose(), i = d.item, now = d.at, mine = i.owner === viewer;
+  const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, mine = i.owner === viewer;
   if (i.state === "done" || i.state === "dropped") return null;
   return (
     <>
       {i.offer ? <div className="note-card"><p className="nt"><Icon name="users-group-rounded" />{who(i.offer.by, "You")} offered this to {who(i.offer.to, "you")}</p>{i.offer.note ? <p>{i.offer.note}</p> : null}<p className="quiet">It stays with {who(i.owner, "you")} until then. After a day without an answer the offer ends.</p><div className="btnrow">{i.offer.to === viewer ? <><Do op="item.accept" args={{ id: i.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: i.id, pass: true }}>Pass</Do></> : <Do op="item.unoffer" args={{ id: i.id }}>Take the offer back</Do>}</div></div> : null}
       {i.note ? <div className="note-card"><p className="nt"><Icon name="document-text" />Note from {who(i.note.by, "you")}</p><p>{i.note.text}</p></div> : null}
       {i.presence === "silent" ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take it over</button>}</div></div> : null}
-      {mine && i.presence === "none" ? <StartAgent i={i} /> : null}
+      {mine && i.presence === "none" ? <><PickUp d={d} /><StartAgent i={i} /></> : null}
       {i.earlier ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed. Its files are left alone until then.</p>{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : null}</div> : null}
       {i.shared.map((s) => <SharedCard key={s.path} s={s} i={i} />)}
       {i.closeTo.length ? <CloseCard i={i} /> : null}
       {i.waitsOn.length ? <div className="note-card"><p className="nt"><Icon name="hourglass" />{i.waitsOn.some((r) => r.dropped) ? "It waits for work that was dropped" : `Starts by itself when ${i.waitsOn.length === 1 ? "this is" : "these are"} done`}</p><ul className="plain">{i.waitsOn.map((r) => <li key={r.id}><ItemLink r={r} /><Do op="item.unwait" args={{ id: i.id, on: r.id }} undo={{ op: "item.wait", args: { id: i.id, on: r.id } }} kind="ghost sm">Do not wait</Do></li>)}</ul></div> : null}
       {i.holdingUp.length ? <div className="note-card slim"><p className="nt"><Icon name="routing-2" />{count(i.holdingUp.length, "assignment starts", "assignments start")} when this is done</p><ul className="plain">{i.holdingUp.map((r) => <li key={r.id}><ItemLink r={r} /></li>)}</ul></div> : null}
-      {d.requests.filter((r) => r.state === "open" && r.from === viewer && !r.mine).map((r) => <div key={r.id} className="note-card slim"><p className="nt"><Icon name="chat-round-line" />Asked {who(r.to, false)}: {r.text}</p><p>{r.late ? "No answer yet, and it is late." : "Not confirmed yet."}</p><div className="btnrow">{r.late ? <Do op="request.withdraw" args={{ request: r.id, again: true }}>Ask again</Do> : null}<Do op="request.withdraw" args={{ request: r.id }} kind={r.late ? "ghost" : ""}>Withdraw the request</Do></div></div>)}
-      {d.requests.filter((r) => r.state === "cannot" && now - r.at < 3 * 86_400_000).slice(0, 1).map((r) => <div key={r.id} className="note-card slim"><p className="nt"><Icon name="danger-triangle" />{who(r.to)} cannot do this: {r.text}</p><p>{r.answer}</p></div>)}
+      {d.requests.filter((r) => r.state === "open" && r.from === viewer && !r.mine).map((r) => <div key={r.id} className="note-card slim"><p className="nt"><Icon name="chat-round-line" />Asked {who(r.to, false)}: {named(r.text)}</p><p>{r.late ? "No answer yet, and it is late." : "Not confirmed yet."}</p><div className="btnrow">{r.late ? <Do op="request.withdraw" args={{ request: r.id, again: true }}>Ask again</Do> : null}<Do op="request.withdraw" args={{ request: r.id }} kind={r.late ? "ghost" : ""}>Withdraw the request</Do></div></div>)}
+      {d.requests.filter((r) => r.state === "cannot" && now - r.at < 3 * 86_400_000).slice(0, 1).map((r) => <div key={r.id} className="note-card slim"><p className="nt"><Icon name="danger-triangle" />{who(r.to)} cannot do this: {named(r.text)}</p><p>{r.answer}</p></div>)}
     </>
   );
+}
+
+/** Where earlier work stands, for the person who carries on by hand. An agent is told the same. */
+function PickUp({ d }: { d: Shown }) {
+  const { viewer } = useApp(), i = d.item, from = i.earlier?.branch ?? i.branch, changed = d.files.filter((f) => f.editedAt && f.state === "holding");
+  const open = d.prs.filter((p) => p.state === "open"), begun = i.earlier || changed.length || open.length || (i.progress && i.progress.by.split("/")[0] !== viewer);
+  if (!begun) return null;
+  return <div className="note-card"><p className="nt"><Icon name="git-branch" />Continue from what exists</p><dl className="facts pick">
+    <Fact name="Start from">{from ? <span>The last commit on <span className="mono">{from}</span>, not main</span> : "No branch was reported. Look for one before starting again."}</Fact>
+    {i.branch && i.branch !== from ? <Fact name="Work on"><span className="mono">{i.branch}</span></Fact> : null}
+    {changed.length ? <Fact name="Changed"><span className="mono">{changed.map((f) => f.path).join(", ")}</span></Fact> : null}
+    {open.length ? <Fact name="Use">{open.map((p) => <a key={p.url} className="lnk" href={p.url} target="_blank" rel="noreferrer">{p.ref}</a>)}<span>instead of a new pull request</span></Fact> : null}
+  </dl></div>;
 }
 
 /** What to say to an agent, so nobody has to know a command. */
@@ -154,6 +167,8 @@ function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => vo
   if (closed) return null;
   const pick = (m: Mode) => () => { setMore(false); setMode(m); };
   const list: Array<[string, Mode]> = [["Change it", "edit"], ["Make it wait for…", "wait"], ["Split off a part", "split"], ["Fold into another", "merge"], ...(i.owner ? [["Mark it done", "done"] as [string, Mode]] : []), ...(!mine && i.owner ? [["Give it to someone", "give"] as [string, Mode]] : []), ["Drop it", "drop"]];
+  // Opens towards the room there is.
+  const above = !!box.current && innerHeight - box.current.getBoundingClientRect().bottom < 40 + 34 * list.length;
   return (
     <div className="acts">
       {!i.owner ? <><Do op="item.give" args={{ id: i.id, to: "me" }} kind="primary" undo={{ op: "item.release", args: { id: i.id } }}>Take it</Do><button className="btn" onClick={() => setMode("give")}>Give it to…</button></>
@@ -161,7 +176,7 @@ function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => vo
         : <>{i.presence === "silent" ? null : <button className="btn" onClick={() => setMode("takeover")}>Take over</button>}<button className="btn" onClick={() => setMode("join")}>Help</button></>}
       <button className="btn" onClick={() => setMode("ask")}>Ask</button>
       <div className="menubox" ref={box}><button className="btn icon" aria-label="More actions" aria-expanded={more} aria-haspopup="menu" onClick={() => setMore((m) => !m)}><Icon name="menu-dots" /></button>
-        {more ? <div className="menu" role="menu" onKeyDown={(e) => { if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")], n = all.indexOf(document.activeElement as HTMLButtonElement); all[(n + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus(); }}>{list.map(([name, m]) => <button key={name} role="menuitem" className={m === "drop" ? "warn" : ""} onClick={pick(m)}>{name}</button>)}</div> : null}
+        {more ? <div className={`menu${above ? " above" : ""}`} role="menu" onKeyDown={(e) => { if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")], n = all.indexOf(document.activeElement as HTMLButtonElement); all[(n + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus(); }}>{list.map(([name, m]) => <button key={name} role="menuitem" className={m === "drop" ? "warn" : ""} onClick={pick(m)}>{name}</button>)}</div> : null}
       </div>
     </div>
   );

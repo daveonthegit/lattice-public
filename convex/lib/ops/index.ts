@@ -30,7 +30,7 @@ const DECIDE: Op = write({
     const state = a.answer === "agree" ? ("agreed" as const) : ("refused" as const);
     await ctx.db.patch(row._id, { state, decidedBy: c.login, note: a.note, decidedAt: c.now });
     await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, text: `${c.login} ${state}: ${row.text}${a.note ? `. ${a.note}` : ""}` });
-    return { ok: true, state, say: result?.say ?? "Refused. Nothing changed." };
+    return { ok: true, state, say: result?.say ?? "Refused. Nothing changed.", ...(result?.undo ? { undo: result.undo } : {}) };
   },
 });
 

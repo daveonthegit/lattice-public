@@ -72,7 +72,7 @@ async function changeView(ctx: Db, c: Caller, k: Doc<"change_checks">) {
   const names = new Map(BUILTINS.map((b) => [b.id, b.name]));
   const old = !!pr && pr.headSha !== k.sha;
   return {
-    repo: k.repo, sha: k.sha, base: k.base, itemId: k.itemId, risk: k.risk, blocked: k.blocked, by: k.by, at: k.at, old, newest: pr?.headSha, pr: pr && { ref: `${pr.repo}#${pr.number}`, url: pr.url, state: pr.state },
+    repo: k.repo, sha: k.sha, base: k.base, itemId: k.itemId, risk: k.risk, blocked: k.blocked, by: k.by, at: k.at, old, newest: pr?.headSha, pr: pr && { ref: `${pr.repo}#${pr.number}`, url: pr.url, state: pr.state, title: pr.title },
     verified: run ? { state: run.conclusion === "success" ? "passed" : "failed", text: run.conclusion === "success" ? "GitHub ran this on the same revision and it passed." : `GitHub ran this on the same revision: ${run.conclusion}.` } : { state: "reported", text: "Reported from a developer’s machine. GitHub has not confirmed it on this revision." },
     needs: needsFor(k.risk).map((id) => {
       const row = k.rows.find((r) => r.id === id);
@@ -201,10 +201,10 @@ export const GUARDS: Op[] = [
     },
   }),
   write({
-    name: "guard.level", title: "Decide what a safeguard may do", person: true, typed: ["guard", "level"], args: { guard: GUARD, level: pick("How much it may do: observe counts only, advise tells the agent, fix changes the line, block fails the check, retired switches it off", [...LEVELS, "retired"]), why: opt(str("Reason", 200)) },
+    name: "guard.level", title: "Decide what a safeguard may do", person: true, typed: ["guard", "level"], args: { guard: GUARD, level: pick("How much it may do: observe counts only, advise tells the agent, fix changes the line, block fails the check, retired switches it off, proposed leaves it undecided again", [...LEVELS, "retired", "proposed"]), why: opt(str("Reason", 200)) },
     ask: async (ctx, c, a) => {
       const g = await findGuard(ctx, c, a.guard);
-      const what: Record<string, string> = { observe: "start counting, without interrupting anyone", advise: "advise agents", fix: "fix lines by itself", block: "block changes", retired: "be switched off" };
+      const what: Record<string, string> = { observe: "start counting, without interrupting anyone", advise: "advise agents", fix: "fix lines by itself", block: "block changes", retired: "be switched off", proposed: "wait for a decision again" };
       return g && { text: `Should “${g.title}” ${what[a.level]}?`, why: a.why ?? g.rootCause, link: `/safeguards/${g.guardId}` };
     },
     run: async (ctx, c, a) => {
@@ -214,14 +214,15 @@ export const GUARDS: Op[] = [
       if (no) return fail(403, "not_allowed", no);
       const level = a.level as GuardLevel;
       if (g.level === level) return { ok: true, id: g.guardId, level, say: `It already ${LEVEL_NAME[level].toLowerCase()}.` };
-      const missing = missingFor(g, level, await hitsOf(ctx, c, g.guardId));
+      const hits = await hitsOf(ctx, c, g.guardId), missing = missingFor(g, level, hits);
       if (missing.length) return fail(409, "not_proved", missing.join(" "), { missing });
-      await ctx.db.patch(g._id, { level, startedAt: g.startedAt ?? (level === "retired" ? undefined : c.now), history: [...g.history, { by: c.actor, text: `${LEVEL_NAME[g.level]} → ${LEVEL_NAME[level]}${a.why ? `: ${sanitizeOneLine(a.why, 200)}` : ""}`, at: c.now }].slice(-40) });
+      await ctx.db.patch(g._id, { level, startedAt: level === "proposed" ? undefined : g.startedAt ?? (level === "retired" ? undefined : c.now), history: [...g.history, { by: c.actor, text: `${LEVEL_NAME[g.level]} → ${LEVEL_NAME[level]}${a.why ? `: ${sanitizeOneLine(a.why, 200)}` : ""}`, at: c.now }].slice(-40) });
       await notify(ctx, c, g.proposedBy.split("/")[0], { kind: "guard", link: `/safeguards/${g.guardId}`, text: `${c.login}: “${g.title}” now ${LEVEL_NAME[level].toLowerCase()}.` });
       await record(ctx, c, "guard.level", { guardId: g.guardId, from: g.level, to: level });
       const profiles = await profilesOf(ctx, c);
       const required = g.repos.every((r) => profiles.find((p) => p.repo === r)?.required === true) ? true : g.repos.some((r) => profiles.find((p) => p.repo === r)?.required === false) ? false : undefined;
-      return { ok: true, id: g.guardId, level, say: `“${g.title}”: ${LEVEL_NAME[level].toLowerCase()} from now on. ${enforcement(level, required).text}` };
+      const back = missingFor({ ...g, level }, g.level, hits).length === 0;
+      return { ok: true, id: g.guardId, level, say: level === "proposed" ? `“${g.title}” waits for a decision again.` : `“${g.title}”: ${LEVEL_NAME[level].toLowerCase()} from now on. ${enforcement(level, required).text}`, ...(back ? { undo: { op: "guard.level", args: { guard: g.guardId, level: g.level } } } : {}) };
     },
   }),
   write({
@@ -251,22 +252,27 @@ export const GUARDS: Op[] = [
     },
   }),
   write({
-    name: "guard.decide", title: "Decide about an exception", person: true, typed: ["exception", "answer"], args: { exception: str("Exception id", 40), answer: pick("Decision", ["agree", "refuse"]) },
+    name: "guard.decide", title: "Decide about an exception", person: true, typed: ["exception", "answer"], args: { exception: str("Exception id", 40), answer: pick("Decision; reopen takes one back", ["agree", "refuse", "reopen"]) },
     ask: async (ctx, c, a) => {
       const e = await ctx.db.query("guard_exceptions").withIndex("by_exceptionId", (q) => q.eq("tenant", c.tenant).eq("exceptionId", a.exception)).first(), g = e && (await findGuard(ctx, c, e.guardId));
-      return g ? { text: `Should ${e!.path} be ${a.answer === "agree" ? "excepted from" : "refused an exception to"} “${g.title}”?`, why: e!.why, link: `/safeguards/${g.guardId}` } : null;
+      return g ? { text: a.answer === "reopen" ? `Should the exception for ${e!.path} be decided again?` : `Should ${e!.path} be ${a.answer === "agree" ? "excepted from" : "refused an exception to"} “${g.title}”?`, why: e!.why, link: `/safeguards/${g.guardId}` } : null;
     },
     run: async (ctx, c, a) => {
       const e = await ctx.db.query("guard_exceptions").withIndex("by_exceptionId", (q) => q.eq("tenant", c.tenant).eq("exceptionId", a.exception)).first();
       if (!e) return fail(404, "not_found", "There is no such exception.");
       const no = await mayDecide(ctx, c, [e.repo]);
       if (no) return fail(403, "not_allowed", no);
+      if (a.answer === "reopen") {
+        await ctx.db.patch(e._id, { state: "asked", decidedBy: undefined, decidedAt: undefined });
+        if (e.state !== "asked") await record(ctx, c, "guard.decide", { guardId: e.guardId, path: e.path, state: "asked" });
+        return { ok: true, state: "asked", say: "Not decided again. The safeguard applies until it is." };
+      }
       if (e.state !== "asked") return { ok: true, state: e.state, say: "Already decided." };
       const state = a.answer === "agree" ? ("agreed" as const) : ("refused" as const);
       await ctx.db.patch(e._id, { state, decidedBy: c.login, decidedAt: c.now });
       await notify(ctx, c, e.by.split("/")[0], { kind: "exception", link: `/safeguards/${e.guardId}`, text: `${c.login} ${state} to the exception for ${e.path}.` });
       await record(ctx, c, "guard.decide", { guardId: e.guardId, path: e.path, state });
-      return { ok: true, state, say: state === "agreed" ? `Agreed until ${new Date(e.until).toISOString().slice(0, 10)}. It ends by itself.` : "Refused. The safeguard still applies." };
+      return { ok: true, state, say: state === "agreed" ? `Agreed until ${new Date(e.until).toISOString().slice(0, 10)}. It ends by itself.` : "Refused. The safeguard still applies.", undo: { op: "guard.decide", args: { exception: e.exceptionId, answer: "reopen" } } };
     },
   }),
   read({
@@ -363,7 +369,7 @@ export const GUARDS: Op[] = [
         : a.sha && a.repo ? await ctx.db.query("change_checks").withIndex("by_sha", (q) => q.eq("tenant", c.tenant).eq("repo", normalizeRepo(a.repo)).eq("sha", a.sha)).collect()
           : await ctx.db.query("change_checks").withIndex("by_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(30);
       const mine = found.filter((k) => !shut.has(k.repo)).sort((x, y) => y.at - x.at).slice(0, 20);
-      return { ok: true, changes: await Promise.all(mine.map(async (k) => ({ ...(await changeView(ctx, c, k)), title: k.itemId && (await getItem(ctx, c.tenant, k.itemId))?.title }))) };
+      return { ok: true, changes: await Promise.all(mine.map(async (k) => { const view = await changeView(ctx, c, k); return { ...view, title: (k.itemId && (await getItem(ctx, c.tenant, k.itemId))?.title) || view.pr?.title }; })) };
     },
   }),
   write({

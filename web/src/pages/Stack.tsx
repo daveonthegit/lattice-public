@@ -7,7 +7,7 @@ import { useApp, useWho } from "../ctx";
 import { age } from "../format";
 import { useAct, useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
-import { Assignment } from "./Assignment";
+import { Assignment, useAlone } from "./Assignment";
 import { ForYou } from "./ForYou";
 
 type Filter = "all" | "mine" | "person" | "free";
@@ -15,7 +15,7 @@ interface Stack { at: number; items: ItemView[]; counts: Record<Filter, number>;
 const FILTERS: Array<[Filter, string]> = [["all", "All"], ["mine", "Yours"], ["person", "Needs a person"], ["free", "Free"]];
 
 export function StackPage() {
-  const { id } = useParams(), { viewer, openNew } = useApp(), nav = useNavigate();
+  const { id } = useParams(), { viewer, openNew } = useApp(), nav = useNavigate(), narrow = useAlone();
   const [params, setParams] = useSearchParams(), filter = (FILTERS.find(([k]) => k === params.get("show"))?.[0] ?? "all") as Filter;
   const data = useRead<Stack>("stack.list"), stack = useSteady(data);
   useTitle(id ? undefined : "Now");
@@ -34,8 +34,8 @@ export function StackPage() {
   return (
     <main className={`two${id ? " has-open" : ""}`}>
       <div className="listside">
-        <div className="phone-you"><ForYou compact /></div>
-        <div className="lhead"><h1>Active work</h1>
+        {narrow ? <div className="phone-you"><ForYou compact /></div> : null}
+        <div className="lhead" id="work"><h1>Active work</h1>
           {empty ? null : <div className="filters" role="group" aria-label="Show">
             {FILTERS.map(([k, name]) => <button key={k} aria-pressed={filter === k} onClick={() => setParams((p) => { if (k === "all") p.delete("show"); else p.set("show", k); return p; }, { replace: true })}>{name}<span>{stack?.ok ? stack.counts[k] : ""}</span></button>)}
           </div>}
@@ -49,7 +49,7 @@ export function StackPage() {
         {stack?.ok ? <p className="lfoot">{stack.lastHeardAt ? `Last report ${ago(stack.lastHeardAt, stack.at)}. ` : ""}Lattice knows what agents and GitHub report. No report does not mean nothing is happening. <Link className="lnk" to="/activity">Activity</Link></p> : null}
       </div>
       <aside className="panelside" aria-label={id ? "Assignment" : "For you"}>
-        {id ? <Assignment key={id} id={id} onClose={close} total={stack?.ok ? stack.counts.all : 0} items={stack?.ok ? stack.items : []} /> : <ForYou />}
+        {id ? <Assignment key={id} id={id} onClose={close} total={stack?.ok ? stack.counts.all : 0} items={stack?.ok ? stack.items : []} /> : narrow ? null : <ForYou />}
       </aside>
     </main>
   );
@@ -59,8 +59,8 @@ function FirstRun() {
   const { openNew } = useApp();
   return (
     <Empty title="Nothing on the list yet">
-      <p>Add the first thing the team should finish. Any agent can then take it, and everyone sees how it goes.</p>
-      <div className="btnrow"><button className="btn primary" onClick={() => openNew?.()}>Add an assignment</button><Link className="btn" to="/start">First steps</Link></div>
+      <p>First steps connects a repository and your agent, and ends with a finished assignment. You can also add work right away.</p>
+      <div className="btnrow"><Link className="btn primary" to="/start">First steps</Link><button className="btn" onClick={() => openNew?.()}>Add an assignment</button></div>
     </Empty>
   );
 }

@@ -661,6 +661,8 @@ check "know show opens a page of a connected repository" "$(jqlast '.path=="/api
 reset; touch "$MOCK/flaky"
 "$LATTICE" item move w7k2p 2 >/dev/null
 check "a retry repeats the same key" "$([ "$(reqs | jq -r 'select(.path=="/api/act")|.body.key' | wc -l | tr -d " ")" = 2 ] && [ "$(reqs | jq -r 'select(.path=="/api/act")|.body.key' | sort -u | wc -l | tr -d " ")" = 1 ] && echo 0 || echo 1)" "$(reqs)"
+out="$("$LATTICE" ops)"; check "ops is grouped, with plain names" "$([[ "$out" == *"# Assignments"*"lattice item"*"# Questions"*"lattice ask"* ]] && [ "$(grep -c '^# ' <<<"$out")" = "$(grep '^    lattice' <<<"$out" | awk '{print $2}' | sort -u | wc -l | tr -d ' ')" ] && echo 0 || echo 1)" "$out"
+out="$("$LATTICE" ops answer)"; check "a short list also explains each value" "$([[ "$out" == *"answer: yes, no, or your own words"* ]] && echo 0 || echo 1)" "$out"
 check "ops marks what a person decides" "$([[ "$("$LATTICE" ops guard)" == *"(a person decides)"* ]] && echo 0 || echo 1)"
 reset; echo '{"ok":true,"news":[{"text":"app.ts is free.","itemId":"w1"}],"requests":[{"id":"r1","text":"Stop and push.","itemId":"w2"}]}' >"$MOCK/hear.json"
 out="$(echo '{}' | "$LATTICE" hook prompt)"

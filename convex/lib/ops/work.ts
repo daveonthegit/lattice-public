@@ -281,7 +281,7 @@ export const WORK: Op[] = [
       const r = await createItemCore(ctx, { ...c, projectId: a.project, title: a.title, description: a.brief, repo: a.repo, labels: a.areas, dependsOn: a.after, milestoneId: a.milestone, state: "ready", size: a.size });
       if (!r.ok) return core(r, r.error === "project_not_found" ? `There is no project ${a.project}.` : r.error === "dependency_not_found" ? "One of the assignments it should wait for does not exist." : `It could not be added (${r.error.replace(/_/g, " ")}).`);
       const item = (await getItem(ctx, c.tenant, r.item.itemId))!;
-      const close = closeTo(item, stack);
+      const shut = await shutRepos(ctx, c), close = closeTo(item, stack.filter((i) => !i.repo || !shut.has(i.repo)));
       await ctx.db.patch(item._id, {
         ...(a.next ? { nextStep: sanitizeOneLine(a.next, 160) } : {}),
         ...(a.owner ? { ownerLogin: normalizeLogin(a.owner) } : {}),

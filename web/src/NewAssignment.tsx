@@ -15,23 +15,29 @@ export function NewAssignment({ defaults, onClose, repos }: { defaults: NewDefau
   const act = useAct(), nav = useNavigate(), who = useWho(), { viewer } = useApp(), [busy, run] = useBusy();
   const projects = useRead<{ projects: Array<{ id: string; name: string; status: string; repos?: string[] }> }>("project.list"), stack = useRead<{ items: ItemView[] }>("stack.list");
   const [v, setV] = useState({ title: defaults.title ?? "", project: defaults.project ?? "", size: "M", repo: defaults.repo ?? "", brief: "", after: "", mine: false, newProject: "" });
-  const [err, setErr] = useState<string | null>(null);
-  const set = (x: Partial<typeof v>) => { setV((o) => ({ ...o, ...x })); setErr(null); };
-  const open = (projects?.ok ? projects.projects : []).filter((p) => p.status === "active" || p.id === defaults.project), project = v.project || (open.length === 1 ? open[0]!.id : "");
+  const [err, setErr] = useState<string | null>(null), [at, setAt] = useState("");
+  const set = (x: Partial<typeof v>) => { setV((o) => ({ ...o, ...x })); setErr(null); setAt(""); };
+  // Said under the field it is about, and the field gets the focus.
+  const miss = (field: string, say: string) => { setErr(say); setAt(field); document.getElementById(field)?.focus(); };
+  const says = (field: string) => (at === field && err ? <p className="errline" id="n-err" role="alert">{err}</p> : null), told = (field: string) => (at === field ? { "aria-invalid": true, "aria-describedby": "n-err" } : {});
+  const open = (projects?.ok ? projects.projects : []).filter((p) => p.status === "active" || p.id === defaults.project), own = v.project || (open.length === 1 ? open[0]!.id : "");
   const none = !!projects?.ok && !open.length;
   const items = stack?.ok ? stack.items : [];
   const like = useMemo(() => (v.title.trim().length < 6 ? [] : items.filter((i) => closeness({ title: v.title, repo: v.repo || undefined, labels: [] }, { title: i.title, repo: i.repo, labels: i.areas }) >= CLOSE).slice(0, 2)), [v.title, v.repo, items]);
+  // Similar work is most likely in the same project; choosing another one always wins.
+  const near = own ? undefined : like.find((i) => open.some((p) => p.id === i.projectId)), project = own || near?.projectId || "";
+  const known = [...new Set([...(open.find((p) => p.id === project)?.repos ?? []), ...repos, ...(defaults.repo ? [defaults.repo] : [])])];
   const submit = () => run(async () => {
-    if (!v.title.trim()) { setErr("Say what should exist when it is done."); document.getElementById("n-title")?.focus(); return; }
+    if (!v.title.trim()) { miss("n-title", "Say what should exist when it is done."); return; }
     let into = project;
     if (none) {
       const name = v.newProject.trim();
-      if (!name) { setErr("Name the project it belongs to."); document.getElementById("n-project")?.focus(); return; }
+      if (!name) { miss("n-project", "Name the project it belongs to."); return; }
       into = projectId(name);
       const p = await act("project.add", { id: into, name }, { quiet: true });
       if (!p.ok) { setErr(p.say ?? "The project could not be started."); return; }
     }
-    if (!into) { setErr("Choose a project."); document.getElementById("n-project")?.focus(); return; }
+    if (!into) { miss("n-project", "Choose a project."); return; }
     const r = await act("item.add", { title: v.title.trim(), project: into, size: v.size, repo: v.repo.trim(), brief: v.brief.trim(), after: v.after ? [v.after] : undefined, milestone: project === defaults.project ? defaults.milestone : undefined, owner: v.mine ? viewer : undefined });
     if (!r.ok) { setErr(r.say ?? "It could not be added."); return; }
     onClose();
@@ -40,19 +46,19 @@ export function NewAssignment({ defaults, onClose, repos }: { defaults: NewDefau
   return (
     <form className="modal newitem" onSubmit={(e) => { e.preventDefault(); void submit(); }} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.repeat && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}>
       <h2>New assignment</h2>
-      <div className="fline"><label htmlFor="n-title">What should exist when it is done</label><input id="n-title" className="field" data-initial maxLength={160} autoComplete="off" value={v.title} onChange={(e) => set({ title: e.target.value })} /></div>
+      <div className="fline"><label htmlFor="n-title">What should exist when it is done</label><input id="n-title" className="field" data-initial maxLength={160} autoComplete="off" value={v.title} onChange={(e) => set({ title: e.target.value })} {...told("n-title")} />{says("n-title")}</div>
       {like.length ? <div className="alike" role="status"><p>This looks like work already on the list. Open it to help, or add yours if it is different.</p>{like.map((i) => <button key={i.id} type="button" onClick={() => { onClose(); nav(`/a/${i.id}`); }}><b>#{i.n} {i.title}</b><span>{i.owner ? who(i.owner) : "Free"}</span></button>)}</div> : null}
       <div className="fpair">
-        <div className="fline"><label htmlFor="n-project">{none ? "First project" : "Project"}</label>{none ? <input id="n-project" className="field" maxLength={120} autoComplete="off" value={v.newProject} onChange={(e) => set({ newProject: e.target.value })} /> : <select id="n-project" className="field" value={project} onChange={(e) => set({ project: e.target.value })}><option value="">Choose a project</option>{open.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}</div>
+        <div className="fline"><label htmlFor="n-project">{none ? "First project" : "Project"}</label>{none ? <input id="n-project" className="field" maxLength={120} autoComplete="off" value={v.newProject} onChange={(e) => set({ newProject: e.target.value })} {...told("n-project")} /> : <select id="n-project" className="field" value={project} onChange={(e) => set({ project: e.target.value })} {...told("n-project")}><option value="">Choose a project</option>{open.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}{says("n-project")}{near && at !== "n-project" ? <p className="hint">Same as #{near.n}</p> : null}</div>
         <div className="fline"><span className="flabel" id="n-size">Size</span><div className="sizepick" role="group" aria-labelledby="n-size">{([["S", "Hours"], ["M", "A day or two"], ["L", "Longer"]] as const).map(([s, name]) => <button key={s} type="button" aria-pressed={v.size === s} aria-label={name} title={name} onClick={() => set({ size: s })}>{s}</button>)}</div></div>
       </div>
       <details className="fold"><summary>More: repository, details, what comes first</summary><div className="fold-in form">
-        <div className="fline"><label htmlFor="n-repo">Repository</label><input id="n-repo" className="field" list="n-repos" autoComplete="off" value={v.repo} onChange={(e) => set({ repo: e.target.value })} /><datalist id="n-repos">{[...new Set([...(open.find((p) => p.id === project)?.repos ?? []), ...repos])].map((r) => <option key={r} value={r} />)}</datalist></div>
+        <div className="fline"><label htmlFor="n-repo">Repository</label>{known.length ? <select id="n-repo" className="field" value={v.repo} onChange={(e) => set({ repo: e.target.value })}><option value="">None, or not known yet</option>{known.map((r) => <option key={r} value={r}>{r}</option>)}</select> : <input id="n-repo" className="field" autoComplete="off" value={v.repo} onChange={(e) => set({ repo: e.target.value })} />}</div>
         <div className="fline"><label htmlFor="n-brief">What done looks like</label><textarea id="n-brief" className="field" rows={3} maxLength={4000} value={v.brief} onChange={(e) => set({ brief: e.target.value })} /></div>
         <div className="fline"><label htmlFor="n-after">Starts after</label><select id="n-after" className="field" value={v.after} onChange={(e) => set({ after: e.target.value })}><option value="">It can start now</option>{items.map((i) => <option key={i.id} value={i.id}>#{i.n} {i.title}</option>)}</select></div>
         <label className="check"><input type="checkbox" checked={v.mine} onChange={(e) => set({ mine: e.target.checked })} />I am responsible for it</label>
       </div></details>
-      {err ? <p className="errline" role="alert">{err}</p> : <p className="hint">{none ? "A project gives assignments a goal and an order. You can change it later. " : ""}It goes to the end of the list. {v.mine ? "Your agent takes it when it is free." : "Any agent can take it."}</p>}
+      {err && !at ? <p className="errline" role="alert">{err}</p> : <p className="hint">{none ? "A project gives assignments a goal and an order. You can change it later. " : ""}It goes to the end of the list. {v.mine ? "Your agent takes it when it is free." : "Any agent can take it."}</p>}
       <div className="btnrow"><button className="btn primary" aria-disabled={busy}>Add it<Kbd k="⌘↵" /></button><button type="button" className="btn ghost" onClick={onClose}>Cancel<kbd>Esc</kbd></button></div>
     </form>
   );

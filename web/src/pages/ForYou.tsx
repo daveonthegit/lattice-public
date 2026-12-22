@@ -26,9 +26,10 @@ export function ForYou({ compact }: { compact?: boolean }) {
   const mine = inbox.approvals.filter((a) => a.mine), n = inbox.asks.length + inbox.requests.length + inbox.offers.length + mine.length + inbox.exceptions.length;
   const steps = start?.ok && !start.hidden && !start.complete ? (start.steps as Array<{ title: string; done: boolean }>) : null;
   const todo = steps?.find((s) => !s.done);
+  const start1 = todo ? <Link className="startline" to="/start"><span className="ring" style={{ ["--p" as string]: `${(100 * steps!.filter((s) => s.done).length) / steps!.length}%` }} /><span><b>First steps</b><span className="quiet">{compact ? `${steps!.filter((s) => s.done).length}/${steps!.length}` : `Next: ${todo.title.toLowerCase()}`}</span></span><Icon name="alt-arrow-right" size="sm" /></Link> : null;
   return (
     <div className={`you${compact ? " compact" : ""}`}>
-      <div className="yhead"><h2>For you{n ? <span className="n">{n}</span> : null}</h2><Link className="quiet lnk0" to="/asks?new=1">Ask a teammate</Link></div>
+      <div className="yhead"><h2>For you{n ? <span className="n">{n}</span> : null}</h2><span className="ylinks">{compact ? <a className="quiet lnk0" href="#work">Active work<Icon name="alt-arrow-down" size="sm" /></a> : null}<Link className="quiet lnk0" to="/asks?new=1">{compact ? "Ask" : "Ask a teammate"}</Link></span></div>
       {n === 0 ? <p className="calm"><Icon name="check-circle" size="sm" />Nothing waits for you.</p> : null}
       <Cards one={!!compact} cards={[
         ...inbox.offers.map((o) => [o.id, o.title, <Offer key={o.id} o={o} now={inbox.at} />] as const),
@@ -37,9 +38,7 @@ export function ForYou({ compact }: { compact?: boolean }) {
         ...mine.map((a) => [a.id, a.text, <Decide key={a.id} a={a} now={inbox.at} />] as const),
         ...inbox.exceptions.map((e) => [e.id, `Let ${e.path} break “${e.title}”?`, <Exception key={e.id} e={e} />] as const),
       ]} />
-      {todo ? <Link className="startline" to="/start"><span className="ring" style={{ ["--p" as string]: `${(100 * steps!.filter((s) => s.done).length) / steps!.length}%` }} /><span><b>First steps</b><span className="quiet">Next: {todo.title.toLowerCase()}</span></span><Icon name="alt-arrow-right" size="sm" /></Link> : null}
-      <Branches />
-      <News inbox={inbox} compact={compact} />
+      {compact ? <><div className="pair">{start1}<News inbox={inbox} compact /></div><Branches /></> : <>{start1}<Branches /><News inbox={inbox} /></>}
     </div>
   );
 }
@@ -94,12 +93,12 @@ const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => (
 );
 export const Decide = ({ a, now }: { a: Inbox["approvals"][number]; now: number }) => (
   <article className="ycard"><Head by={a.byActor} verb="asks you to decide" at={a.at} now={now} /><p className="ctext">{a.text}</p>{a.why ? <p className="cwhy">{a.why}</p> : null}
-    <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">Agree</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="btn ghost" to={a.link}>See the details</Link> : null}</div></article>
+    <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">Agree</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div></article>
 );
 const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {
   const who = useWho();
   return <article className="ycard"><div className="chead"><Face login={e.by.split("/")[0]} /><span><b>{who(e.by)}</b> asks for an exception</span></div><p className="ctext">Let <span className="mono">{e.path.split("/").pop()}</span> break “{e.title}”?</p><p className="cwhy">{e.why}</p>
-    <div className="btnrow"><Do op="guard.decide" args={{ exception: e.id, answer: "agree" }} kind="primary">Allow for {Math.max(1, Math.round((e.until - Date.now()) / 86_400_000))} days</Do><Do op="guard.decide" args={{ exception: e.id, answer: "refuse" }}>Refuse</Do><Link className="btn ghost" to={`/safeguards/${e.guard}`}>See the safeguard</Link></div></article>;
+    <div className="btnrow"><Do op="guard.decide" args={{ exception: e.id, answer: "agree" }} kind="primary">Allow for {Math.max(1, Math.round((e.until - Date.now()) / 86_400_000))} days</Do><Do op="guard.decide" args={{ exception: e.id, answer: "refuse" }}>Refuse</Do><Link className="cabout" to={`/safeguards/${e.guard}`}>See the safeguard<Icon name="alt-arrow-right" size="sm" /></Link></div></article>;
 };
 
 /** A branch of yours nobody announced: which assignment is it? */

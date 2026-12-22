@@ -31,6 +31,35 @@ async function proposed(h: Awaited<ReturnType<typeof setup>>, more = {}) {
 const report = (h: Hand, more = {}) => h.act("change.report", { repo: REPO, sha: sha("b"), base: sha("a"), risk: "normal", rows: [{ id: "tests_kept", state: "ok", text: "Kept" }], ...more });
 const signal = (t: T, over = {}) => t.run((ctx) => ctx.db.insert("pull_requests", { tenant: "acme", repo: REPO, number: 5, url: "https://github.com/example-org/reader-app/pull/5", title: "Dates", author: "alex-demo", branch: "work", headSha: sha("b"), state: "open", checks: [], reviews: [], openedAt: 1, updatedAt: Date.now(), ...over } as any));
 
+describe("a person's second thoughts", () => {
+  it("takes back a safeguard's new level, also one an agent asked for", async () => {
+    const h = await setup(), id = await proposed(h), level = async () => (await h.alex.read("guard.show", { guard: id })).guard;
+    await h.alexAgent.act("guard.level", { guard: id, level: "observe" });
+    const [ask] = (await h.alex.read("approval.list")).approvals, agreed = await h.alex.act("approval.decide", { approval: ask.id, answer: "agree" });
+    expect((await level()).level).toBe("observe");
+    expect(await h.jordan.act(agreed.undo.op, agreed.undo.args)).toMatchObject({ ok: false, error: "not_allowed" });
+    expect(await h.alex.act(agreed.undo.op, agreed.undo.args)).toMatchObject({ ok: true });
+    const back = await level(); expect(back.level).toBe("proposed"); expect(back.startedAt).toBeUndefined();
+  });
+
+  it("offers no way back that would skip the proof", async () => {
+    const h = await setup(), id = await proposed(h);
+    await h.alexAgent.act("guard.trial", { guard: id, ...TRIAL });
+    for (const level of ["observe", "advise"]) await h.alex.act("guard.level", { guard: id, level });
+    const off = await h.alex.act("guard.level", { guard: id, level: "retired", why: "Not needed" });
+    expect(off.ok).toBe(true); expect(off.undo).toBeUndefined();
+  });
+
+  it("opens a decided exception again", async () => {
+    const h = await setup(), id = await proposed(h);
+    const e = await h.jordanAgent.act("guard.except", { guard: id, repo: REPO, path: "src/log.ts", why: "Only a log" });
+    const yes = await h.alex.act("guard.decide", { exception: e.id, answer: "agree" });
+    await h.alex.act(yes.undo.op, yes.undo.args);
+    expect((await h.alex.read("guard.show", { guard: id })).exceptions).toMatchObject([{ id: e.id, state: "asked" }]);
+    expect(await h.jordan.act("guard.decide", { exception: e.id, answer: "reopen" })).toMatchObject({ ok: false, error: "not_allowed" });
+  });
+});
+
 describe("from corrections to a safeguard", () => {
   it("needs the same mistake on two separate changes", async () => {
     const { alexAgent, jordanAgent } = await setup();

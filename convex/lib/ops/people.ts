@@ -11,7 +11,7 @@ import { normalizeLogin, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
 import { openPage } from "../access";
 import { fail, list, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
-import { findItem, maySee } from "./work";
+import { findItem, maySee, storyOf } from "./work";
 import { looseBranches } from "./team";
 import { shutRepos } from "./views";
 
@@ -119,10 +119,24 @@ export const PEOPLE: Op[] = [
   }),
   write({
     name: "ask.answer", title: "Answer a question", core: true, typed: ["ask", "answer", "text"],
-    args: { ask: str("Question id", 40), answer: pick("Your answer", ["yes", "no", "counter", "done", "withdraw"]), text: opt(str("More detail, or your other suggestion. For a question that yes or no cannot answer: done, and the answer here", 280)) },
+    args: { ask: str("Question id", 40), answer: str("yes, no, or the answer in your own words. Also: counter to suggest something else, withdraw to take back your question, reopen to take back your answer", 280), text: opt(str("More detail, or your other suggestion", 280)) },
     run: async (ctx, c, a) => {
       const ask = await findAsk(ctx, c, a.ask);
       if (!ask) return fail(404, "not_found", `There is no question ${a.ask}.`);
+      const word = a.answer.trim().toLowerCase().replace(/[.!]$/, "");
+      if (word === "reopen") {
+        const mine = ask.repliedBy && normalizeLogin(ask.repliedBy.split("/")[0]!) === c.login && ask.fromLogin !== c.login;
+        if (ask.state === "open") return { ok: true, id: ask.askId, state: "open", say: "It is open." };
+        if (!mine || ask.state === "withdrawn") return fail(403, "not_your_answer", "Only the person who answered can take the answer back.");
+        await ctx.db.patch(ask._id, { state: "open", repliedBy: undefined, replyText: undefined, counterText: undefined, updatedAt: c.now });
+        await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: "reopened" } });
+        await notify(ctx, c, ask.fromLogin, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, text: `${c.login} took back the answer to “${ask.text}”` });
+        return { ok: true, id: ask.askId, state: "open", say: `Taken back. ${ask.fromLogin} was told.` };
+      }
+      // Anything that is not one of the five words is the answer itself.
+      if (["yes", "no", "counter", "done", "withdraw"].includes(word)) a = { ...a, answer: word };
+      else if (askCan(ask, c.login) === "settle") return fail(400, "yes_or_no", "They suggested something else. Say yes or no to it.");
+      else a = { ...a, answer: "done", text: [a.answer.trim(), a.text?.trim()].filter(Boolean).join(" ") };
       const state = a.answer === "withdraw" ? "withdrawn" : a.answer;
       if (ask.state === state && ask.repliedBy && normalizeLogin(ask.repliedBy.split("/")[0]!) === c.login) return { ok: true, id: ask.askId, state, say: "Already answered that way." };
       const can = askCan(ask, c.login);
@@ -135,7 +149,7 @@ export const PEOPLE: Op[] = [
       await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: state, text } });
       const other = can === "settle" ? (ask.repliedBy ?? "").split("/")[0] : ask.fromLogin;
       if (state !== "withdrawn") await notify(ctx, c, other, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, needsYou: state === "counter", text: `${c.login}: ${state === "done" && text ? text : ({ yes: "Yes", no: "No", counter: "Suggests", done: "Done" } as Record<string, string>)[state] + (text ? `, ${text}` : "")} — “${ask.text}”` });
-      return { ok: true, id: ask.askId, state, say: state === "withdrawn" ? "Withdrawn." : `Answered. ${other} was told.` };
+      return { ok: true, id: ask.askId, state, say: state === "withdrawn" ? "Withdrawn." : `Answered. ${other} was told.`, ...(can === "answer" ? { undo: { op: "ask.answer", args: { ask: ask.askId, answer: "reopen" } } } : {}) };
     },
   }),
   read({
@@ -149,11 +163,15 @@ export const PEOPLE: Op[] = [
     name: "auto.list", title: "See what happens by itself", args: {},
     run: async (ctx, c) => {
       const rows = await ctx.db.query("automations").withIndex("by_key", (q) => q.eq("tenant", c.tenant)).collect();
-      const recent = (await ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(400)).filter((e) => e.actor === "lattice/auto").slice(0, 20);
+      const recent = (await ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(400)).filter((e) => e.actor === "lattice/auto");
+      const can = await maySee(ctx, c), title = new Map((await tenantItems(ctx, c.tenant)).map((i) => [i.itemId, i.title]));
       return {
         ok: true,
         automations: (Object.keys(AUTOMATIONS) as AutomationKey[]).map((key) => { const row = rows.find((r) => r.key === key); const [name, on, off] = AUTOMATIONS[key]; return { key, name, does: on, otherwise: off, on: row?.on ?? true, by: row?.by, at: row?.at }; }),
-        recent: recent.map((e) => ({ at: e.at, ...(JSON.parse(e.payloadJson) as object) })),
+        recent: recent.flatMap((e) => {
+          const p = JSON.parse(e.payloadJson) as Record<string, any>, text = storyOf(e.type, p);
+          return text && p.itemId && can(p.itemId) && title.has(p.itemId) ? [{ at: e.at, text, item: { id: p.itemId as string, title: title.get(p.itemId)! } }] : [];
+        }).slice(0, 20),
       };
     },
   }),

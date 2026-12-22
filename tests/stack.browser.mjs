@@ -150,6 +150,29 @@ try {
       assert.equal((await read("item.show", { id: seed.ids.flash })).item.earlier.actor, "sam-demo/gemini");
     });
 
+    await check("whoever takes over by hand sees what to start from, and the message covers nothing", size, (ids) => `/a/${ids.flash}`, async ({ page }) => {
+      await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click();
+      const card = page.locator(".note-card", { hasText: "Continue from what exists" }); await card.waitFor();
+      assert.match(await card.innerText(), /last commit on\s+work\/flash, not main/); assert.match(await card.innerText(), /src\/paywall\/gate\.ts/);
+      const box = async (sel) => page.locator(sel).first().boundingBox(), toast = await box(".toast"), keep = await box(size === "phone" ? ".backbtn" : ".barcta");
+      assert.ok(toast.y >= keep.y + keep.height || toast.y + toast.height <= keep.y, "the message is not over the way back");
+      assert.ok(toast.x >= 0 && toast.x + toast.width <= page.viewportSize().width, "the message fits");
+    });
+    await check("an unfinished form says what is missing at the field, and suggests the project of similar work", size, "/", async ({ page }) => {
+      await page.locator(".barcta").click(); await page.locator("#n-title").fill("Something nobody has planned"); await button(page, "Add it", false).click();
+      await page.locator(".fline", { has: page.locator("#n-project") }).getByRole("alert").waitFor();
+      assert.equal(await page.evaluate(() => document.activeElement.id), "n-project");
+      await page.locator("#n-title").fill("Keep cover pictures on the phone too"); await page.getByText("Same as #").waitFor();
+      assert.equal(await page.locator("#n-project option:checked").innerText(), "Offline reader");
+    });
+    await check("a safeguard is decided at the top of its page, and the decision can be taken back", size, "/safeguards", async ({ page, read }) => {
+      await page.getByText("Pages never talk to the network").first().click(); const start = button(page, "Start counting"); await start.waitFor();
+      const b = await start.boundingBox(); assert.ok(b.y + b.height < page.viewportSize().height, "the decision is on the first screen");
+      const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
+      await start.click(); await until(async () => (await level()) === "observe", "it counts");
+      await page.getByRole("button", { name: "Undo" }).click(); await until(async () => (await level()) === "proposed", "it waits again");
+    });
+
     // ---- what needs this person ------------------------------------------------
 
     await check("a question is answered once and leaves the page", size, "/", async ({ page, read }) => {
@@ -160,6 +183,7 @@ try {
       await until(async () => (await read("inbox.list")).asks.length === 0, "the answer");
       await you.getByText("Should the paywall name the price").waitFor({ state: "detached" });
       assert.equal(await page.evaluate(() => window.__sent.filter((x) => x.op === "ask.answer").length), 1);
+      await page.getByRole("button", { name: "Undo" }).click(); await you.getByText("Should the paywall name the price").waitFor();
     });
     await check("a person decides what an agent asked, with its reason in view", size, "/", async ({ page, read }) => {
       const you = page.locator(size === "phone" ? ".phone-you" : ".panelside"), card = you.locator(".cwrap", { hasText: "start counting" }); await card.waitFor();

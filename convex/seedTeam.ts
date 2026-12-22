@@ -67,8 +67,8 @@ export const plant = internalMutation({
       const pr = (repo: string, number: number, title: string, author: string, itemId: string | undefined, over: object = {}) => ctx.db.insert("pull_requests", { tenant: TENANT, repo, number, url: `https://github.com/${TENANT}/${repo}/pull/${number}`, title, author, branch: `work/${number}`, headSha: hex(`${repo}${number}`), state: "open", itemId, reviews: [], checks: [], openedAt: t0 - 5 * HOUR, updatedAt: t0 - HOUR, ...over });
       const ran = (repo: string, n: number) => ({ checks: [{ name: "lattice-safeguards", sha: hex(`${repo}${n}`), conclusion: "success", at: t0 - HOUR }] });
       await pr("sync-service", 61, "Send articles in pages", JO, d.pages, ran("sync-service", 61));
-      for (const [n, ok] of [[48, true], [49, true], [50, false], [52, true], [53, true]] as const) {
-        await pr("reader-app", n, "Earlier change", n % 2 ? JO : ME, undefined, { state: "merged", mergedAt: t0 - (60 - n) * 2 * DAY, updatedAt: t0 - (60 - n) * 2 * DAY, ...ran("reader-app", n), reviews: [{ by: n % 2 ? ME : JO, sha: hex(`reader-app${n}`), state: ok ? "approved" : "changes_requested", at: t0 - 61 * HOUR }] });
+      for (const [n, ok, title] of [[48, true, "Show dates in the reader’s language"], [49, true, "Open the last article at once"], [50, false, "Remember the text size"], [52, true, "Make the list scroll smoothly"], [53, true, "Say when the phone is full"]] as const) {
+        await pr("reader-app", n, title, n % 2 ? JO : ME, undefined, { state: "merged", mergedAt: t0 - (60 - n) * 2 * DAY, updatedAt: t0 - (60 - n) * 2 * DAY, ...ran("reader-app", n), reviews: [{ by: n % 2 ? ME : JO, sha: hex(`reader-app${n}`), state: ok ? "approved" : "changes_requested", at: t0 - 61 * HOUR }] });
         await ctx.db.insert("change_checks", { tenant: TENANT, repo: "reader-app", sha: hex(`reader-app${n}`), base: hex("main"), risk: "normal", rows: [], reviews: [], blocked: false, by: `${ME}/claude`, at: t0 - (60 - n) * 2 * DAY });
       }
       await ctx.db.insert("gh_activity", { repo: "reader-app", branch: "fix/widget-time-zone", author: JO, firstSeenAt: t0 - 3 * HOUR, tenant: TENANT });

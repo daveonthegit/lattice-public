@@ -51,6 +51,8 @@ import {
   type ProjectVision,
   type WorkItemState,
 } from "./lib/projects";
+import { activeProjects, closeTo, openStack, tenantItems } from "./lib/coord";
+import { shutRepos } from "./lib/ops/views";
 import {
   normalizeLogin,
   normalizeRepo,
@@ -3520,7 +3522,16 @@ export const createItem = internalMutation({
     linkedAskIds: v.optional(v.array(v.string())),
     now: v.optional(v.number()),
   },
-  handler: async (ctx, args) => createItemCore(ctx, args),
+  handler: async (ctx, args) => {
+    const r = await createItemCore(ctx, args);
+    if (!r.ok || !r.created) return r;
+    // The same warning a person gets while typing: where it stands, and what it may repeat.
+    const shut = await shutRepos(ctx, args);
+    const stack = openStack(await tenantItems(ctx, args.tenant), await activeProjects(ctx, args.tenant)).filter((i) => !i.repo || !shut.has(i.repo));
+    const at = stack.findIndex((i) => i.itemId === r.item.itemId) + 1, item = stack[at - 1], id = r.item.itemId;
+    const similar = item ? closeTo(item, stack).map((x) => ({ id: x.item.itemId, title: x.item.title, owner: x.item.ownerLogin, n: stack.indexOf(x.item) + 1 })) : [], s = similar[0];
+    return { ...r, similar, message: `${id} created${at ? `, #${at} on the list` : ""}${s ? `\nIt looks like #${s.n} “${s.title}”${s.owner ? `, with ${s.owner}` : ""}.\n  same work:      lattice item merge ${id} ${s.id}\n  different work: lattice item distinct ${id} ${s.id}` : ""}` };
+  },
 });
 
 export const changeItem = internalMutation({

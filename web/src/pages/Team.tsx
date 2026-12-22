@@ -50,7 +50,7 @@ export function LoosePage() {
   const r = useSteady(useRead<{ branches: Branch[] }>("branch.list")), now = Date.now();
   useTitle("Unlinked branches");
   return (
-    <main className="wide mid">
+    <main className="wide">
       <div className="phead"><h1>Unlinked branches</h1><p>GitHub saw these pushes, but no assignment explains them. Link one, and its progress shows on the list.</p></div>
       {!r ? <Waiting rows={3} /> : !r.ok ? null : r.branches.length ? <BranchRows rows={r.branches} now={now} /> : <Empty title="Every branch is explained"><p>New ones appear here 15 minutes after their first push.</p></Empty>}
       <p className="lfoot">Hide takes a branch away for everyone until its next push. Work that was never pushed, or in a repository GitHub does not report, cannot appear here.</p>
@@ -62,13 +62,13 @@ interface Person { at: number; login: string; name: string; you: boolean; agents
 export function PersonPage() {
   const { login = "" } = useParams(), r = useSteady(useRead<Person>("people.show", { login })), who = useWho();
   useTitle(r?.ok ? who(r.login, false) : "Person");
-  if (!r) return <main className="wide mid"><Waiting /></main>;
+  if (!r) return <main className="wide"><Waiting /></main>;
   if (!r.ok) return <Missing r={r} what="person" />;
   const name = who(r.login, false);
   return (
-    <main className="wide mid">
+    <main className="wide">
       <div className="phead row-h"><div className="pface"><Face login={r.login} size="lg" /><div><h1>{name}{r.you ? <span className="quiet"> (you)</span> : null}</h1>
-        <p>{r.agents.length ? r.agents.map((a) => `${a.agent}, heard ${ago(a.seenAt, r.at)}`).join(" · ") : "No agent has reported yet"}</p></div></div>
+        <p>{r.agents.length ? r.agents.map((a) => `${a.agent}, last seen ${ago(a.seenAt, r.at)}`).join(" · ") : "No agent has reported yet"}</p></div></div>
         {r.you ? null : <Link className="btn" to={`/asks?new=1&to=${r.login}`}><Icon name="chat-round-line" size="sm" />Ask {name}</Link>}</div>
       <section className="vsec"><h2>Responsible for<span className="n">{r.items.length}</span></h2>{r.items.length ? <WorkRows items={r.items} now={r.at} people={false} /> : <p className="calm">Nothing right now.</p>}</section>
       {r.helping.length ? <section className="vsec"><h2>Helping with</h2><WorkRows items={r.helping} now={r.at} /></section> : null}
@@ -82,10 +82,10 @@ interface Repo { at: number; repo: string; items: ItemView[]; done: ItemView[]; 
 export function RepoPage() {
   const { repo = "" } = useParams(), { org } = useApp(), r = useSteady(useRead<Repo>("repo.show", { repo }));
   useTitle(repo);
-  if (!r) return <main className="wide mid"><Waiting /></main>;
+  if (!r) return <main className="wide"><Waiting /></main>;
   if (!r.ok) return <Missing r={r} what="repository" />;
   return (
-    <main className="wide mid">
+    <main className="wide">
       <div className="phead row-h"><div><h1 className="mono">{r.repo}</h1><p className="links">{r.projects.map((p) => <Link key={p.id} className="lnk" to={`/projects/${p.id}`}>{p.name}</Link>)}{r.pages ? <Link className="lnk" to="/knowledge/map">{count(r.pages, "page")}</Link> : null}<Link className="lnk" to={`/safeguards/repos/${r.repo}`}>Safeguards</Link></p></div>
         <div className="btnrow">{r.main ? <Link className="btn" to={pageUrl(r.main)}><Icon name="notebook" size="sm" />How it works</Link> : null}<a className="btn ghost" href={`https://github.com/${org}/${r.repo}`} target="_blank" rel="noreferrer">GitHub<Icon name="square-share-line" size="sm" /></a></div></div>
       <section className="vsec"><h2>Open work<span className="n">{r.items.length}</span></h2>{r.items.length ? <WorkRows items={r.items} now={r.at} /> : <p className="calm">Nothing is planned here.</p>}</section>
@@ -108,12 +108,12 @@ export function LogPage() {
     if (last && last.by === e.by && last.item.id === e.item.id) last.also.push(e.text); else g.rows.push({ ...e, also: [] });
   }
   return (
-    <main className="wide mid">
+    <main className="wide">
       <div className="phead row-h"><div><h1>Activity</h1><p>What people, agents and GitHub reported, newest first.</p></div>
         <div className="btnrow"><select className="field" aria-label="Whose" value={login} onChange={(e) => setParams(e.target.value ? { by: e.target.value } : {}, { replace: true })}><option value="">Everyone</option>{Object.keys(names).map((l) => <option key={l} value={l}>{who(l)}</option>)}</select>
           <div className="filters" role="group" aria-label="How far back">{[1, 7, 30].map((d) => <button key={d} aria-pressed={days === d} onClick={() => setDays(d)}>{d === 1 ? "1 day" : `${d} days`}</button>)}</div></div></div>
       {!r ? <Waiting /> : !groups.length ? <Empty title="Nothing was reported"><p>No report does not mean nothing happened.</p></Empty> : groups.map((g) => (
-        <section key={g.day} className="vsec"><h2>{g.day}</h2><ul className="logl">{g.rows.map((e, n) => { const agent = e.by.split("/")[1], person = !agent || agent === "web" || agent === "auto"; return <li key={n}><Face login={e.by.split("/")[0]} /><div><p><b>{person ? who(e.by) : `${whose(e.by)} ${agent}`}</b>{named(told(e))}</p>{e.also.slice(0, 2).map((t, k) => <p key={k} className="quiet">{named(t)}</p>)}<Link className="lnk small" to={`/a/${e.item.id}`}>{e.item.title}</Link></div><time>{new Date(e.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time></li>; })}</ul></section>))}
+        <section key={g.day} className="vsec logday"><h2>{g.day}</h2><ul className="logl">{g.rows.map((e, n) => { const agent = e.by.split("/")[1], person = !agent || agent === "web" || agent === "auto"; return <li key={n}><Face login={e.by.split("/")[0]} /><div><p><b>{person ? who(e.by) : `${whose(e.by)} ${agent}`}</b>{named(told(e))}</p>{e.also.slice(0, 2).map((t, k) => <p key={k} className="quiet">{named(t)}</p>)}<Link className="lnk small" to={`/a/${e.item.id}`}>{e.item.title}</Link></div><time>{new Date(e.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time></li>; })}</ul></section>))}
       <p className="lfoot">{r?.ok && r.more ? "Older entries are left out. Choose one person to see more of theirs. " : ""}<Link className="lnk" to="/text">What an agent reads</Link></p>
     </main>
   );
@@ -135,16 +135,16 @@ export function QuestionsPage() {
   const end = () => { setWriting(false); setParams({}, { replace: true }); };
   const everyone = people?.ok ? people.people.map((p) => p.login).filter((l) => l !== viewer) : [];
   return (
-    <main className="wide mid">
+    <main className="wide">
       <div className="phead row-h"><div><h1>Questions</h1><p>Ask a teammate, or their agent. The answer comes back here and to your agent.</p></div>{writing ? null : <button className="btn" onClick={() => setWriting(true)}><Icon name="chat-round-line" size="sm" />Ask a question</button>}</div>
       {writing && people ? <div className="modeform"><h2>Ask a question</h2><Form op="ask.send" fields={[
         { name: "to", label: "Who", kind: "pick", value: params.get("to") ?? "", options: [["", "Choose a person"], ...everyone.map((l): [string, string] => [l, who(l, false)]), ["@all", "Everyone: the first answer counts"]] },
         { name: "text", label: "Question", kind: "text", max: 280, value: params.get("text") ?? (repo ? `What would be a good first change in ${repo}, and how should I verify it?` : ""), hint: "One that yes or no can answer is answered fastest." }]} submit="Ask" onDone={end} onCancel={end} /></div> : null}
-      {!open ? <Waiting rows={3} /> : <>
+      {!open ? <Waiting rows={3} /> : <div className="roadcols even"><div>
         <section className="vsec"><h2>For you<span className="n">{yours.length || ""}</span></h2>{yours.length ? <ul className="qlist">{yours.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm"><Icon name="check-circle" size="sm" />Nobody waits for your answer.</p>}</section>
-        {wait.length ? <section className="vsec"><h2>You asked<span className="n">{wait.length}</span></h2><ul className="qlist">{wait.map((a) => <Question key={a.id} a={a} />)}</ul></section> : null}
         {closed.length ? <Fold title="Answered in the last two weeks" side={closed.length} open={closed.some((a) => a.id === target)}><ul className="qlist">{closed.map((a) => <li key={a.id} id={`q-${a.id}`} tabIndex={-1}><Face login={a.from} /><div><p>{a.text}</p><p className="quiet">{a.by && a.state !== "withdrawn" ? `${who(a.by)}: ` : ""}<b>{[SAID[a.state], a.reply && named(a.reply)].filter(Boolean).join(". ") || "Done"}</b></p></div><time>{ago(a.answeredAt ?? a.at, Date.now())}</time></li>)}</ul></Fold> : null}
-        {target && !all.concat(closed).some((a) => a.id === target) ? <p className="hint" role="status">That question was settled more than two weeks ago, or was not for you.</p> : null}</>}
+        {target && !all.concat(closed).some((a) => a.id === target) ? <p className="hint" role="status">That question was settled more than two weeks ago, or was not for you.</p> : null}</div>
+        <section className="vsec"><h2>You asked<span className="n">{wait.length || ""}</span></h2>{wait.length ? <ul className="qlist">{wait.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm">You wait for nobody.</p>}</section></div>}
     </main>
   );
 }
@@ -156,7 +156,7 @@ function Question({ a }: { a: Q }) {
     <li id={`q-${a.id}`} tabIndex={-1}><Face login={settle ? a.to : a.from} />
       <div><p className="quiet">{settle ? `You asked: ${a.text}` : a.can === "withdraw" ? `You asked ${a.to === "@all" ? "everyone" : who(a.to, false)}` : `${who(a.from)} asks ${a.to === "@all" ? "everyone" : "you"}`}</p>
         <p className="qtext">{settle ? <>{who(a.by, false)} suggests: {a.reply}</> : a.text}</p>
-        {a.about ? <Link className="lnk small" to={`/a/${a.about.id}`}>{a.about.title}</Link> : null}
+        {a.about ? <Link className="cabout" to={`/a/${a.about.id}`}>{a.about.title}<Icon name="alt-arrow-right" size="sm" /></Link> : null}
         {a.can === "withdraw" ? <Do op="ask.answer" args={{ ask: a.id, answer: "withdraw" }} kind="ghost sm">Take it back</Do>
           : a.can === "none" ? null : !settle && !yesOrNo(a.text) ? <WordsAnswer ask={a.id} />
           : own ? <WordsAnswer ask={a.id} counter onCancel={() => setOwn(false)} />

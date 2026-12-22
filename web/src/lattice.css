@@ -388,7 +388,7 @@ html.shot .tabbar { position: absolute; }
   .who-l .state { margin-left: 0 !important; }
   .btnrow .btn { flex: 1 1 auto; }
   .foot { margin-top: 32px; }
-  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--panel); border-top: 1px solid var(--line); padding: 6px 4px 20px; }
+  .tabbar { display: grid; grid-template-columns: 1fr 1.1fr 1.35fr 1.35fr .9fr; position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: var(--panel); border-top: 1px solid var(--line); padding: 6px 4px 20px; }
   .tabbar a { display: grid; justify-items: center; gap: 2px; font-size: 11px; color: var(--fg-3); font-weight: 500; padding: 4px 0; position: relative; }
   .tabbar a .ic { width: 20px; height: 20px; }
   .tabbar a[aria-current] { color: var(--fg); }

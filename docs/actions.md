@@ -41,13 +41,16 @@ What still stops: an assignment that waits for another, a safeguard set to block
 ```bash
 lattice ask send sam "Should the margin be fixed or follow the text size?" --item w7k2p
 lattice ask list                  # open; --closed shows the answers of the last 14 days
-lattice ask answer a12x done "It follows the text size"
+lattice ask answer a12x "It follows the text size"
+lattice ask answer a12x reopen    # takes your own answer back
 lattice people show sam           # what one person has, helps with and finished
 lattice repo show reader-app      # work, files being changed and branches of one repository
 lattice log list --login sam      # what was reported in the last 7 days
 ```
 
-A question that yes or no cannot answer takes `done` and the answer in words. To ask a person whose login is `answer`, `send` or `list`, write `lattice ask @answer "…"`.
+The answer is `yes`, `no` or your own words. `counter "…"` suggests something else. An answer, a new safeguard level and a decided exception come back with `undo`: the action that takes it back.
+
+`lattice item add` says where the new assignment stands on the list. When it looks like existing work, it names that work and prints the two commands that settle it. To ask a person whose login is `answer`, `send` or `list`, write `lattice ask @answer "…"`.
 
 ## What a person decides
 

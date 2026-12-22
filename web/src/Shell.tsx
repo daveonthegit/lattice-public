@@ -152,6 +152,7 @@ export function Shell({
               <Icon name="plus" size="sm" /><span>New<span className="d-only"> assignment</span></span><kbd>P</kbd>
             </button>
           </header>
+          <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(3000)} onFocus={() => window.clearTimeout(toastTimer.current)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}</div> : null}</div>
           {children}
         </div>
       </div>
@@ -167,16 +168,17 @@ export function Shell({
           <div className="modal sheet" onClick={(e) => { if ((e.target as Element).closest("a")) setMore(false); }}>
             <h2>{who(viewer, false)}, {org}</h2>
             <nav aria-label="More pages">
-              {([["/asks", "chat-round-line", "Questions"], ["/activity", "history", "Activity"], ["/unannounced", "git-branch", "Unlinked branches"], ["/automations", "settings-minimalistic", "What happens by itself"], ["/start", "flag", "First steps"], ["/signins", "login-3", "Your sign-ins"]] as const).map(([to, icon, name]) => <Link key={to} to={to}><Icon name={icon} />{name}</Link>)}
+              {([["/asks", "chat-round-line", "Questions"], ["/activity", "history", "Activity"], ["/unannounced", "git-branch", "Unlinked branches"], ["/automations", "settings-minimalistic", "What happens by itself"], ["/start", "flag", "First steps"], ["/signins", "login-3", "Your sign-ins"]] as const).map(([to, icon, name]) => <Link key={to} to={to}><Icon name={icon} />{name}{to === "/asks" && s?.asksForYou ? <span className="n hot">{s.asksForYou}</span> : to === "/unannounced" && s?.unannounced ? <span className="n">{s.unannounced}</span> : null}</Link>)}
               <button onClick={doSignOut}><Icon name="logout-2" />Sign out</button>
             </nav>
+            {s?.people.length ? <><h3>People</h3><nav className="chipnav" aria-label="People">{s.people.map((p) => <Link key={p.login} to={`/people/${p.login}`}><span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span>{who(p.login)}</Link>)}</nav></> : null}
+            {s?.repos.length ? <><h3>Repositories</h3><nav className="chipnav" aria-label="Repositories">{s.repos.map((r) => <Link key={r.name} className="mono" to={`/repos/${r.name}`}>{r.name}</Link>)}</nav></> : null}
             <button className="btn" data-initial onClick={() => setMore(false)}>Close</button>
           </div>
         </Dialog>
       ) : null}
       {fresh ? <Dialog label="New assignment" onClose={() => setFresh(null)}><NewAssignment defaults={fresh} onClose={() => setFresh(null)} repos={s?.repos.map((r) => r.name) ?? []} /></Dialog> : null}
       {palette ? <Palette onClose={() => setPalette(false)} shell={s} onNew={() => { setPalette(false); setFresh({}); }} /> : null}
-      <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(3000)} onFocus={() => window.clearTimeout(toastTimer.current)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}</div> : null}</div>
     </Ctx.Provider>
   );
 }

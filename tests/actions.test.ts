@@ -404,6 +404,64 @@ describe("questions", () => {
   });
 });
 
+describe("answers in plain words, and second thoughts", () => {
+  it("takes any words as the answer, and yes or no only for a suggestion", async () => {
+    const { alexAgent, jordanAgent, alex } = await team();
+    const { id } = await alexAgent.act("ask.send", { to: "jordan-demo", text: "Should it name the price, or only say subscribe?" });
+    expect(await jordanAgent.act("ask.answer", { ask: id, answer: "Name the price" })).toMatchObject({ ok: true, state: "done" });
+    expect((await alex.read("ask.list", { closed: true })).asks).toMatchObject([{ id, reply: "Name the price" }]);
+    const two = (await alexAgent.act("ask.send", { to: "jordan-demo", text: "Can I drop the old table?" })).id;
+    expect(await jordanAgent.act("ask.answer", { ask: two, answer: "No." })).toMatchObject({ state: "no" });
+    const three = (await alexAgent.act("ask.send", { to: "jordan-demo", text: "Can I ship today?" })).id;
+    await jordanAgent.act("ask.answer", { ask: three, answer: "counter", text: "After Friday" });
+    expect(await alexAgent.act("ask.answer", { ask: three, answer: "sounds right" })).toMatchObject({ ok: false, error: "yes_or_no" });
+  });
+
+  it("lets only the person who answered take the answer back, and tells whoever asked", async () => {
+    const { alexAgent, jordan, jordanAgent, samAgent, alex } = await team();
+    const { id } = await alexAgent.act("ask.send", { to: "jordan-demo", text: "Can I drop the old table?" });
+    const said = await jordan.act("ask.answer", { ask: id, answer: "yes", text: "after the export" });
+    for (const h of [samAgent, alexAgent]) expect(await h.act("ask.answer", { ask: id, answer: "reopen" })).toMatchObject({ ok: false, error: "not_your_answer" });
+    expect(await jordan.act(said.undo.op, said.undo.args)).toMatchObject({ ok: true, state: "open" });
+    const [again] = (await jordan.read("ask.list")).asks;
+    expect(again).toMatchObject({ id, state: "open", can: "answer" }); expect(again.reply).toBeUndefined();
+    expect((await alex.read("inbox.list")).notices[0].text).toContain("took back the answer");
+    expect(await jordanAgent.act("ask.answer", { ask: id, answer: "no" })).toMatchObject({ ok: true, state: "no" });
+  });
+});
+
+describe("what happened by itself", () => {
+  it("names the work it touched, and leaves out a closed repository", async () => {
+    const { t, alex, jordan, add } = await team();
+    const open = await add("Store articles"), secret = await add("Pay people on time", { repo: "payroll" });
+    await t.run(async (ctx) => {
+      for (const itemId of [open, secret]) await ctx.db.insert("events", { tenant: "acme", at: Date.now(), actor: "lattice/auto", type: "project.item.claimed", payloadJson: JSON.stringify({ itemId }) } as any);
+      await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "none", checkedAt: Date.now() } as any);
+    });
+    const seen = async (h: typeof alex) => (await h.read("auto.list")).recent.map((r: any) => r.item.id).sort();
+    expect(await seen(alex)).toEqual([open]); expect(await seen(jordan)).toEqual([open, secret].sort());
+  });
+});
+
+describe("adding work from the command line", () => {
+  it("says where it stands and what it may repeat, but never names a closed repository", async () => {
+    const { t, alexAgent, jordanAgent, add } = await team();
+    const open = await add("Keep cover pictures on the phone"), secret = await add("Sync payroll between two offices", { repo: "payroll" });
+    await t.run(async (ctx) => { await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "none", checkedAt: Date.now() } as any); });
+    const cli = async (login: string, title: string) => {
+      const { headers } = await createAuthedUser(t, login, "cli", "acme");
+      return (await t.fetch("/api/projects/items", { method: "POST", headers, body: JSON.stringify({ projectId: "reader", title }) })).json();
+    };
+    const near = await cli("alex-demo", "Keep cover pictures on the phone too");
+    expect(near.similar).toMatchObject([{ id: open, n: 1 }]);
+    expect(near.message).toContain(`${near.item.itemId} created, #2 on the list`); expect(near.message).toContain(`lattice item merge ${near.item.itemId} ${open}`);
+    const plain = await cli("alex-demo", "Sync payroll between offices");
+    expect(plain).toMatchObject({ ok: true, similar: [] }); expect(JSON.stringify(plain)).not.toContain("two offices");
+    expect(JSON.stringify(await alexAgent.act("item.add", { project: "reader", title: "Sync payroll between the offices" }))).not.toContain("two offices");
+    expect((await jordanAgent.act("item.add", { project: "reader", title: "Sync payroll between all offices" })).similar.map((s: any) => s.id)).toContain(secret);
+  });
+});
+
 describe("decisions kept for people", () => {
   it("records an agent's wish once, changes nothing, and runs it when a person agrees", async () => {
     const { alex, jordanAgent, alexAgent } = await team();

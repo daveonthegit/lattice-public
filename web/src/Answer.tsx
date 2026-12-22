@@ -14,9 +14,9 @@ export function WordsAnswer({ ask, counter, onCancel }: { ask: string; counter?:
   return (
     <form className="wordsanswer" onSubmit={(e) => { e.preventDefault(); if (text.trim()) void run(() => act("ask.answer", { ask, answer: counter ? "counter" : "done", text })); }}>
       <label htmlFor={id}>Your answer</label>
-      <input id={id} className="field" maxLength={280} value={text} onChange={(e) => setText(e.target.value)} />
-      <button className="btn primary" aria-disabled={busy || !text.trim()}>Send</button>
-      {onCancel ? <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button> : null}
+      <textarea id={id} className="field grow" rows={2} maxLength={280} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); e.currentTarget.form?.requestSubmit(); } }} />
+      <div className="btnrow"><button className="btn primary" aria-disabled={busy || !text.trim()}>Send</button>
+        {onCancel ? <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button> : null}</div>
     </form>
   );
 }
