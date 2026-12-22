@@ -467,7 +467,9 @@ export const WORK: Op[] = [
       const no = (item.ownerLogin ? mayReport(item, c) : null) ?? badLink(a.pr);
       if (no) return no;
       const urls = [...new Set([...item.linkedPrUrls, ...(a.pr ? [a.pr as string] : [])])];
-      const prs = (await Promise.all(urls.map((url) => ctx.db.query("pull_requests").withIndex("by_url", (q) => q.eq("tenant", c.tenant).eq("url", url)).first()))).filter((p) => p !== null);
+      // A pull request the caller may not open is treated like one Lattice never heard of: a link can be guessed.
+      const shut = await shutRepos(ctx, c);
+      const prs = (await Promise.all(urls.map((url) => ctx.db.query("pull_requests").withIndex("by_url", (q) => q.eq("tenant", c.tenant).eq("url", url)).first()))).flatMap((p) => (p && !shut.has(p.repo) ? [p] : []));
       const open = prs.find((p) => p.state === "open");
       if (open) return fail(409, "not_merged", `${open.repo}#${open.number} is still open on GitHub. This is done when it merges; Lattice marks it by itself.`, { url: open.url });
       const merged = prs.find((p) => p.state === "merged");

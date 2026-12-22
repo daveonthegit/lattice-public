@@ -302,6 +302,50 @@ describe("work that waits for a closed assignment", () => {
   });
 });
 
+describe("finishing an assignment with a pull request in a closed repository", () => {
+  const url = (repo: string, n: number) => `https://github.com/example-org/${repo}/pull/${n}`;
+  /** payroll and reader-app each have an open (1), a merged (2) and a closed (3) pull request. Number 99 does not exist. */
+  async function withPrs() {
+    const x = await assigned();
+    await x.t.run(async (ctx) => {
+      for (const repo of [CLOSED, OPEN]) for (const [n, state] of [[1, "open"], [2, "merged"], [3, "closed"]] as const) await ctx.db.insert("pull_requests", { tenant: "acme", repo, number: n, url: url(repo, n), title: "Salary", author: "jordan-demo", branch: "b", headSha: "c".repeat(40), state, checks: [], reviews: [], openedAt: 1, updatedAt: 1 } as any);
+    });
+    let made = 0;
+    /** What one try tells, with everything that differs between any two assignments left out. */
+    const done = async (who: Hand, prs: string[], linked: string[] = []) => {
+      const id = await x.add(`${["Export the notes", "Tune playback speed", "Widget for tablets", "Larger headings", "Keyboard shortcuts", "Share a quote", "Night colours", "Podcast queue"][made++]}`, { fresh: true });
+      await who.act("item.start", { id });
+      if (linked.length) await x.t.run(async (ctx) => { const row = (await ctx.db.query("work_items").collect()).find((i) => i.itemId === id)!; await ctx.db.patch(row._id, { linkedPrUrls: linked }); });
+      const r = await who.act("item.done", { id, summary: "Done", ...(prs[0] ? { pr: prs[0] } : {}) }), { item, prs: shown } = await who.read("item.show", { id });
+      return { r, item, tells: { ok: r.ok, error: r.error, url: r.url, proof: r.proof, say: r.say?.replace(item.title, "it"), state: item.state, kind: item.proof?.kind, shown } };
+    };
+    return { ...x, done };
+  }
+
+  it.each(NO)("tells nothing about it, guessed or linked before, when GitHub's answer is: %s", async (_n, level, age) => {
+    const x = await withPrs(); await answer(x.t, "alex-demo", CLOSED, level, age);
+    const none = await x.done(x.alexAgent, [url(CLOSED, 99)]);
+    expect(none.tells).toMatchObject({ ok: true, proof: "said", state: "done", kind: "said", shown: [] });
+    for (const n of [1, 2, 3]) expect([n, (await x.done(x.alexAgent, [url(CLOSED, n)])).tells]).toEqual([n, none.tells]);
+    for (const n of [1, 2]) expect([n, (await x.done(x.alexAgent, [], [url(CLOSED, n)])).tells]).toEqual([n, none.tells]);
+  });
+
+  it("does not let it stand in the way of, or replace, a pull request the caller may open", async () => {
+    const x = await withPrs();
+    expect((await x.done(x.alexAgent, [url(OPEN, 2)], [url(CLOSED, 1)])).item.proof).toMatchObject({ kind: "merged", ref: url(OPEN, 2) });
+    expect((await x.done(x.alexAgent, [url(OPEN, 1)], [url(CLOSED, 2)])).r).toMatchObject({ ok: false, error: "not_merged", url: url(OPEN, 1) });
+  });
+
+  it("still proves and refuses for someone who may open it", async () => {
+    const x = await withPrs();
+    for (const repo of [CLOSED, OPEN]) {
+      expect((await x.done(x.jordanAgent, [url(repo, 2)])).tells).toMatchObject({ ok: true, proof: "merged", kind: "merged" });
+      expect((await x.done(x.jordanAgent, [url(repo, 1)])).r).toMatchObject({ ok: false, error: "not_merged", url: url(repo, 1) });
+      expect((await x.done(x.jordanAgent, [url(repo, 3)])).tells).toMatchObject({ ok: true, proof: "said" });
+    }
+  });
+});
+
 describe("announced work in a closed repository, reached by its id", () => {
   const states = (x: Assigned) => x.t.run(async (ctx) => (await ctx.db.query("intents").collect()).find((i) => i.intentId === x.intent)!);
 
