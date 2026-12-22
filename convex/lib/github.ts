@@ -59,10 +59,15 @@ export async function verifyWebhookSignature(
 // Manifest
 // ---------------------------------------------------------------------------
 
+/** Events that keep verified checks and knowledge access current. Opt-in: see docs/github-app.md. */
+export const FULL_EVENTS = ["pull_request_review", "check_run", "member", "membership", "organization", "repository"];
+
 export function buildAppManifest(opts: {
   baseUrl: string; // Convex HTTP actions URL (https://<deployment>.convex.site)
   appName?: string;
   webUrl?: string; // where the phase-5 web UI will live; defaults to baseUrl
+  /** Also hear about reviews, checks and access changes. Nothing extra is written. */
+  full?: boolean;
 }) {
   const base = opts.baseUrl.replace(/\/+$/, "");
   const web = (opts.webUrl ?? base).replace(/\/+$/, "");
@@ -81,7 +86,7 @@ export function buildAppManifest(opts: {
       checks: "write",
       members: "read",
     },
-    default_events: ["create", "push", "pull_request"],
+    default_events: ["create", "push", "pull_request", ...(opts.full ? FULL_EVENTS : [])],
   };
 }
 
@@ -237,6 +242,59 @@ export function parseGithubEvent(
   }
 
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Signals: events that carry a fact rather than an activity
+// ---------------------------------------------------------------------------
+
+export type GithubSignal =
+  | { kind: "review"; owner: string; repo: string; url: string; by: string; sha: string; state: string }
+  | { kind: "check"; owner: string; repo: string; sha: string; name: string; conclusion: string }
+  | { kind: "access"; owner: string; repo?: string; login?: string }
+  | { kind: "installed"; owner: string };
+
+export function parseGithubSignal(eventName: string, payload: unknown): GithubSignal | null {
+  const p = obj(payload);
+  if (!p) return null;
+  const repository = obj(p.repository);
+  const repo = str(repository?.name);
+  const owner =
+    str(obj(repository?.owner)?.login) ??
+    str(obj(p.organization)?.login) ??
+    str(obj(obj(p.installation)?.account)?.login);
+  if (!owner) return null;
+  const action = str(p.action);
+  switch (eventName) {
+    case "pull_request_review": {
+      const review = obj(p.review);
+      const url = str(obj(p.pull_request)?.html_url);
+      const by = str(obj(review?.user)?.login);
+      const sha = str(review?.commit_id);
+      const state = action === "dismissed" ? "dismissed" : str(review?.state)?.toLowerCase();
+      return repo && url && by && sha && state ? { kind: "review", owner, repo, url, by, sha, state } : null;
+    }
+    case "check_run": {
+      const run = obj(p.check_run);
+      const sha = str(run?.head_sha);
+      const name = str(run?.name);
+      const conclusion = str(run?.conclusion);
+      return action === "completed" && repo && sha && name && conclusion ? { kind: "check", owner, repo, sha, name, conclusion } : null;
+    }
+    case "member":
+      return repo ? { kind: "access", owner, repo, login: str(obj(p.member)?.login) } : null;
+    case "membership": // a team changed: any repository may be affected
+      return { kind: "access", owner, login: str(obj(p.member)?.login) };
+    case "organization":
+      return { kind: "access", owner, login: str(obj(obj(p.membership)?.user)?.login) };
+    case "repository":
+      return repo && ["privatized", "publicized", "deleted", "archived", "transferred", "renamed"].includes(action ?? "") ? { kind: "access", owner, repo } : null;
+    case "installation_repositories":
+    case "installation":
+      return { kind: "installed", owner };
+    default:
+      return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

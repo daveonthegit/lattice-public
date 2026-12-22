@@ -1,0 +1,120 @@
+// How one assignment looks, computed once for the list, the open panel, the
+// roadmap and the pack an agent reads before it starts.
+import type { Doc } from "../../_generated/dataModel";
+import type { QueryCtx } from "../../_generated/server";
+import {
+  activeProjects, agentOf, base, byStack, closeTo, lastHeard, openStack, presenceOf, prRef, tenantItems, unmetDeps, type Presence,
+} from "../coord";
+import { isClosedState } from "../projects";
+import { parseActor } from "../sanitize";
+
+type Item = Doc<"work_items">;
+export interface Ref { id: string; n: number | null; title: string; owner?: string; agent?: string }
+export interface Next { text: string; who?: string; kind: "do" | "wait" | "settle" | "review" | "ask" | "free" | "silent" | "connect" | "done" }
+export interface SharedFile { path: string; mine: "holding" | "waiting"; other: Ref; both: boolean; asked?: boolean }
+
+export interface ItemView {
+  id: string; n: number | null; title: string; brief?: string;
+  projectId: string; project: string; milestoneId?: string; repo?: string; areas: string[]; size?: string;
+  state: Item["state"]; owner?: string; agent?: string; presence: Presence; heardAt: number | null;
+  progress?: { text: string; by: string; at: number }; next: Next;
+  waitsOn: Ref[]; holdingUp: Ref[]; shared: SharedFile[]; closeTo: Ref[];
+  offer?: Item["offer"]; earlier?: Item["earlier"]; helpers: NonNullable<Item["helpers"]>;
+  moved?: { by: string; at: number; from: number }; prs: Array<{ ref: string; url: string }>;
+  branch?: string; version: number; blockedReason?: string; note?: { text: string; by: string; at: number };
+  proof?: Item["proof"]; doneAt?: number; summary?: string; createdBy: string; createdAt: number;
+}
+
+export interface World {
+  items: Item[]; byId: Map<string, Item>; stack: Item[]; place: Map<string, number>;
+  projects: Map<string, Doc<"projects">>;
+  files: Doc<"item_files">[]; requests: Doc<"coord_requests">[]; asks: Doc<"asks">[]; prs: Map<string, Doc<"pull_requests">>;
+}
+
+/** Repositories GitHub said this person cannot open. Their assignments are absent for them. */
+export async function shutRepos(ctx: QueryCtx, c: { tenant: string; login: string }): Promise<Set<string>> {
+  const rows = await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).collect();
+  return new Set(rows.filter((r) => r.level === "none").map((r) => r.repo));
+}
+
+export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: string }): Promise<World> {
+  const [all, projects, shut] = await Promise.all([tenantItems(ctx, c.tenant), activeProjects(ctx, c.tenant), shutRepos(ctx, c)]);
+  const items = all.filter((i) => !i.repo || !shut.has(i.repo));
+  const stack = openStack(items, projects);
+  const repos = [...new Set(items.flatMap((i) => (i.repo && !isClosedState(i.state) ? [i.repo] : [])))];
+  const files = (await Promise.all(repos.flatMap((repo) => (["holding", "waiting", "planned"] as const).map((state) =>
+    ctx.db.query("item_files").withIndex("by_repo_state", (q) => q.eq("tenant", c.tenant).eq("repo", repo).eq("state", state)).collect())))).flat();
+  const [asks, prs, requests] = await Promise.all([
+    ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
+    ctx.db.query("pull_requests").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect(),
+    Promise.all(stack.filter((i) => i.ownerLogin || i.earlier).map((i) =>
+      ctx.db.query("coord_requests").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", i.itemId)).collect())),
+  ]);
+  return {
+    items, byId: new Map(items.map((i) => [i.itemId, i])), stack, place: new Map(stack.map((i, n) => [i.itemId, n + 1])),
+    projects, files, asks, requests: requests.flat().filter((r) => r.state === "open"), prs: new Map(prs.map((p) => [p.url, p])),
+  };
+}
+
+export function refTo(w: World, id: string): Ref | null {
+  const i = w.byId.get(id);
+  return i ? { id, n: w.place.get(id) ?? null, title: i.title, owner: i.ownerLogin, agent: agentOf(i.ownerActor) } : null;
+}
+const refs = (w: World, ids: string[]) => ids.flatMap((id) => refTo(w, id) ?? []);
+
+export function toView(w: World, i: Item, now: number): ItemView {
+  const presence = presenceOf(i, now);
+  const waitsOn = refs(w, unmetDeps(i, w.byId));
+  const own = w.files.filter((f) => f.itemId === i.itemId);
+  const shared: SharedFile[] = own.flatMap((f) => {
+    const other = f.state === "waiting"
+      ? w.files.find((o) => o.itemId === f.waitsFor && o.repo === f.repo)
+      : f.state === "holding" ? w.files.find((o) => o.itemId !== i.itemId && o.state === "waiting" && o.waitsFor === i.itemId && o.path === f.path) : undefined;
+    const ref = other && refTo(w, other.itemId);
+    if (!ref) return [];
+    const theirs = w.files.find((o) => o.itemId === ref.id && o.repo === f.repo && o.path === f.path);
+    return [{
+      path: f.path, mine: f.state as "holding" | "waiting", other: ref,
+      both: f.editedAt !== undefined && theirs?.editedAt !== undefined && !f.sharedWith.includes(ref.id),
+      asked: w.requests.some((r) => r.kind === "leave_file" && r.path === f.path && [i.itemId, ref.id].includes(r.itemId)),
+    }];
+  });
+  return {
+    id: i.itemId, n: w.place.get(i.itemId) ?? null, title: i.title, brief: i.description, projectId: i.projectId,
+    project: w.projects.get(i.projectId)?.name ?? i.projectId, milestoneId: i.milestoneId, repo: i.repo, areas: i.labels, size: i.size,
+    state: i.state, owner: i.ownerLogin, agent: agentOf(i.ownerActor), presence, heardAt: agentOf(i.ownerActor) ? lastHeard(i) : null,
+    progress: i.progress, next: nextOf(w, i, now), waitsOn, shared,
+    holdingUp: refs(w, w.items.filter((o) => !isClosedState(o.state) && o.dependsOn.includes(i.itemId)).sort(byStack).map((o) => o.itemId)),
+    closeTo: isClosedState(i.state) ? [] : refs(w, closeTo(i, w.stack).map((x) => x.item.itemId)),
+    offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],
+    moved: i.movedBy && i.movedAt && i.movedFrom ? { by: i.movedBy, at: i.movedAt, from: i.movedFrom } : undefined,
+    prs: i.linkedPrUrls.map((url) => ({ ref: prRef(url), url })), branch: i.branch, version: i.claimVersion,
+    blockedReason: i.blockedReason, proof: i.proof, doneAt: i.completedAt, summary: i.completedSummary,
+    note: i.handoffNote && i.handoffBy && i.handoffAt ? { text: i.handoffNote, by: i.handoffBy, at: i.handoffAt } : undefined,
+    createdBy: i.createdBy, createdAt: i.createdAt,
+  };
+}
+
+function nextOf(w: World, i: Item, now: number): Next {
+  if (i.state === "done" || i.state === "dropped") return { kind: "done", text: i.state === "done" ? "Done" : "Dropped" };
+  const settle = w.requests.find((r) => r.itemId === i.itemId && (r.kind === "settle" || r.kind === "rebase"));
+  if (settle) return { kind: "settle", text: `${settle.kind === "settle" ? "Settle" : "Rebase"} ${base(settle.path ?? "the shared file")}`, who: settle.toLogin };
+  const waits = refs(w, unmetDeps(i, w.byId));
+  if (waits.length) return { kind: "wait", text: `Waits for ${waits.map((r) => (r.n ? `#${r.n}` : `“${r.title}”`)).join(", ")}` };
+  if (i.state === "blocked") return { kind: "wait", text: i.blockedReason ?? "Blocked", who: i.ownerLogin };
+  const q = w.asks.find((a) => a.ref === i.itemId);
+  if (q) return { kind: "ask", text: q.to === "@all" ? "Waits on anyone’s answer" : "Waits on an answer", who: q.to === "@all" ? undefined : q.to };
+  if (!i.ownerLogin) return { kind: "free", text: "Any agent can take it" };
+  const pr = i.linkedPrUrls.map((u) => w.prs.get(u)).find((p) => p?.state === "open");
+  if (pr) {
+    const seen = pr.reviews.filter((r) => r.sha === pr.headSha && r.by !== pr.author);
+    if (seen.some((r) => r.state === "changes_requested")) return { kind: "do", text: `Answer the review on ${pr.repo}#${pr.number}`, who: i.ownerLogin };
+    if (seen.some((r) => r.state === "approved")) return { kind: "review", text: `Merge ${pr.repo}#${pr.number}`, who: i.ownerLogin };
+    return { kind: "review", text: `Review ${pr.repo}#${pr.number}` };
+  }
+  if (!agentOf(i.ownerActor)) return { kind: "connect", text: "No agent has started", who: i.ownerLogin };
+  if (presenceOf(i, now) === "silent") return { kind: "silent", text: `No report for ${Math.floor((now - lastHeard(i)) / 3_600_000)}h`, who: i.ownerLogin };
+  return { kind: "do", text: i.nextStep ?? (i.state === "in_review" ? "Get it reviewed" : "Keep building"), who: i.ownerLogin };
+}
+
+export const agentName = (actor: string) => parseActor(actor).agent;

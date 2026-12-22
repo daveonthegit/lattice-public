@@ -1,0 +1,240 @@
+// Questions, what needs you, automations, approvals and GitHub activity that
+// nobody announced.
+import type { Doc } from "../../_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "../../_generated/server";
+import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
+import { UNANNOUNCED_GRACE_MS } from "../constants";
+import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
+import { isClosedState } from "../projects";
+import { normalizeLogin, sanitizeOneLine } from "../sanitize";
+import { loadTenantMembership } from "../tenantScope";
+import { openPage } from "../access";
+import { fail, list, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
+import { findItem } from "./work";
+import { shutRepos } from "./views";
+
+type Ask = Doc<"asks">;
+type Can = "answer" | "settle" | "withdraw" | "none";
+
+/** Only the person asked may answer; only the person who asked may settle or withdraw. */
+export function askCan(a: Pick<Ask, "state" | "fromLogin" | "to">, login: string): Can {
+  if (a.state === "open") return a.fromLogin === login ? "withdraw" : a.to === login || a.to === "@all" ? "answer" : "none";
+  return a.state === "counter" && a.fromLogin === login ? "settle" : "none";
+}
+const askView = (a: Ask, login: string) => ({ id: a.askId, from: a.fromLogin, to: a.to, text: a.text, itemId: a.ref, state: a.state, reply: a.replyText ?? a.counterText, by: a.repliedBy, at: a.createdAt, can: askCan(a, login) });
+
+async function findAsk(ctx: { db: QueryCtx["db"] }, c: Caller, id: string) {
+  const a = await ctx.db.query("asks").withIndex("by_askId", (q) => q.eq("askId", id)).first();
+  return a && a.tenant === c.tenant ? a : null;
+}
+
+/** What a request says, and whether this person may even know about it. */
+async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">) {
+  const args = JSON.parse(a.argsJson) as Record<string, any>;
+  if (typeof args.page === "string" && !(await openPage(ctx, c, args.page))) return null;
+  if (typeof args.repo === "string" && args.repo && (await shutRepos(ctx, c)).has(args.repo)) return null;
+  return { id: a.approvalId, op: a.op, text: a.text, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note };
+}
+
+export async function needsYou(ctx: QueryCtx, c: Caller) {
+  const [items, asks, mineAsks, requests, open, notices, shut] = await Promise.all([
+    tenantItems(ctx, c.tenant),
+    ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
+    ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "counter")).collect(),
+    ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect(),
+    ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
+    ctx.db.query("notices").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).order("desc").take(60),
+    shutRepos(ctx, c),
+  ]);
+  const see = new Map(items.filter((i) => !i.repo || !shut.has(i.repo)).map((i) => [i.itemId, i]));
+  const about = (id?: string) => { const i = id ? see.get(id) : undefined; return i && { id: i.itemId, title: i.title }; };
+  const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a)))).filter((a) => a !== null);
+  return {
+    asks: [...mineAsks, ...asks].map((a) => ({ ...askView(a, c.login), about: about(a.ref) })).filter((a) => a.can === "answer" || a.can === "settle"),
+    requests: requests.filter((r) => see.has(r.itemId) && (c.person || !r.toActor || r.toActor === c.actor))
+      .map((r) => ({ id: r.requestId, kind: r.kind, text: r.text, path: r.path, about: about(r.itemId), from: r.fromLogin, late: r.lateAt !== undefined, at: r.createdAt })),
+    offers: [...see.values()].filter((i) => i.offer?.to === c.login && !isClosedState(i.state)).map((i) => ({ id: i.itemId, title: i.title, note: i.offer!.note, from: i.offer!.by, at: i.offer!.at })),
+    approvals,
+    notices: notices.filter((n) => !n.itemId || see.has(n.itemId)).map((n) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined, by: n.actor })),
+  };
+}
+
+export const PEOPLE: Op[] = [
+  read({
+    name: "inbox.list", title: "See what needs you", core: true, args: {},
+    run: async (ctx, c) => {
+      const n = await needsYou(ctx, c);
+      return { ok: true, at: c.now, ...n, count: n.asks.length + n.requests.length + n.offers.length + (c.person ? n.approvals.filter((a) => a.mine).length : 0), unread: n.notices.filter((x) => !x.read).length };
+    },
+  }),
+  write({
+    name: "inbox.seen", title: "Mark news as read", args: { ids: opt(list("Notice ids; all of them if left out", 80)) },
+    run: async (ctx, c, a) => {
+      const unread = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).take(500);
+      const hit = unread.filter((n) => !a.ids || a.ids.includes(n._id));
+      for (const n of hit) await ctx.db.patch(n._id, { readAt: c.now });
+      return { ok: true, seen: hit.length, say: hit.length ? `Marked ${hit.length} as read.` : "Nothing new." };
+    },
+  }),
+  write({
+    // What an agent hears at the start of a turn: each thing once, never twice.
+    name: "inbox.hear", title: "Hear what changed since last time", args: {},
+    run: async (ctx, c) => {
+      const unread = (await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).take(100)).filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor);
+      for (const n of unread) await ctx.db.patch(n._id, { toldAgentAt: c.now });
+      const open = (await ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect()).filter((r) => !r.toActor || r.toActor === c.actor);
+      return { ok: true, news: unread.slice(0, 12).map((n) => ({ text: n.text, itemId: n.itemId })), requests: open.map((r) => ({ id: r.requestId, text: r.text, itemId: r.itemId })) };
+    },
+  }),
+  read({
+    name: "ask.list", title: "See open questions", core: true, args: {},
+    run: async (ctx, c) => {
+      const states = await Promise.all((["open", "counter"] as const).map((s) => ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", s)).collect()));
+      return { ok: true, asks: states.flat().filter((a) => a.to === c.login || a.to === "@all" || a.fromLogin === c.login).sort((x, y) => y.createdAt - x.createdAt).map((a) => askView(a, c.login)) };
+    },
+  }),
+  write({
+    name: "ask.send", title: "Ask a teammate", core: true, typed: ["to", "text"], args: { to: str("Login, or @all"), text: str("The question", 280), item: opt(str("The assignment it is about", 40)) },
+    run: async (ctx, c, a) => {
+      const to = a.to.trim().toLowerCase() === "@all" ? "@all" : normalizeLogin(a.to);
+      if (to === c.login) return fail(400, "to_self", "You cannot ask yourself.");
+      if (to !== "@all" && !(await loadTenantMembership(ctx, c.tenant, { now: c.now })).authorizedLogins.has(to)) return fail(404, "unknown_person", `${to} has not used Lattice in this organization.`);
+      const item = a.item ? await findItem(ctx, c, a.item) : null;
+      if (item && "ok" in item) return item;
+      const text = sanitizeOneLine(a.text, 280);
+      const same = (await ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "open")).collect()).find((x) => x.to === to && x.text === text);
+      if (same) return { ok: true, id: same.askId, say: "Already asked. No answer yet." };
+      await ensurePersonAndActor(ctx, { ...c });
+      const askId = await allocateAskId(ctx);
+      await ctx.db.insert("asks", { askId, fromActor: c.actor, fromLogin: c.login, to, text, ref: item?.itemId, tenant: c.tenant, state: "open", createdAt: c.now, updatedAt: c.now });
+      await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask", tenant: c.tenant, payload: { askId, to, text, ref: item?.itemId } });
+      return { ok: true, id: askId, say: `Asked ${to === "@all" ? "everyone" : to}.` };
+    },
+  }),
+  write({
+    name: "ask.answer", title: "Answer a question", core: true, typed: ["ask", "answer", "text"],
+    args: { ask: str("Question id", 40), answer: pick("Your answer", ["yes", "no", "counter", "done", "withdraw"]), text: opt(str("More detail, or your other suggestion", 280)) },
+    run: async (ctx, c, a) => {
+      const ask = await findAsk(ctx, c, a.ask);
+      if (!ask) return fail(404, "not_found", `There is no question ${a.ask}.`);
+      const state = a.answer === "withdraw" ? "withdrawn" : a.answer;
+      if (ask.state === state && ask.repliedBy && normalizeLogin(ask.repliedBy.split("/")[0]!) === c.login) return { ok: true, id: ask.askId, state, say: "Already answered that way." };
+      const can = askCan(ask, c.login);
+      if (can === "none") return ask.state === "open" ? fail(403, "not_recipient", `This was asked of ${ask.to}. Only they, or their agents, can answer.`) : fail(409, "already_answered", "This question is already settled.");
+      if (a.answer === "withdraw" ? can !== "withdraw" && can !== "settle" : can === "withdraw") return fail(403, "not_recipient", can === "withdraw" ? "You asked this. You can withdraw it, not answer it." : `${ask.fromLogin} asked this. Only they can withdraw it.`);
+      if (a.answer === "counter" && !a.text?.trim()) return fail(400, "text_needed", "Say what you suggest instead.");
+      if (a.answer === "counter" && can === "settle") return fail(409, "answer_the_suggestion", "They already suggested something else. Say yes or no to it.");
+      const text = a.text ? sanitizeOneLine(a.text, 280) : undefined;
+      await ctx.db.patch(ask._id, { state, repliedBy: c.actor, updatedAt: c.now, ...(a.answer === "counter" ? { counterText: text } : text ? { replyText: text } : {}) });
+      await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: state, text } });
+      const other = can === "settle" ? (ask.repliedBy ?? "").split("/")[0] : ask.fromLogin;
+      if (state !== "withdrawn") await notify(ctx, c, other, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, needsYou: state === "counter", text: `${c.login}: ${({ yes: "Yes", no: "No", counter: "Suggests", done: "Done" } as Record<string, string>)[state]}${text ? `, ${text}` : ""} — “${ask.text}”` });
+      return { ok: true, id: ask.askId, state, say: state === "withdrawn" ? "Withdrawn." : `Answered. ${other} was told.` };
+    },
+  }),
+  read({
+    name: "people.list", title: "See who is here", args: {},
+    run: async (ctx, c) => {
+      const m = await loadTenantMembership(ctx, c.tenant, { viewerLogin: c.login, now: c.now });
+      return { ok: true, you: c.login, people: [...m.authorizedLogins].sort().map((login) => ({ login, name: m.nameOf.get(login) ?? login })) };
+    },
+  }),
+  read({
+    name: "auto.list", title: "See what happens by itself", args: {},
+    run: async (ctx, c) => {
+      const rows = await ctx.db.query("automations").withIndex("by_key", (q) => q.eq("tenant", c.tenant)).collect();
+      const recent = (await ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(400)).filter((e) => e.actor === "lattice/auto").slice(0, 20);
+      return {
+        ok: true,
+        automations: (Object.keys(AUTOMATIONS) as AutomationKey[]).map((key) => { const row = rows.find((r) => r.key === key); const [name, on, off] = AUTOMATIONS[key]; return { key, name, does: on, otherwise: off, on: row?.on ?? true, by: row?.by, at: row?.at }; }),
+        recent: recent.map((e) => ({ at: e.at, ...(JSON.parse(e.payloadJson) as object) })),
+      };
+    },
+  }),
+  write({
+    name: "auto.set", title: "Turn something automatic on or off", person: true, typed: ["key", "on"], args: { key: pick("Which one", Object.keys(AUTOMATIONS)), on: yes("On or off") },
+    run: async (ctx, c, a) => {
+      const key = a.key as AutomationKey;
+      const row = await ctx.db.query("automations").withIndex("by_key", (q) => q.eq("tenant", c.tenant).eq("key", key)).first();
+      if ((await automationOn(ctx, c.tenant, key)) !== a.on) {
+        if (row) await ctx.db.patch(row._id, { on: a.on, by: c.actor, at: c.now });
+        else await ctx.db.insert("automations", { tenant: c.tenant, key, on: a.on, by: c.actor, at: c.now });
+        await record(ctx, c, "auto.set", { key, on: a.on });
+      }
+      return { ok: true, key, on: a.on, say: `${AUTOMATIONS[key][0]}: ${a.on ? "on" : "off"}. ${AUTOMATIONS[key][a.on ? 1 : 2]}` };
+    },
+  }),
+  read({
+    name: "approval.list", title: "See what agents asked a person to decide", args: { id: opt(str("Only this one", 40)) },
+    run: async (ctx, c, a) => {
+      const rows = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant)).order("desc").take(100);
+      return { ok: true, approvals: (await Promise.all(rows.filter((r) => !a.id || r.approvalId === a.id).map((r) => approvalView(ctx, c, r)))).filter((x) => x !== null) };
+    },
+  }),
+  read({
+    name: "branch.list", title: "See branches nobody announced", args: {},
+    run: async (ctx, c) => {
+      const [rows, m, shut] = await Promise.all([ctx.db.query("gh_activity").withIndex("by_tenant", (q) => q.eq("tenant", c.tenant)).collect(), loadTenantMembership(ctx, c.tenant, { viewerLogin: c.login, now: c.now }), shutRepos(ctx, c)]);
+      return { ok: true, branches: rows.filter((r) => !r.matchedIntentId && !r.ignored && !shut.has(r.repo) && c.now - r.firstSeenAt >= UNANNOUNCED_GRACE_MS).map((r) => ({ id: r._id as string, repo: r.repo, branch: r.branch, pr: r.pr, by: m.ownerOf(r.author), at: r.firstSeenAt })) };
+    },
+  }),
+  write({
+    name: "branch.hide", title: "Hide a branch until its next push", typed: ["id"], args: { id: str("Branch row id", 80) },
+    run: async (ctx, c, a) => {
+      const id = ctx.db.normalizeId("gh_activity", a.id), row = id && (await ctx.db.get(id));
+      if (!row || row.tenant !== c.tenant) return fail(404, "not_found", "There is no such branch here.");
+      await ctx.db.patch(row._id, { ignored: true });
+      return { ok: true, say: `Hidden until the next push to ${row.branch ?? "it"}.` };
+    },
+  }),
+  write({
+    name: "branch.match", title: "Say which assignment a branch belongs to", typed: ["id", "item"], args: { id: str("Branch row id", 80), item: str("Assignment id", 40) },
+    run: async (ctx, c, a) => {
+      const id = ctx.db.normalizeId("gh_activity", a.id), row = id && (await ctx.db.get(id));
+      if (!row || row.tenant !== c.tenant) return fail(404, "not_found", "There is no such branch here.");
+      const item = await findItem(ctx, c, a.item);
+      if ("ok" in item) return item;
+      const intent = item.linkedIntentIds.at(-1);
+      await ctx.db.patch(row._id, intent ? { matchedIntentId: intent } : { ignored: true });
+      if (row.branch && !item.branch) await ctx.db.patch(item._id, { branch: row.branch, ...(item.repo ? {} : { repo: row.repo }) });
+      await record(ctx, c, "branch.match", { itemId: item.itemId, branch: row.branch });
+      return { ok: true, id: item.itemId, say: `${row.branch} belongs to “${item.title}”.` };
+    },
+  }),
+  read({
+    name: "overlap.list", title: "See work that touches the same files", args: {},
+    run: async (ctx, c) => {
+      const rows = await ctx.db.query("overlaps").withIndex("by_active", (q) => q.eq("active", true)).collect();
+      const out = await Promise.all(rows.map(async (o) => ({ o, sides: await Promise.all([o.a, o.b].map((id) => ctx.db.query("intents").withIndex("by_intentId", (q) => q.eq("intentId", id)).first())) })));
+      const shut = await shutRepos(ctx, c);
+      return { ok: true, overlaps: out.filter((x) => !shut.has(x.o.repo) && x.sides.every((s) => s?.tenant === c.tenant)).map(({ o, sides }) => ({ key: o.overlapKey, repo: o.repo, reason: o.reason, detail: o.detail, agreed: o.ackedAt !== undefined, between: sides.map((s) => ({ login: s!.login, what: s!.what, itemId: s!.workItemId })) })) };
+    },
+  }),
+  write({
+    name: "overlap.ok", title: "Say you talked and both carry on", typed: ["key"], args: { key: str("Overlap key", 600) },
+    run: async (ctx, c, a) => {
+      const o = await ctx.db.query("overlaps").withIndex("by_overlapKey", (q) => q.eq("overlapKey", a.key)).first();
+      const sides = o ? await Promise.all([o.a, o.b].map((id) => ctx.db.query("intents").withIndex("by_intentId", (q) => q.eq("intentId", id)).first())) : [];
+      if (!o || !sides.every((s) => s?.tenant === c.tenant)) return fail(404, "not_found", "There is no such overlap here.");
+      if (!sides.some((s) => s?.login === c.login)) return fail(403, "not_yours", "Only the two people working on it can say that.");
+      if (o.ackedAt === undefined) {
+        await ctx.db.patch(o._id, { ackedAt: c.now, ackedBy: c.login });
+        await appendEvent(ctx, { at: c.now, actor: c.actor, type: "overlap.seen", tenant: c.tenant, payload: { a: o.a, b: o.b, repo: o.repo, reason: o.reason, detail: o.detail, acked: true } });
+      }
+      return { ok: true, say: "Noted. Neither of you is reminded again unless a new file is shared." };
+    },
+  }),
+];
+
+/** Records an agent's call to a person-only action, once. */
+export async function askForApproval(ctx: MutationCtx, c: Caller, op: Op, args: Record<string, unknown>, why?: string) {
+  const argsJson = JSON.stringify(args);
+  const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
+  const same = open.find((x) => x.op === op.name && x.argsJson === argsJson && x.byLogin === c.login);
+  if (same) return { ok: true as const, asked: same.approvalId, say: `Already asked ${c.login}. Not decided yet.` };
+  const approvalId = newId("p");
+  const about = Object.entries(args).filter(([, v]) => typeof v !== "object").map(([k, v]) => `${k} ${v}`).join(", ");
+  await ctx.db.insert("approvals", { tenant: c.tenant, approvalId, op: op.name, argsJson, text: sanitizeOneLine(`${op.title}: ${about}${why ? `. ${why}` : ""}`, 400), byActor: c.actor, byLogin: c.login, state: "open", at: c.now });
+  await notify(ctx, c, c.login, { kind: "approval", needsYou: true, evenSelf: true, link: `/approvals/${approvalId}`, text: `Your agent asks you to decide: ${op.title.toLowerCase()} (${about}).` });
+  return { ok: true as const, asked: approvalId, pending: true, say: `A person decides this. Asked ${c.login}; nothing changed yet.` };
+}

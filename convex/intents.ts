@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import { onIntentTouched } from "./lib/coord";
 import { internalMutation } from "./_generated/server";
 import {
   EXPIRE_AFTER_TOUCH_MS,
@@ -344,6 +345,18 @@ export const touchIntent = internalMutation({
     });
 
     const overlaps = await recomputeOverlapsForIntent(ctx, updated, now);
+    // The assignment this work belongs to learns the same facts.
+    await onIntentTouched(ctx, {
+      tenant: updated.tenant,
+      itemId: updated.workItemId,
+      repo: updated.repo,
+      actor: updated.actor,
+      login: updated.login,
+      files: addedFiles,
+      branch: updated.branch,
+      prUrl: updated.prUrl,
+      now,
+    });
     return { intent: updated, overlaps };
   },
 });

@@ -15,7 +15,10 @@ import {
   type CheckContext,
   type ParsedGithubEvent,
 } from "./lib/github";
+import { automationOn, finish, getItem, notify, prRef } from "./lib/coord";
+import { isClosedState } from "./lib/projects";
 import { normalizeLogin, normalizeRepo } from "./lib/sanitize";
+import type { GithubSignal, PullRequestEvent } from "./lib/github";
 
 const CHECK_ACTIONS = new Set([
   "opened",
@@ -158,6 +161,158 @@ async function touchMatched(
   });
 }
 
+// ---------------------------------------------------------------------------
+// What GitHub says about a pull request, and what that means for its assignment
+// ---------------------------------------------------------------------------
+
+/** The assignment a pull request belongs to: linked by address, by announced work, or by branch. */
+async function itemForPr(
+  ctx: MutationCtx,
+  tenant: string,
+  pr: { url: string; repo: string; branch: string },
+  intent: Doc<"intents"> | null,
+): Promise<Doc<"work_items"> | null> {
+  if (intent?.workItemId) {
+    const item = await getItem(ctx, tenant, intent.workItemId);
+    if (item) return item;
+  }
+  const inRepo = await ctx.db
+    .query("work_items")
+    .withIndex("by_tenant_repo", (q) => q.eq("tenant", tenant).eq("repo", pr.repo))
+    .collect();
+  const open = inRepo.filter((i) => !isClosedState(i.state));
+  return (
+    inRepo.find((i) => i.linkedPrUrls.includes(pr.url)) ??
+    open.find((i) => i.branch === pr.branch) ??
+    null
+  );
+}
+
+async function trackPr(
+  ctx: MutationCtx,
+  tenant: string,
+  ev: PullRequestEvent,
+  intent: Doc<"intents"> | null,
+  now: number,
+): Promise<void> {
+  const repo = normalizeRepo(ev.repo);
+  const state = ev.merged ? "merged" : ev.action === "closed" ? "closed" : "open";
+  const row = await ctx.db
+    .query("pull_requests")
+    .withIndex("by_url", (q) => q.eq("tenant", tenant).eq("url", ev.url))
+    .first();
+  // Deliveries can arrive late or twice: a merge is never undone by an older event.
+  if (row?.state === "merged" && state !== "merged") return;
+  const item = await itemForPr(ctx, tenant, { ...ev, repo }, intent);
+  const facts = {
+    title: ev.title,
+    branch: ev.branch,
+    headSha: ev.headSha,
+    state,
+    itemId: item?.itemId ?? row?.itemId,
+    updatedAt: now,
+    ...(state === "merged" ? { mergedAt: row?.mergedAt ?? now } : {}),
+  } as const;
+  if (row) await ctx.db.patch(row._id, facts);
+  else {
+    await ctx.db.insert("pull_requests", {
+      tenant, repo, number: ev.number, url: ev.url, author: normalizeLogin(ev.author),
+      reviews: [], checks: [], openedAt: now, ...facts,
+    });
+  }
+  if (!item || isClosedState(item.state)) return;
+  const c = { tenant, login: normalizeLogin(ev.author), actor: `${normalizeLogin(ev.author)}/github`, now };
+  const linked = [...new Set([...item.linkedPrUrls, ev.url])];
+  if (state === "open") {
+    if (!item.linkedPrUrls.includes(ev.url) || item.state === "in_progress") {
+      await ctx.db.patch(item._id, {
+        linkedPrUrls: linked,
+        ...(item.state === "in_progress" ? { state: "in_review" as const } : {}),
+        ...(item.linkedPrUrls.includes(ev.url) ? {} : { progress: { text: `Opened ${prRef(ev.url)}`, by: c.actor, at: now } }),
+        updatedAt: now,
+      });
+    }
+    return;
+  }
+  if (state === "closed") {
+    await ctx.db.patch(item._id, {
+      ...(item.state === "in_review" ? { state: "in_progress" as const } : {}),
+      progress: { text: `${prRef(ev.url)} was closed without merging`, by: c.actor, at: now },
+      updatedAt: now,
+    });
+    await notify(ctx, c, item.ownerLogin, { kind: "pr_closed", itemId: item.itemId, evenSelf: true, text: `${prRef(ev.url)} was closed without merging. “${item.title}” is still open.` });
+  }
+}
+
+/** After a merge: the assignment is done, unless it still has another open pull request. */
+async function finishMerged(ctx: MutationCtx, tenant: string, ev: PullRequestEvent, now: number): Promise<void> {
+  const row = await ctx.db
+    .query("pull_requests")
+    .withIndex("by_url", (q) => q.eq("tenant", tenant).eq("url", ev.url))
+    .first();
+  const item = row?.itemId ? await getItem(ctx, tenant, row.itemId) : null;
+  if (!item || !(await automationOn(ctx, tenant, "close"))) return;
+  for (const url of item.linkedPrUrls) {
+    const other = await ctx.db
+      .query("pull_requests")
+      .withIndex("by_url", (q) => q.eq("tenant", tenant).eq("url", url))
+      .first();
+    if (other?.state === "open") return;
+  }
+  if (!item.linkedPrUrls.includes(ev.url)) {
+    await ctx.db.patch(item._id, { linkedPrUrls: [...item.linkedPrUrls, ev.url] });
+  }
+  const fresh = (await getItem(ctx, tenant, item.itemId))!;
+  await finish(ctx, { tenant, login: "lattice", actor: "lattice/auto", now }, fresh, { kind: "merged", ref: ev.url }, ev.title);
+}
+
+/** Reviews and check results, kept against the exact revision they are about. */
+export const recordSignal = internalMutation({
+  args: { signal: v.any(), now: v.optional(v.number()) },
+  handler: async (ctx, args): Promise<{ handled: string }> => {
+    const now = args.now ?? Date.now();
+    const s = args.signal as GithubSignal;
+    const tenant = s.owner.trim().toLowerCase();
+    if (!tenant) return { handled: "ignored" };
+    if (s.kind === "access") {
+      await ctx.runMutation(internal.vaultSync.accessChanged, { tenant, repo: s.repo && normalizeRepo(s.repo), login: s.login });
+      return { handled: "access_checked" };
+    }
+    if (s.kind === "installed") {
+      await ctx.runMutation(internal.vaultSync.onInstalled, { tenant });
+      return { handled: "repositories_checked" };
+    }
+    const repo = normalizeRepo(s.repo);
+    const rows = await ctx.db
+      .query("pull_requests")
+      .withIndex("by_repo", (q) => q.eq("tenant", tenant).eq("repo", repo))
+      .collect();
+    if (s.kind === "review") {
+      const pr = rows.find((r) => r.url === s.url);
+      if (!pr) return { handled: "review_unmatched" };
+      const by = normalizeLogin(s.by);
+      if (pr.reviews.some((r) => r.by === by && r.sha === s.sha && r.state === s.state)) return { handled: "review_known" };
+      await ctx.db.patch(pr._id, { reviews: [...pr.reviews, { by, sha: s.sha, state: s.state, at: now }].slice(-60), updatedAt: now });
+      const item = pr.itemId ? await getItem(ctx, tenant, pr.itemId) : null;
+      if (item && by !== pr.author && s.state !== "commented") {
+        await notify(ctx, { tenant, login: by, actor: `${by}/github`, now }, item.ownerLogin, {
+          kind: "review", itemId: item.itemId, needsYou: s.state === "changes_requested",
+          text: `${by} ${s.state === "approved" ? "approved" : "asked for changes on"} ${prRef(pr.url)}.`,
+        });
+      }
+      return { handled: "review_recorded" };
+    }
+    const hit = rows.filter((r) => r.headSha === s.sha);
+    for (const pr of hit) {
+      await ctx.db.patch(pr._id, {
+        checks: [...pr.checks.filter((k) => !(k.name === s.name && k.sha === s.sha)), { name: s.name, sha: s.sha, conclusion: s.conclusion, at: now }].slice(-60),
+        updatedAt: now,
+      });
+    }
+    return { handled: hit.length ? "check_recorded" : "check_unmatched" };
+  },
+});
+
 export const processEvent = internalMutation({
   args: { event: v.any(), now: v.optional(v.number()) },
   handler: async (
@@ -252,6 +407,7 @@ export const processEvent = internalMutation({
         ev.url,
         tenant,
       );
+      if (tenant) await trackPr(ctx, tenant, ev, intent, now);
       await upsertActivity(ctx, {
         repo,
         branch: ev.branch,
@@ -269,6 +425,7 @@ export const processEvent = internalMutation({
         .withIndex("by_repo_landedAt", (q) => q.eq("repo", repo))
         .collect();
       if (landings.some((l) => l.prUrl === ev.url)) {
+        if (tenant) await finishMerged(ctx, tenant, ev, now);
         return { handled: "pr_merged_already_landed" };
       }
       await ctx.runMutation(internal.landings.recordLanding, {
@@ -291,6 +448,7 @@ export const processEvent = internalMutation({
         tenant,
         payload: { repo, pr, url: ev.url, action: "merged" },
       });
+      if (tenant) await finishMerged(ctx, tenant, ev, now);
       return { handled: "pr_merged_landed" };
     }
 
@@ -304,6 +462,7 @@ export const processEvent = internalMutation({
       ev.url,
       tenant,
     );
+    if (tenant) await trackPr(ctx, tenant, ev, intent, now);
     const { created } = await upsertActivity(ctx, {
       repo,
       branch: ev.branch,
