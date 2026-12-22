@@ -180,6 +180,16 @@ try {
       await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
       await until(async () => (await item()).owner === "sam-demo", "the earlier owner"); assert.equal((await item()).branch, "work/flash"); assert.equal((await item()).agent, "gemini");
     });
+    await check("a milestone that was only said to be reached does not look proved", size, "/projects/offline-reader", async ({ page }) => {
+      const first = page.locator(".stone").first(); await first.getByText("Reported reached, awaiting proof").waitFor();
+      assert.deepEqual(await first.locator(".pbar i").evaluateAll((all) => all.map((i) => i.style.width)), ["0%", "100%"]);
+    });
+    await check("the evidence is one press from the decision", size, "/safeguards", async ({ page }) => {
+      await page.getByText("A double tap acts twice").waitFor();
+      await page.getByText("Pages never talk to the network").first().click(); await page.locator("#evidence summary").click();
+      await button(page, "See them").click(); await page.getByText("The saved list asked the network itself").waitFor();
+      const b = await page.locator("#evidence").boundingBox(); assert.ok(b.y >= 0 && b.y < page.viewportSize().height, "the evidence is in view");
+    });
     await check("a long form keeps its buttons and its way out in view", size, "/", async ({ page }) => {
       await page.locator(".barcta").click(); await page.locator(".newitem summary").click(); await page.waitForTimeout(200);
       const high = page.viewportSize().height;

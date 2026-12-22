@@ -374,7 +374,7 @@ main .coord-card, main .vision-card, main .milestone-block, main .item-card { ba
 main .coord-row { background: none; border: 0; border-radius: 0; padding: 8px 0; } main .coord-row + .coord-row { border-top: 1px solid var(--line); } main .overview-grid { gap: 8px 40px; } main .vision-head { text-transform: none; letter-spacing: 0; font-size: 13px; }
 main .repo-pill, main .ref { border: 0; background: none; padding: 0 8px 0 0; } main :is(.coord-row, .item-card) .btn.primary { background: #202026; border-color: var(--line-2); color: var(--fg); }
 main :is(.pill, .proj-slug, .repo-pill, .proj-counts, .meta-line, .item-meta, .coord-card .note, .vision-meta) { font-size: 13px; }
-@media (min-width: 1200px) { .pcard { grid-template-columns: minmax(0, 1fr) 380px; gap: 0 48px; align-items: start; } .pcard .pcols { margin-top: 3px; } .pcard .prog { flex: 1 1 100%; } .pcard .pbar { flex: 1; } .steps li > div:has(> :nth-child(2)) { grid-template-columns: 300px minmax(0, 1fr); gap: 6px 40px; } .steps li > div > h2 { grid-column: 1; } .steps li > div > .hint:nth-child(2) { grid-column: 1; } .steps li > div > :last-child:not(h2):not(.hint:nth-child(2)) { grid-column: 2; grid-row: 1 / 4; } }
+@media (min-width: 1200px) { .pcard { grid-template-columns: minmax(0, 1fr) minmax(0, 380px) 170px; gap: 0 48px; align-items: start; } .pcard .pcols { margin-top: 3px; } .pcard .prog { flex: 1 1 100%; } .pcard .pbar { flex: 1; } .steps li > div:has(> :nth-child(2)) { grid-template-columns: 300px minmax(0, 1fr); gap: 6px 40px; } .steps li > div > h2 { grid-column: 1; } .steps li > div > .hint:nth-child(2) { grid-column: 1; } .steps li > div > :last-child:not(h2):not(.hint:nth-child(2)) { grid-column: 2; grid-row: 1 / 4; } }
 /* The bar with New assignment stays while the page scrolls under it. */
 .bar { position: sticky; top: 0; z-index: 10; background: var(--panel); } html { scroll-padding-top: 60px; }
 .askedex { display: grid; gap: 8px; padding-bottom: 14px; border-bottom: 1px solid var(--line-2); } .askedex .btnrow { margin-top: 4px; } .connect { display: grid; gap: 10px; }
@@ -393,3 +393,12 @@ code.lines.cmd { white-space: pre; overflow-x: auto; overflow-wrap: normal; scro
 @media (max-width: 760px) { .modal.newitem { max-height: 88dvh; } .toast .tx { width: 40px; } }
 @media (max-width: 360px) { .subnav { gap: 0; margin-inline: -16px; padding-inline: 10px 14px; } .subnav a { padding-inline: 5px; font-size: 13px; } }
 .connect { grid-template-columns: minmax(0, 1fr); } .phone-you:empty { display: none; }
+/* Said to be done, and shown to be done, are not the same bar. */
+.pbar i.said { background: repeating-linear-gradient(135deg, var(--good) 0 2px, transparent 2px 5px); opacity: .8; }
+.stone.unproved .pin { background: none; color: #a5e6c6; box-shadow: inset 0 0 0 1px #4f8f74; }
+.cause { display: grid; gap: 2px; } .cause b { font-weight: 500; }
+.lnkbtn { border: 0; background: none; padding: 4px; font: inherit; color: var(--link); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; } #evidence:focus { outline: none; }
+@media (min-width: 1200px) { .pcard .pend { justify-content: space-between; flex-wrap: nowrap; } }
+@media (max-width: 1199px) { .pcard .pend { margin-top: 0; } }
+@media (max-width: 760px) { .toast > span { -webkit-line-clamp: 2; } }
+@media (max-width: 760px) { main .pinfo a { margin-block: -12px; } .pinfo { row-gap: 10px; } }

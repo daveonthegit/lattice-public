@@ -20,6 +20,8 @@ const RULED: Record<string, string> = { architecture: "Make the mistake impossib
 export function GuardNav() {
   return <nav className="subnav" aria-label="Safeguards">{[["/safeguards", "Rules"], ["/safeguards/repos", "Repositories"], ["/safeguards/changes", "Changes"], ["/safeguards/results", "Results"]].map(([to, name]) => <NavLink key={to} to={to!} end={to === "/safeguards"}>{name}</NavLink>)}</nav>;
 }
+/** The short name agents give a mistake, as words. */
+const named = (cause: string) => cause[0]!.toUpperCase() + cause.slice(1).replace(/-/g, " ");
 /** The question Now asks as well, wherever this safeguard is being looked at. */
 function AskedException({ e, title }: { e: Exception; title?: string }) {
   const who = useWho();
@@ -47,7 +49,7 @@ export function SafeguardsPage() {
       <div className="phead"><h1>Mistakes that should not come back</h1><p>When the same thing is corrected on two separate changes, an agent finds the cause and proposes a rule. You decide what the rule may do.</p></div>
       {!r.guards.length && !r.patterns.length ? <Empty title="Nothing keeps being corrected"><p>{r.single ? `${count(r.single, "correction")} so far, none of them twice.` : "Agents record corrections from reviews. You will see them here when one repeats."}</p></Empty> : null}
       {waiting.length || asked.length ? <section className="vsec"><h2>Ready to look at<span className="n">{waiting.length + asked.length}</span></h2><div className="cards">{asked.map((e) => <div key={e.id} className="ycard"><AskedException e={e} title={r.guards.find((g) => g.id === e.guard)?.title ?? "this rule"} /></div>)}{waiting.map((g) => <Link key={g.id} className="ycard link" to={`/safeguards/${g.id}`}><p className="ctext">{g.title}</p><p className="cwhy">{g.rootCause}</p><p className="quiet small">Corrected {g.corrections} times · {g.trial ? `finds ${g.trial.caughtPast} of ${g.trial.totalPast} past mistakes` : "not tried yet"} · {g.repos.join(", ")}</p></Link>)}</div></section> : null}
-      {r.patterns.length ? <section className="vsec"><h2>Corrected again and again</h2><p className="hint">No rule covers these yet. An agent proposes one when it next works here.</p>{r.patterns.map((p) => <Fold key={p.cause} title={p.said} side={`${p.times} changes`}><ul className="corrs">{p.corrections.map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>)}</section> : null}
+      {r.patterns.length ? <section className="vsec"><h2>Corrected again and again</h2><p className="hint">No rule covers these yet. An agent proposes one when it next works here.</p>{r.patterns.map((p) => <Fold key={p.cause} title={<span className="cause"><b>{named(p.cause)}</b><span className="quiet small">Last time: {p.said}</span></span>} side={`${p.times} changes`}><ul className="corrs">{p.corrections.map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>)}</section> : null}
       {on.length ? <section className="vsec"><h2>Watching now</h2><ul className="glist">{on.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b><span className="quiet"><span className="mono">{g.repos.join(", ")}</span> · found {count(g.caught, "problem")}{g.wrong ? ` · wrong ${g.wrong === 1 ? "once" : `${g.wrong} times`}` : ""}</span></Link><Level g={g} /></li>)}</ul></section> : null}
       {off.length ? <Fold title="Switched off" side={off.length}><ul className="glist">{off.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b></Link></li>)}</ul></Fold> : null}
     </main>
@@ -78,7 +80,7 @@ export function SafeguardPage() {
         {r.mayDecide ? asked.map((e) => <div key={e.id} className="askedex"><AskedException e={e} /></div>) : null}
         <h2><Level g={g} /></h2><p>{g.enforcement.text}</p>
         <ul className="cks">
-          <li className="ck ck-ok"><Icon name="refresh" /><span><b>Corrected {g.corrections} times</b></span></li>
+          <li className="ck ck-ok"><Icon name="refresh" /><span><b>Corrected {g.corrections} times</b> <button className="lnkbtn" onClick={() => { const at = document.getElementById("evidence"); at?.querySelector("details")?.setAttribute("open", ""); at?.scrollIntoView({ block: "start" }); at?.focus({ preventScroll: true }); }}>See them</button></span></li>
           {t ? <Proof ok={t.caughtPast >= t.totalPast && t.passedFixed >= t.totalFixed} name={`Finds ${t.caughtPast} of ${t.totalPast} past mistakes, accepts ${t.passedFixed} of ${t.totalFixed} corrections`} /> : <Proof ok={false} name="Not tried yet" />}
           {t ? <Proof ok={t.newStopped} name={t.newStopped ? "Only new mistakes count" : "New and old mistakes are not told apart"} /> : null}
           {wrong ? <Proof ok={false} name={`Wrong ${wrong === 1 ? "once" : `${wrong} times`}`} /> : null}
@@ -94,7 +96,7 @@ export function SafeguardPage() {
 
       <section className="dsec"><h2>Why</h2><p className="lead">{g.rootCause}</p>
         {r.page ? <PageRow p={r.page} /> : null}
-        <Fold title={`Corrected ${g.corrections} times before`} open={g.level === "proposed"}><ul className="corrs">{r.corrections.filter((c) => !g.startedAt || c.at <= g.startedAt).map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>
+        <div id="evidence" tabIndex={-1}><Fold title={`Corrected ${g.corrections} times before`} open={g.level === "proposed"}><ul className="corrs">{r.corrections.filter((c) => !g.startedAt || c.at <= g.startedAt).map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold></div>
         {g.startedAt ? <p className={r.since ? "warnish" : "quiet"}>{r.since ? `It still happened ${r.since === 1 ? "once" : `${r.since} times`} since it started. The rule needs another look.` : Date.now() - g.startedAt < 7 * 86_400_000 ? `Started ${day(g.startedAt)}. Too early to say whether it helps.` : `It has not come back since ${day(g.startedAt)}.`}</p> : null}
       </section>
 

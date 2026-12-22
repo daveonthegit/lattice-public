@@ -23,7 +23,7 @@ const unproved = (t: Tally) => { const n = t.done - t.proved; return n < t.done 
 /** Finished work as a bar. */
 export function Progress({ t, label = true }: { t: Tally; label?: boolean }) {
   const p = (n: number) => `${t.total ? (100 * n) / t.total : 0}%`;
-  return <span className="prog"><span className="pbar" aria-hidden="true"><i style={{ width: p(t.done) }} /></span>{label ? <span className="ptext">{t.total ? `${t.done} of ${t.total} done` : "Nothing planned yet"}</span> : <span className="sr-only">{t.done} of {t.total} done</span>}</span>;
+  return <span className="prog"><span className="pbar" aria-hidden="true"><i style={{ width: p(t.proved) }} /><i className="said" style={{ width: p(t.done - t.proved) }} /></span>{label ? <span className="ptext">{t.total ? `${t.done} of ${t.total} done` : "Nothing planned yet"}</span> : <span className="sr-only">{t.done} of {t.total} done</span>}</span>;
 }
 
 export function ProjectsRoad() {
@@ -43,7 +43,7 @@ export function ProjectsRoad() {
           {p.goal ? <span className="pgoal">{p.goal}</span> : null}
           {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}</span> : null}
           {p.next ? <span className="pnow"><span className="quiet">Can move now</span> {p.next.title}</span> : null}</span>
-          <span className="pcols"><Progress t={p.progress} /><span>{p.milestones ? `${p.reached} of ${p.milestones} milestones` : ""}</span><span className={p.blockers ? "warnish" : "quiet"}>{p.blockers ? `${p.blockers} held up` : "Nothing held up"}</span><span>{p.target ? `by ${day(p.target)}` : "No date"}</span><span className="faces">{p.people.map((l) => <Face key={l} login={l} />)}<span className="sr-only">{p.people.map((l) => who(l)).join(", ")}</span></span></span>
+          <span className="pcols"><Progress t={p.progress} /><span>{p.milestones ? `${p.reached} of ${p.milestones} milestones` : ""}</span><span className={p.blockers ? "warnish" : "quiet"}>{p.blockers ? `${p.blockers} held up` : "Nothing held up"}</span></span><span className="pcols pend"><span>{p.target ? `by ${day(p.target)}` : "No date"}</span><span className="faces">{p.people.map((l) => <Face key={l} login={l} />)}<span className="sr-only">{p.people.map((l) => who(l)).join(", ")}</span></span></span>
         </Link></li>))}</ul>
       <p className="lfoot"><Link className="lnk" to="/backlogs">Import a project from a file</Link></p>
       {old.length ? <Fold title="Finished and stored away" side={old.length}><ul className="plain">{old.map((p) => <li key={p.id}><Link className="ilink" to={`/projects/${p.id}`}>{p.name}</Link></li>)}</ul></Fold> : null}
@@ -90,13 +90,13 @@ export function RoadmapPage() {
 const STAGE_WORD: Record<string, string> = { reached: "Reached", waiting: "Waits", ready: "Ready to confirm", "under way": "Under way", "not started": "Not started" };
 function StoneRow({ m, project, open: first, all, n }: { m: Stone; project: string; open: boolean; all: Stone[]; n: number }) {
   const [open, setOpen] = useState(first || m.stage === "ready" || m.stage === "under way"), [mode, setMode] = useState<"done" | "edit" | null>(null), { openNew } = useApp();
-  const end = () => setMode(null), id = `m-${m.id}`;
+  const end = () => setMode(null), id = `m-${m.id}`, claimed = m.stage === "reached" && m.progress.done > m.progress.proved;
   const edit: Field[] = [{ name: "title", label: "What is true when it is reached", value: m.title, max: 120 }, { name: "summary", label: "More detail", kind: "text", optional: true, value: m.summary, max: 1000 }, { name: "target", label: "Target date", kind: "date", optional: true, value: m.target }];
   return (
-    <li className={`stone s-${m.stage.replace(" ", "-")}`}>
+    <li className={`stone s-${m.stage.replace(" ", "-")}${claimed ? " unproved" : ""}`}>
       <span className="pin" aria-hidden="true">{m.stage === "reached" ? <Icon name="check" size="sm" /> : n}</span>
       <button className="shead" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
-        <span className="stitle">{m.title}</span><span className="smeta"><span className={m.late ? "warnish" : ""}>{m.late ? "Late" : STAGE_WORD[m.stage] ?? m.stage}</span>{m.target && m.stage !== "reached" ? <span>by {day(m.target)}</span> : null}<Progress t={m.progress} /></span><Icon name="alt-arrow-down" size="sm" />
+        <span className="stitle">{m.title}</span><span className="smeta"><span className={m.late ? "warnish" : ""}>{m.late ? "Late" : claimed ? "Reported reached, awaiting proof" : STAGE_WORD[m.stage] ?? m.stage}</span>{m.target && m.stage !== "reached" ? <span>by {day(m.target)}</span> : null}<Progress t={m.progress} /></span><Icon name="alt-arrow-down" size="sm" />
       </button>
       {open ? <div className="sin" id={id}>
         {m.summary ? <p className="quiet">{m.summary}</p> : null}
