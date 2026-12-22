@@ -31,7 +31,7 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
   const start1 = todo ? <Link className="startline" to="/start"><span className="ring" style={{ ["--p" as string]: `${(100 * steps!.filter((s) => s.done).length) / steps!.length}%` }} /><span><b>First steps</b><span className="quiet">{compact ? `${steps!.filter((s) => s.done).length}/${steps!.length}` : `Next: ${todo.title.toLowerCase()}`}</span></span><Icon name="alt-arrow-right" size="sm" /></Link> : null;
   return (
     <div className={`you${compact ? " compact" : ""}`}>
-      <div className="yhead"><h2>For you{n ? <span className="n">{n}</span> : null}</h2><span className="ylinks">{compact ? <a className="quiet lnk0" href="#work">Active work<Icon name="alt-arrow-down" size="sm" /></a> : null}<Link className="quiet lnk0" to="/asks?new=1">{compact ? "Ask" : "Ask a teammate"}</Link></span></div>
+      <div className="yhead"><h2>For you{n ? <>{" "}<span className="n">{n}</span></> : null}</h2><span className="ylinks">{compact ? <a className="quiet lnk0" href="#work">Active work<Icon name="alt-arrow-down" size="sm" /></a> : null}<Link className="quiet lnk0" to="/asks?new=1">{compact ? "Ask" : "Ask a teammate"}</Link></span></div>
       {n === 0 ? <p className="calm" tabIndex={-1}><Icon name="check-circle" size="sm" />Nothing waits for you.</p> : null}
       <Cards one={!!compact} cards={[
         ...inbox.offers.map((o) => [o.id, o.title, <Offer key={o.id} o={o} now={inbox.at} />] as const),
@@ -132,7 +132,7 @@ function News({ inbox, compact }: { inbox: Inbox; compact?: boolean }) {
   if (compact && !all) return <button className="newsline" onClick={() => setAll(true)}><span>What changed</span><span className="n">{fresh.length || "Nothing new"}</span><Icon name="alt-arrow-right" size="sm" /></button>;
   return (
     <section className="news">
-      <div className="yhead"><h3>What changed{fresh.length ? <span className="n">{fresh.length}</span> : null}</h3>{fresh.length ? <button className="quiet lnk0" onClick={() => void act("inbox.seen", {}, { quiet: true })}>Mark as read</button> : null}</div>
+      <div className="yhead"><h3>What changed{fresh.length ? <>{" "}<span className="n">{fresh.length}</span></> : null}</h3>{fresh.length ? <button className="quiet lnk0" onClick={() => void act("inbox.seen", {}, { quiet: true })}>Mark as read</button> : null}</div>
       {!fresh.length && !all ? <p className="calm">You are up to date.</p> : null}
       <ul>{list.map((n) => { const to = n.itemId ? `/a/${n.itemId}` : n.link; const body = <><span className={`ndot${n.read ? " read" : ""}`} aria-hidden="true" /><span>{named(n.text)}</span><time>{ago(n.at, inbox.at).replace(" ago", "")}</time></>; return <li key={n.id}>{to ? <Link to={to} onClick={() => void act("inbox.seen", { ids: [n.id] }, { quiet: true })}>{body}</Link> : <div>{body}</div>}</li>; })}</ul>
       {!all && news.length > list.length ? <button className="more" onClick={() => setAll(true)}>{fresh.length > list.length ? `${fresh.length - list.length} more` : "Earlier"}</button> : null}

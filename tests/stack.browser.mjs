@@ -328,6 +328,15 @@ try {
     const row = page.locator("#finished li").filter({ hasText: "Keep articles in one database" });
     await row.waitFor(); assert.match(await row.innerText(), /200 articles open in 15 ms/);
   });
+  await check("taking over says beforehand where the work goes on and what may be missing", "desktop", (ids) => `/a/${ids.flash}`, async ({ page }) => {
+    await button(page, "Take over").click();
+    await page.getByText("You go on from work/flash, on a branch of your own. What gemini has not pushed is not there yet.").waitFor();
+  });
+  await check("similar work says what it waits for, and a count is not read as part of a word", "desktop", "/", async ({ page }) => {
+    await page.getByRole("heading", { name: "For you 3", exact: true }).waitFor();
+    await button(page, "New assignment", false).first().click(); await page.locator("#n-title").fill("Fetch new articles in the background");
+    assert.match(await page.locator(".alike button").first().innerText(), /Free · waits for #1/);
+  });
   await check("More holds every page the tabs do not", "phone", "/", async ({ page }) => {
     await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Questions" }).click();
     await page.getByRole("heading", { name: "Questions", level: 1 }).waitFor(); assert.equal(await page.locator("dialog[open]").count(), 0);

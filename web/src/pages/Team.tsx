@@ -70,7 +70,7 @@ export function PersonPage() {
       <div className="phead row-h"><div className="pface"><Face login={r.login} size="lg" /><div><h1>{name}{r.you ? <span className="quiet"> (you)</span> : null}</h1>
         <p>{r.agents.length ? r.agents.map((a) => `${a.agent}, last seen ${ago(a.seenAt, r.at)}`).join(" · ") : "No agent has reported yet"}</p></div></div>
         {r.you ? null : <Link className="btn" to={`/asks?new=1&to=${r.login}`}><Icon name="chat-round-line" size="sm" />Ask {name}</Link>}</div>
-      <section className="vsec"><h2>Responsible for<span className="n">{r.items.length}</span></h2>{r.items.length ? <WorkRows items={r.items} now={r.at} people={false} /> : <p className="calm">Nothing right now.</p>}</section>
+      <section className="vsec"><h2>Responsible for{" "}<span className="n">{r.items.length}</span></h2>{r.items.length ? <WorkRows items={r.items} now={r.at} people={false} /> : <p className="calm">Nothing right now.</p>}</section>
       {r.helping.length ? <section className="vsec"><h2>Helping with</h2><WorkRows items={r.helping} now={r.at} /></section> : null}
       {r.branches.length ? <section className="vsec"><h2>Unlinked branches</h2><BranchRows rows={r.branches} now={r.at} people={false} /></section> : null}
       <section className="vsec"><h2>Finished in the last two weeks</h2>{r.done.length ? <DoneRows items={r.done} now={r.at} /> : <p className="calm">Nothing reported.</p>}</section>
@@ -88,7 +88,7 @@ export function RepoPage() {
     <main className="wide">
       <div className="phead row-h"><div><h1 className="mono">{r.repo}</h1><p className="links">{r.projects.map((p) => <Link key={p.id} className="lnk" to={`/projects/${p.id}`}>{p.name}</Link>)}{r.pages ? <Link className="lnk" to="/knowledge/map">{count(r.pages, "page")}</Link> : null}<Link className="lnk" to={`/safeguards/repos/${r.repo}`}>Safeguards</Link></p></div>
         <div className="btnrow">{r.main ? <Link className="btn" to={pageUrl(r.main)}><Icon name="notebook" size="sm" />How it works</Link> : null}<a className="btn ghost" href={`https://github.com/${org}/${r.repo}`} target="_blank" rel="noreferrer">GitHub<Icon name="square-share-line" size="sm" /></a></div></div>
-      <section className="vsec"><h2>Open work<span className="n">{r.items.length}</span></h2>{r.items.length ? <WorkRows items={r.items} now={r.at} /> : <p className="calm">Nothing is planned here.</p>}</section>
+      <section className="vsec"><h2>Open work{" "}<span className="n">{r.items.length}</span></h2>{r.items.length ? <WorkRows items={r.items} now={r.at} /> : <p className="calm">Nothing is planned here.</p>}</section>
       {r.changing.length ? <section className="vsec"><h2>Files being changed</h2><ul className="held">{r.changing.map((f) => <li key={f.path + f.id}><Link to={`/a/${f.id}`}><b className="mono">{f.path}</b><span>{f.n ? `#${f.n} ` : ""}{f.title}</span></Link></li>)}</ul></section> : null}
       {r.branches.length ? <section className="vsec"><h2>Unlinked branches</h2><BranchRows rows={r.branches} now={r.at} /></section> : null}
       <section className="vsec"><h2>Finished in the last two weeks</h2>{r.done.length ? <DoneRows items={r.done} now={r.at} people /> : <p className="calm">Nothing reported.</p>}</section>
@@ -141,10 +141,10 @@ export function QuestionsPage() {
         { name: "to", label: "Who", kind: "pick", value: params.get("to") ?? "", options: [["", "Choose a person"], ...everyone.map((l): [string, string] => [l, who(l, false)]), ["@all", "Everyone: the first answer counts"]] },
         { name: "text", label: "Question", kind: "text", max: 280, value: params.get("text") ?? (repo ? `What would be a good first change in ${repo}, and how should I verify it?` : ""), hint: "One that yes or no can answer is answered fastest." }]} submit="Ask" onDone={end} onCancel={end} /></div> : null}
       {!open ? <Waiting rows={3} /> : <div className="roadcols even"><div>
-        <section className="vsec"><h2>For you<span className="n">{yours.length || ""}</span></h2>{yours.length ? <ul className="qlist">{yours.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm"><Icon name="check-circle" size="sm" />Nobody waits for your answer.</p>}</section>
+        <section className="vsec"><h2>For you{" "}<span className="n">{yours.length || ""}</span></h2>{yours.length ? <ul className="qlist">{yours.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm"><Icon name="check-circle" size="sm" />Nobody waits for your answer.</p>}</section>
         {closed.length ? <Fold title="Answered in the last two weeks" side={closed.length} open={closed.some((a) => a.id === target)}><ul className="qlist">{closed.map((a) => <li key={a.id} id={`q-${a.id}`} tabIndex={-1}><Face login={a.from} /><div><p>{a.text}</p><p className="quiet">{a.by && a.state !== "withdrawn" ? `${who(a.by)}: ` : ""}<b>{[SAID[a.state], a.reply && named(a.reply)].filter(Boolean).join(". ") || "Done"}</b></p></div><time>{ago(a.answeredAt ?? a.at, Date.now())}</time></li>)}</ul></Fold> : null}
         {target && !all.concat(closed).some((a) => a.id === target) ? <p className="hint" role="status">That question was settled more than two weeks ago, or was not for you.</p> : null}</div>
-        <section className="vsec"><h2>You asked<span className="n">{wait.length || ""}</span></h2>{wait.length ? <ul className="qlist">{wait.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm">You wait for nobody.</p>}</section></div>}
+        <section className="vsec"><h2>You asked{" "}<span className="n">{wait.length || ""}</span></h2>{wait.length ? <ul className="qlist">{wait.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm">You wait for nobody.</p>}</section></div>}
     </main>
   );
 }

@@ -58,7 +58,7 @@ function Pages() {
       </SectionHead>
       {groups.map(([kind, pages]) => (
         <section key={kind} className="kgroup" aria-label={kindLabel(kind)}>
-          <h3>{kind === "project" ? "Project guides" : kindLabel(kind)}<span className="n">{pages.length}</span></h3>
+          <h3>{kind === "project" ? "Project guides" : kindLabel(kind)}{" "}<span className="n">{pages.length}</span></h3>
           <ul className="kpages">
             {pages.map((p) => (
               <li key={p.path}>
