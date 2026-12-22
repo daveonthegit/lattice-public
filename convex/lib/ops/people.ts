@@ -67,7 +67,8 @@ export const PEOPLE: Op[] = [
     name: "inbox.list", title: "See what needs you", core: true, args: {},
     run: async (ctx, c) => {
       const n = await needsYou(ctx, c);
-      return { ok: true, at: c.now, ...n, count: n.asks.length + n.requests.length + n.offers.length + (c.person ? n.approvals.filter((a) => a.mine).length + n.exceptions.length : 0), unread: n.notices.filter((x) => !x.read).length };
+      const here = n.asks.length + n.requests.length + n.offers.length, decide = n.approvals.filter((a) => a.mine).length + n.exceptions.length;
+      return { ok: true, at: c.now, ...n, ...(c.person ? {} : { forPerson: decide, say: `${here ? `${here} ${here === 1 ? "thing waits" : "things wait"} for your answer.` : "Nothing waits for your answer."}${decide ? ` ${decide} more ${decide === 1 ? "is" : "are"} for ${c.login} to decide, on the web page.` : ""}` }), count: here + (c.person ? decide : 0), unread: n.notices.filter((x) => !x.read).length };
     },
   }),
   write({

@@ -4,7 +4,7 @@ import { CLOSE, closeness } from "../../convex/lib/similar";
 import { useAct, useBusy, useRead } from "./ops";
 import type { ItemView } from "./bits";
 import { useApp, useWho } from "./ctx";
-import { Kbd } from "./ui";
+import { Icon, Kbd } from "./ui";
 
 export interface NewDefaults { title?: string; project?: string; milestone?: string; repo?: string }
 
@@ -45,12 +45,12 @@ export function NewAssignment({ defaults, onClose, repos }: { defaults: NewDefau
   });
   return (
     <form className="modal newitem" onSubmit={(e) => { e.preventDefault(); void submit(); }} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.repeat && !e.nativeEvent.isComposing) { e.preventDefault(); void submit(); } }}>
-      <h2>New assignment</h2>
+      <div className="mhead"><h2>New assignment</h2><button type="button" className="btn ghost icon" aria-label="Close" onClick={onClose}><Icon name="close" /></button></div>
       <div className="fline"><label htmlFor="n-title">What should exist when it is done</label><input id="n-title" className="field" data-initial maxLength={160} autoComplete="off" value={v.title} onChange={(e) => set({ title: e.target.value })} {...told("n-title")} />{says("n-title")}</div>
       {like.length ? <div className="alike" role="status"><p>This looks like work already on the list. Open it to help, or add yours if it is different.</p>{like.map((i) => <button key={i.id} type="button" onClick={() => { onClose(); nav(`/a/${i.id}`); }}><b>#{i.n} {i.title}</b><span>{i.owner ? who(i.owner) : "Free"}</span></button>)}</div> : null}
       <div className="fpair">
         <div className="fline"><label htmlFor="n-project">{none ? "First project" : "Project"}</label>{none ? <input id="n-project" className="field" maxLength={120} autoComplete="off" value={v.newProject} onChange={(e) => set({ newProject: e.target.value })} {...told("n-project")} /> : <select id="n-project" className="field" value={project} onChange={(e) => set({ project: e.target.value })} {...told("n-project")}><option value="">Choose a project</option>{open.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>}{says("n-project")}{near && at !== "n-project" ? <p className="hint">Same as #{near.n}</p> : null}</div>
-        <div className="fline"><span className="flabel" id="n-size">Size</span><div className="sizepick" role="group" aria-labelledby="n-size">{([["S", "Hours"], ["M", "A day or two"], ["L", "Longer"]] as const).map(([s, name]) => <button key={s} type="button" aria-pressed={v.size === s} aria-label={name} title={name} onClick={() => set({ size: s })}>{s}</button>)}</div></div>
+        <div className="fline"><span className="flabel" id="n-size">Size</span><div className="sizepick" role="group" aria-labelledby="n-size">{([["S", "Hours"], ["M", "A day or two"], ["L", "Longer"]] as const).map(([s, name]) => <button key={s} type="button" aria-pressed={v.size === s} aria-label={name} title={name} onClick={() => set({ size: s })}>{s}</button>)}</div><p className="hint">{{ S: "Hours", M: "A day or two", L: "Longer" }[v.size]}</p></div>
       </div>
       <details className="fold"><summary>More: repository, details, what comes first</summary><div className="fold-in form">
         <div className="fline"><label htmlFor="n-repo">Repository</label>{known.length ? <select id="n-repo" className="field" value={v.repo} onChange={(e) => set({ repo: e.target.value })}><option value="">None, or not known yet</option>{known.map((r) => <option key={r} value={r}>{r}</option>)}</select> : <input id="n-repo" className="field" autoComplete="off" value={v.repo} onChange={(e) => set({ repo: e.target.value })} />}</div>
@@ -59,7 +59,7 @@ export function NewAssignment({ defaults, onClose, repos }: { defaults: NewDefau
         <label className="check"><input type="checkbox" checked={v.mine} onChange={(e) => set({ mine: e.target.checked })} />I am responsible for it</label>
       </div></details>
       {err && !at ? <p className="errline" role="alert">{err}</p> : <p className="hint">{none ? "A project gives assignments a goal and an order. You can change it later. " : ""}It goes to the end of the list. {v.mine ? "Your agent takes it when it is free." : "Any agent can take it."}</p>}
-      <div className="btnrow"><button className="btn primary" aria-disabled={busy}>Add it<Kbd k="⌘↵" /></button><button type="button" className="btn ghost" onClick={onClose}>Cancel<kbd>Esc</kbd></button></div>
+      <div className="btnrow mfoot"><button className="btn primary" aria-disabled={busy}>Add it<Kbd k="⌘↵" /></button><button type="button" className="btn ghost" onClick={onClose}>Cancel<kbd>Esc</kbd></button></div>
     </form>
   );
 }

@@ -19,11 +19,13 @@ interface Inbox {
   notices: Array<{ id: string; kind: string; text: string; itemId?: string; link?: string; at: number; read: boolean; by: string }>;
 }
 
-export function ForYou({ compact }: { compact?: boolean }) {
+export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean }) {
   const inbox = useSteady(useRead<Inbox>("inbox.list")), start = useRead("start.show");
   if (!inbox) return compact ? null : <div className="you"><h2>For you</h2><Waiting rows={3} label="Loading what needs you" /></div>;
   if (!inbox.ok) return null;
   const mine = inbox.approvals.filter((a) => a.mine), n = inbox.asks.length + inbox.requests.length + inbox.offers.length + mine.length + inbox.exceptions.length;
+  // With nothing on the list either, the list below says how to begin.
+  if (bare && !n) return null;
   const steps = start?.ok && !start.hidden && !start.complete ? (start.steps as Array<{ title: string; done: boolean }>) : null;
   const todo = steps?.find((s) => !s.done);
   const start1 = todo ? <Link className="startline" to="/start"><span className="ring" style={{ ["--p" as string]: `${(100 * steps!.filter((s) => s.done).length) / steps!.length}%` }} /><span><b>First steps</b><span className="quiet">{compact ? `${steps!.filter((s) => s.done).length}/${steps!.length}` : `Next: ${todo.title.toLowerCase()}`}</span></span><Icon name="alt-arrow-right" size="sm" /></Link> : null;

@@ -105,7 +105,7 @@ export function usage(op: Op): string {
   return [
     "lattice",
     op.name.replace(".", " "),
-    ...typed.map((k) => (op.args[k]!.optional ? `[${k}]` : `<${k}>`)),
+    ...typed.map((k) => { const a = op.args[k]!, name = a.oneOf && a.oneOf.length <= 7 ? a.oneOf.join("|") : k; return a.optional ? `[${name}]` : `<${name}>`; }),
     ...flags.map((k) => (op.args[k]!.optional ? `[--${k} …]` : `--${k} …`)),
   ].join(" ");
 }

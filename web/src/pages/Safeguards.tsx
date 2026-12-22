@@ -20,6 +20,12 @@ const RULED: Record<string, string> = { architecture: "Make the mistake impossib
 export function GuardNav() {
   return <nav className="subnav" aria-label="Safeguards">{[["/safeguards", "Rules"], ["/safeguards/repos", "Repositories"], ["/safeguards/changes", "Changes"], ["/safeguards/results", "Results"]].map(([to, name]) => <NavLink key={to} to={to!} end={to === "/safeguards"}>{name}</NavLink>)}</nav>;
 }
+/** The question Now asks as well, wherever this safeguard is being looked at. */
+function AskedException({ e, title }: { e: Exception; title?: string }) {
+  const who = useWho();
+  return <><p className="ctext">{title ? <>Let <span className="mono">{file(e.path)}</span> break “{title}”?</> : <>{who(e.by)} asks to let <span className="mono">{file(e.path)}</span> break it</>}</p><p className="cwhy">{e.why}</p>{title ? <p className="quiet small">Asked by {who(e.by, "you")} · <Link className="lnk" to={`/safeguards/${e.guard}`}>See the safeguard</Link></p> : null}
+    <div className="btnrow"><Do op="guard.decide" args={{ exception: e.id, answer: "agree" }} kind="primary">Allow for {Math.max(1, Math.round((e.until - Date.now()) / 86_400_000))} days</Do><Do op="guard.decide" args={{ exception: e.id, answer: "refuse" }}>Refuse</Do></div></>;
+}
 const Level = ({ g }: { g: Pick<Guard, "level" | "levelName"> }) => <span className={`lvl l-${g.level}`}>{g.levelName}</span>;
 
 function Compare({ c }: { c: Correction }) {
@@ -35,12 +41,12 @@ export function SafeguardsPage() {
   useTitle("Safeguards");
   if (!r) return <main className="wide"><GuardNav /><Waiting rows={6} label="Loading safeguards" /></main>;
   if (!r.ok) return <Missing r={r} what="page" />;
-  const waiting = r.guards.filter((g) => g.level === "proposed"), on = r.guards.filter((g) => !["proposed", "retired"].includes(g.level)), off = r.guards.filter((g) => g.level === "retired");
+  const waiting = r.guards.filter((g) => g.level === "proposed"), on = r.guards.filter((g) => !["proposed", "retired"].includes(g.level)), off = r.guards.filter((g) => g.level === "retired"), asked = r.exceptions.filter((e) => e.state === "asked");
   return (
     <main className="wide guards"><GuardNav />
       <div className="phead"><h1>Mistakes that should not come back</h1><p>When the same thing is corrected on two separate changes, an agent finds the cause and proposes a rule. You decide what the rule may do.</p></div>
       {!r.guards.length && !r.patterns.length ? <Empty title="Nothing keeps being corrected"><p>{r.single ? `${count(r.single, "correction")} so far, none of them twice.` : "Agents record corrections from reviews. You will see them here when one repeats."}</p></Empty> : null}
-      {waiting.length ? <section className="vsec"><h2>Ready to look at<span className="n">{waiting.length}</span></h2><div className="cards">{waiting.map((g) => <Link key={g.id} className="ycard link" to={`/safeguards/${g.id}`}><p className="ctext">{g.title}</p><p className="cwhy">{g.rootCause}</p><p className="quiet small">Corrected {g.corrections} times · {g.trial ? `finds ${g.trial.caughtPast} of ${g.trial.totalPast} past mistakes` : "not tried yet"} · {g.repos.join(", ")}</p></Link>)}</div></section> : null}
+      {waiting.length || asked.length ? <section className="vsec"><h2>Ready to look at<span className="n">{waiting.length + asked.length}</span></h2><div className="cards">{asked.map((e) => <div key={e.id} className="ycard"><AskedException e={e} title={r.guards.find((g) => g.id === e.guard)?.title ?? "this rule"} /></div>)}{waiting.map((g) => <Link key={g.id} className="ycard link" to={`/safeguards/${g.id}`}><p className="ctext">{g.title}</p><p className="cwhy">{g.rootCause}</p><p className="quiet small">Corrected {g.corrections} times · {g.trial ? `finds ${g.trial.caughtPast} of ${g.trial.totalPast} past mistakes` : "not tried yet"} · {g.repos.join(", ")}</p></Link>)}</div></section> : null}
       {r.patterns.length ? <section className="vsec"><h2>Corrected again and again</h2><p className="hint">No rule covers these yet. An agent proposes one when it next works here.</p>{r.patterns.map((p) => <Fold key={p.cause} title={p.said} side={`${p.times} changes`}><ul className="corrs">{p.corrections.map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>)}</section> : null}
       {on.length ? <section className="vsec"><h2>Watching now</h2><ul className="glist">{on.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b><span className="quiet"><span className="mono">{g.repos.join(", ")}</span> · found {count(g.caught, "problem")}{g.wrong ? ` · wrong ${g.wrong === 1 ? "once" : `${g.wrong} times`}` : ""}</span></Link><Level g={g} /></li>)}</ul></section> : null}
       {off.length ? <Fold title="Switched off" side={off.length}><ul className="glist">{off.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b></Link></li>)}</ul></Fold> : null}
@@ -61,7 +67,7 @@ export function SafeguardPage() {
   if (!r) return <main className="wide"><GuardNav /><Waiting rows={6} /></main>;
   if (!r.ok) return <Missing r={r} what="safeguard" />;
   const g = r.guard, t = g.trial, agent = g.by.split("/")[1];
-  const wrong = r.hits.filter((h) => h.wrong).length;
+  const wrong = r.hits.filter((h) => h.wrong).length, asked = r.exceptions.filter((e) => e.state === "asked");
   const rungs = g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)), then = rungs[rungs.findIndex((n) => n.level === g.level) + 1];
   return (
     <main className="wide guards">
@@ -69,6 +75,7 @@ export function SafeguardPage() {
       <div className="gcols"><div className="phead"><h1>{g.title}</h1><p>{g.remedy}</p></div>
 
       <aside className="decide" aria-label="Where it stands">
+        {r.mayDecide ? asked.map((e) => <div key={e.id} className="askedex"><AskedException e={e} /></div>) : null}
         <h2><Level g={g} /></h2><p>{g.enforcement.text}</p>
         <ul className="cks">
           <li className="ck ck-ok"><Icon name="refresh" /><span><b>Corrected {g.corrections} times</b></span></li>
@@ -88,7 +95,7 @@ export function SafeguardPage() {
       <section className="dsec"><h2>Why</h2><p className="lead">{g.rootCause}</p>
         {r.page ? <PageRow p={r.page} /> : null}
         <Fold title={`Corrected ${g.corrections} times before`} open={g.level === "proposed"}><ul className="corrs">{r.corrections.filter((c) => !g.startedAt || c.at <= g.startedAt).map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>
-        {g.startedAt ? <p className={r.since ? "warnish" : "quiet"}>{r.since ? `It still happened ${r.since === 1 ? "once" : `${r.since} times`} since it started. The rule needs another look.` : `It has not come back since ${day(g.startedAt)}.`}</p> : null}
+        {g.startedAt ? <p className={r.since ? "warnish" : "quiet"}>{r.since ? `It still happened ${r.since === 1 ? "once" : `${r.since} times`} since it started. The rule needs another look.` : Date.now() - g.startedAt < 7 * 86_400_000 ? `Started ${day(g.startedAt)}. Too early to say whether it helps.` : `It has not come back since ${day(g.startedAt)}.`}</p> : null}
       </section>
 
       <section className="dsec"><h2>Does it work?</h2>
@@ -104,11 +111,11 @@ export function SafeguardPage() {
       </section>
 
       {g.level !== "retired" ? <section className="dsec"><h2>What it may do</h2>
-        <ol className="ladder">{g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)).map((n) => { const here = n.level === g.level; return <li key={n.level} className={here ? "here" : ""} aria-current={here || undefined}><span className="rung" aria-hidden="true">{here ? <Icon name="check" size="sm" /> : n.missing.length ? <Icon name="lock-keyhole-minimalistic" size="sm" /> : null}</span><div><b>{n.name}</b>{here ? <span className="nowpill">Now</span> : null}<p>{n.level === "block" ? here ? g.enforcement.text : "Fails the check on a new mistake. Older places never count." : DOES[n.level]}</p>{!here && n.missing.length ? <p className="quiet small">{n.missing.join(" ")}</p> : null}</div>{here ? null : r.mayDecide && !n.missing.length && n !== then ? <Do op="guard.level" args={{ guard: g.id, level: n.level }}>{DO[n.level]}</Do> : n === then && !n.missing.length ? <span className="quiet">Next</span> : null}</li>; })}</ol>
+        <ol className="ladder">{g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)).map((n) => { const here = n.level === g.level; return <li key={n.level} className={here ? "here" : ""} aria-current={here || undefined}><span className="rung" aria-hidden="true">{here ? <Icon name="check" size="sm" /> : n.missing.length ? <Icon name="lock-keyhole-minimalistic" size="sm" /> : null}</span><div><b>{n.name}</b>{here ? <span className="nowpill">Now</span> : null}<p>{n.level === "block" ? here ? g.enforcement.text : "Fails the check on a new mistake. Older places never count." : DOES[n.level]}</p>{!here && n.missing.length ? <p className="quiet small">{n.missing.join(" ")}</p> : null}</div>{here ? null : r.mayDecide && !n.missing.length && n !== then ? <Do op="guard.level" args={{ guard: g.id, level: n.level }}>{DO[n.level]}</Do> : n === then && !n.missing.length ? r.mayDecide ? <Do op="guard.level" args={{ guard: g.id, level: n.level }}>{DO[n.level]}</Do> : <span className="quiet">Next</span> : null}</li>; })}</ol>
       </section> : null}
 
       {r.hits.length ? <section className="dsec"><h2>What it found</h2><ul className="hits">{r.hits.map((h) => <Hit key={h.id} h={h} />)}</ul></section> : null}
-      {g.level !== "proposed" || r.exceptions.length ? <section className="dsec"><h2>Exceptions</h2>{r.exceptions.length ? <ul className="excs">{r.exceptions.map((e) => <li key={e.id}><div><span className="mono">{e.path}</span><p>{e.why}</p><span className="quiet small">{who(e.by)} · {e.state === "asked" ? "not decided" : e.state === "refused" ? "refused" : e.until > Date.now() ? `until ${day(e.until)}` : "ended"}</span></div>{e.state === "asked" && r.mayDecide ? <div className="btnrow"><Do op="guard.decide" args={{ exception: e.id, answer: "agree" }} kind="primary sm">Allow for {Math.max(1, Math.round((e.until - Date.now()) / 86_400_000))} days</Do><Do op="guard.decide" args={{ exception: e.id, answer: "refuse" }} kind="sm">Refuse</Do></div> : null}</li>)}</ul> : <p className="calm">None. An exception is for one file and ends by itself.</p>}
+      {g.level !== "proposed" || r.exceptions.length ? <section className="dsec"><h2>Exceptions</h2>{r.exceptions.length ? <ul className="excs">{r.exceptions.map((e) => <li key={e.id}><div><span className="mono">{e.path}</span><p>{e.why}</p><span className="quiet small">{who(e.by)} · {e.state === "asked" ? "not decided" : e.state === "refused" ? "refused" : e.until > Date.now() ? `until ${day(e.until)}` : "ended"}</span></div></li>)}</ul> : <p className="calm">None. An exception is for one file and ends by itself.</p>}
         {mode === "except" ? <div className="modeform"><Form op="guard.except" args={{ guard: g.id }} fields={[...(g.repos.length > 1 ? [{ name: "repo", label: "Repository", kind: "pick" as const, value: g.repos[0], options: g.repos.map((x): [string, string] => [x, x]) }] : []), { name: "path", label: "File" }, { name: "why", label: "Why is this one different?", kind: "text", max: 280 }]} map={(v) => ({ repo: g.repos[0], ...v })} submit="Ask" onDone={() => setMode(null)} onCancel={() => setMode(null)} /></div> : <button className="btn ghost sm" onClick={() => setMode("except")}>Ask for one</button>}</section> : null}
       <div className="folds">
         <Fold title="Why this kind of rule" side={g.methodName}><p className="hint">Stronger ways come first, because nobody has to remember them.</p><ol className="tried">{g.ladder.map((l) => <li key={l.method} className={l.verdict === "chosen" ? "chosen" : ""}><b>{RULED[l.method] ?? l.method}</b>{l.verdict === "chosen" ? <span className="trust t-verified"><Icon name="check-circle" size="sm" />Chosen</span> : <p>{l.why}</p>}</li>)}</ol></Fold>
@@ -171,7 +178,7 @@ export function ResultsPage() {
     ["Came back anyway", String(n.recurred.n), n.recurred.of ? `of ${count(n.recurred.of, "correction")} were for something a rule should have stopped` : "no corrections in this time"],
     ["Broke something that worked", String(n.regressions), n.regressions === 1 ? "correction was for a regression" : "corrections were for a regression"],
     ["Right the first time", n.firstPass.percent === null ? "–" : `${n.firstPass.percent}%`, n.firstPass.of ? `${n.firstPass.n} of ${n.firstPass.of} reviewed changes were approved on the first review` : "no reviewed change merged yet"],
-    ["Done again", String(n.rework.n), n.rework.of ? `changes sent back or reopened, ${n.rework.of} merged` : "nothing merged yet"],
+    ["Done again", String(n.rework.n), n.rework.of ? `${n.rework.n === 1 ? "change" : "changes"} sent back or reopened, ${n.rework.of} merged` : "nothing merged yet"],
     ["Found by a rule", String(n.caught), n.wrong ? `and wrong ${n.wrong === 1 ? "once" : `${n.wrong} times`}` : "and never said to be wrong"],
     ["Exceptions open", String(n.exceptions.open), n.exceptions.asked ? `${n.exceptions.asked} more asked for` : "each ends by itself"],
     ["Confirmed by GitHub", `${n.verified.n}/${n.verified.of}`, "checked revisions; the rest were reported from someone’s machine"],

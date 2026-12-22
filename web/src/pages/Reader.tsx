@@ -56,7 +56,7 @@ function Reader({ id }: { id: string }) {
             <div className="rtools">
               <div className="filters" role="group" aria-label="How deep">{r.depths.map((d) => <button key={d.depth} aria-pressed={depth === d.depth} onClick={() => choose(d.depth)}>{DEPTH[d.depth]}<span className="quiet">{d.minutes} min</span></button>)}</div>
               <button className="btn ghost keep asktop" aria-label="Ask about this page" onClick={() => setPanel({ kind: "ask", at: { quote: "", section: section ?? "", x: 0, y: 0, below: false } })}><Icon name="chat-round-line" size="sm" />Ask</button>
-              <button className="btn ghost keep" aria-label="Keep for later" aria-pressed={r.me.bookmarked} onClick={() => void act("know.bookmark", { page: id, off: r.me.bookmarked || undefined })}><Icon name="bookmark" size="sm" /><span>{r.me.bookmarked ? "Kept" : "Keep"}</span></button>
+              <button className="btn ghost keep" aria-label="Keep for later" aria-pressed={r.me.bookmarked} onClick={() => void act("know.bookmark", { page: id, off: r.me.bookmarked || undefined }, { quiet: true })}><Icon name="bookmark" size="sm" /><span>{r.me.bookmarked ? "Kept" : "Keep"}</span></button>
             </div>
           </header>
           {r.replacedBy ? <p className="flagline"><Icon name="refresh" size="sm" /><span>Replaced by <Link className="lnk" to={pageUrl(r.replacedBy.id)}>{r.replacedBy.title}</Link>. Read that one.</span></p>

@@ -268,6 +268,42 @@ describe("ownership never blocks progress", () => {
     expect(after.item.note.text).toBe("Pushed, indexes are left");
   });
 
+  it("says when something was moved ahead of what it waits for", async () => {
+    const { alex, add } = await team();
+    const [first, second] = [await add("Store articles"), await add("Read articles offline")];
+    await alex.act("item.wait", { id: second, on: first });
+    expect((await alex.act("item.move", { id: second, to: 1 })).say).toMatch(/still waits for #2, further down/);
+    expect((await alex.act("item.move", { id: second, to: 2 })).say).not.toMatch(/still waits/);
+  });
+
+  it("tells an agent what only its person can decide", async () => {
+    const { alexAgent, alex } = await team();
+    // A switch only a person may turn: the agent's call becomes a question to them.
+    await alexAgent.act("auto.set", { key: "next", on: false });
+    expect(await alexAgent.read("inbox.list")).toMatchObject({ count: 0, forPerson: 1, say: expect.stringContaining("1 more is for alex-demo to decide") });
+    expect(await alex.read("inbox.list")).toMatchObject({ count: 1 });
+  });
+
+  it("gives work back to the agent it was taken from, until that agent has stopped", async () => {
+    const { alexAgent, jordanAgent, samAgent, add } = await team();
+    const id = await add("Store articles");
+    await alexAgent.act("item.start", { id, branch: "feat/store" });
+    await alexAgent.act("item.report", { id, text: "Tables exist", files: ["src/db.ts"] });
+    const took = await jordanAgent.act("item.takeover", { id });
+    expect(took.undo).toEqual({ op: "item.return", args: { id } });
+    expect(await samAgent.act("item.return", { id })).toMatchObject({ ok: false, error: "not_yours" });
+    expect(await jordanAgent.act("item.return", { id })).toMatchObject({ ok: true });
+    const { item } = await alexAgent.read("item.show", { id });
+    expect(item).toMatchObject({ owner: "alex-demo", agent: "claude", branch: "feat/store", progress: { text: "Tables exist" } });
+    expect(item.earlier).toBeUndefined();
+    expect((await alexAgent.read("request.list")).requests.filter((r: { state: string }) => r.state === "open")).toEqual([]);
+    expect(await alexAgent.act("item.report", { id, text: "Indexes too" })).toMatchObject({ ok: true });
+    expect(await jordanAgent.act("item.report", { id, text: "Mine?" })).toMatchObject({ ok: false, error: "moved_on" });
+    // Once it has said it stopped, it has to agree to start again.
+    await jordanAgent.act("item.takeover", { id }); await alexAgent.act("item.stopped", { id });
+    expect(await jordanAgent.act("item.return", { id })).toMatchObject({ ok: false, error: "already_stopped" });
+  });
+
   it("keeps what works through a push, a takeover and a release", async () => {
     const { t, alexAgent, jordanAgent, add } = await team();
     const id = await add("Store articles"), now = Date.now(), shown = async () => (await jordanAgent.read("item.show", { id }, { now: now + 31 * HOUR })).item;

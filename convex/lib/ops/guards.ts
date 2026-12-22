@@ -222,7 +222,7 @@ export const GUARDS: Op[] = [
       const profiles = await profilesOf(ctx, c);
       const required = g.repos.every((r) => profiles.find((p) => p.repo === r)?.required === true) ? true : g.repos.some((r) => profiles.find((p) => p.repo === r)?.required === false) ? false : undefined;
       const back = missingFor({ ...g, level }, g.level, hits).length === 0;
-      return { ok: true, id: g.guardId, level, say: level === "proposed" ? `“${g.title}” waits for a decision again.` : `“${g.title}”: ${LEVEL_NAME[level].toLowerCase()} from now on. ${enforcement(level, required).text}`, ...(back ? { undo: { op: "guard.level", args: { guard: g.guardId, level: g.level } } } : {}) };
+      return { ok: true, id: g.guardId, level, say: level === "proposed" ? `“${g.title}” waits for a decision again.` : `“${g.title}” ${level === "block" ? `may block now. ${enforcement(level, required).text}` : { observe: "is counting. Nobody is interrupted.", advise: "tells agents now. Nothing is stopped.", fix: "fixes lines by itself now, and says so.", retired: "is switched off." }[level]}`, ...(back ? { undo: { op: "guard.level", args: { guard: g.guardId, level: g.level } } } : {}) };
     },
   }),
   write({

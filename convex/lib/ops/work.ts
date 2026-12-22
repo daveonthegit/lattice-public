@@ -71,6 +71,17 @@ async function openIntent(ctx: MutationCtx, c: Ident, item: Item, repo: string |
   await recomputeOverlapsForIntent(ctx, (await ctx.db.get(id))!, c.now);
 }
 
+/** The row an agent had before it was asked to stop is live again. */
+async function resumeIntent(ctx: MutationCtx, c: Caller, item: Item, actor: string): Promise<void> {
+  for (const id of [...item.linkedIntentIds].reverse()) {
+    const i = await ctx.db.query("intents").withIndex("by_intentId", (q) => q.eq("intentId", id)).first();
+    if (!i || i.tenant !== c.tenant || i.actor !== actor) continue;
+    await ctx.db.patch(i._id, { state: "live", touchedAt: c.now, quietAt: c.now + QUIET_AFTER_MS, expiresAt: c.now + EXPIRE_AFTER_TOUCH_MS });
+    await recomputeOverlapsForIntent(ctx, (await ctx.db.get(i._id))!, c.now);
+    return;
+  }
+}
+
 async function repoFor(ctx: QueryCtx, c: Caller, item: Item, given?: string): Promise<string | undefined> {
   return given ?? item.repo ?? (await activeProjects(ctx, c.tenant)).get(item.projectId)?.repos[0];
 }
@@ -170,7 +181,8 @@ async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: stri
   }
   await record(ctx, c, "item.takeover", { itemId: item.itemId, projectId: item.projectId, from: before.actor, why: a.why });
   return { ok: true, id: item.itemId, version: fresh.claimVersion, branch, resume: await resumePack(ctx, c, fresh),
-    say: `“${item.title}” is yours. ${before.agent ? `${before.login}’s ${before.agent} was asked to stop and has not confirmed, so work on ${branch ?? "a new branch"}.` : ""} Check what already exists before repeating anything.`.replace(/\s+/g, " ") };
+    say: `“${item.title}” is yours. ${before.agent ? `${before.login}’s ${before.agent} was asked to stop and has not confirmed, so work on ${branch ?? "a new branch"}.` : ""} Check what already exists before repeating anything.`.replace(/\s+/g, " "),
+    ...(before.agent && before.login !== c.login ? { undo: { op: "item.return", args: { id: item.itemId } } } : {}) };
 }
 
 /** What to check before carrying on, so nothing is done twice. */
@@ -318,7 +330,8 @@ export const WORK: Op[] = [
       await ctx.db.patch(item._id, back ? { movedBy: undefined, movedAt: undefined, movedFrom: undefined } : { movedBy: c.actor, movedAt: c.now, movedFrom: from });
       await notify(ctx, c, item.ownerLogin, { kind: "moved", itemId: item.itemId, text: `${c.login} moved “${item.title}” from #${from} to #${to}${a.why ? `: ${a.why}` : ""}.` });
       await record(ctx, c, "item.move", { itemId: item.itemId, from, to, why: a.why });
-      return { ok: true, id: item.itemId, from, to, say: `Moved “${item.title}” from #${from} to #${to}.` };
+      const w = await loadWorld(ctx, c), later = toView(w, w.items.find((i) => i.itemId === item.itemId)!, c.now).waitsOn.filter((r) => r.n && r.n > to);
+      return { ok: true, id: item.itemId, from, to, say: `Moved “${item.title}” from #${from} to #${to}.${later.length ? ` It still waits for ${later.map((r) => `#${r.n}`).join(", ")}, further down.` : ""}`, ...(later.length ? { waitsOn: later } : {}) };
     },
   }),
   write({
@@ -627,6 +640,31 @@ export const WORK: Op[] = [
     },
   }),
   write({
+    name: "item.return", title: "Give it back to the agent you took it from", typed: ["id"], args: { id: ID },
+    run: async (ctx, c, a) => {
+      const item = await openItem(ctx, c, a.id);
+      if (bad(item)) return item;
+      const e = item.earlier, theirs = e && parseActor(e.actor).login;
+      if (item.ownerLogin !== c.login) return fail(403, "not_yours", `${who(item)} has “${item.title}”. Only they can give it back.`);
+      if (!e || !theirs) return fail(409, "nobody_before", "It was not taken from another agent. Offer it to someone, or release it.");
+      if (e.stopped) return fail(409, "already_stopped", `${theirs}’s ${agentOf(e.actor)} has stopped. Offer it to ${theirs}, so they can start it again.`, { choices: [`item.offer ${item.itemId} ${theirs}`] });
+      const nobody = await unknownPerson(ctx, c, theirs);
+      if (nobody) return nobody;
+      if (item.ownerActor) await endIntents(ctx, c, item, item.ownerActor);
+      for (const r of await requestsOf(ctx, c.tenant, item.itemId)) {
+        if (r.state !== "open") continue;
+        // The stop is off. Anything others asked of this assignment goes along with it.
+        if (r.kind === "stop") await ctx.db.patch(r._id, { state: "withdrawn", updatedAt: c.now });
+        else if (r.toLogin === c.login) await ctx.db.patch(r._id, { toLogin: theirs, toActor: e.actor, updatedAt: c.now });
+      }
+      await ctx.db.patch(item._id, { ownerLogin: theirs, ownerActor: e.actor, claimedAt: c.now, claimVersion: item.claimVersion + 1, offer: undefined, vouched: undefined, branch: e.branch ?? item.branch, earlier: undefined, updatedAt: c.now, updatedBy: c.actor });
+      await resumeIntent(ctx, c, item, e.actor);
+      await notify(ctx, c, theirs, { kind: "given", itemId: item.itemId, text: `${c.login} gave “${item.title}” back. Your ${agentOf(e.actor)} can carry on${e.branch ? ` on ${e.branch}` : ""}.` });
+      await record(ctx, c, "item.return", { itemId: item.itemId, to: e.actor });
+      return { ok: true, id: item.itemId, say: `“${item.title}” is back with ${theirs}’s ${agentOf(e.actor)}. It was told to carry on.` };
+    },
+  }),
+  write({
     name: "item.stopped", title: "Say the earlier agent stopped", core: true, typed: ["id", "left"], args: { id: ID, left: opt(str("What is done and what is left", 400)) },
     run: async (ctx, c, a) => {
       const item = await findItem(ctx, c, a.id);
@@ -836,6 +874,7 @@ export function storyOf(type: string, p: Record<string, any>): string {
     case "item.wait": return "Made it wait";
     case "item.unwait": return "Let it start";
     case "item.give": return `Gave it to ${p.to}`;
+    case "item.return": return `Gave it back to ${String(p.to).replace("/", "’s ")}`;
     case "item.stopped": return "The earlier agent stopped";
     case "item.vouch": return "Said it is still going";
     case "item.reopen": return `Opened it again: ${p.why}`;

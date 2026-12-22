@@ -126,6 +126,15 @@ try {
     await until(async () => (await titles(read))[2] === before[3], "one place up");
     await until(async () => (await page.evaluate(() => document.activeElement.getAttribute("aria-label"))).startsWith(before[3]), "focus on the moved row");
   });
+  await check("opening and closing an assignment leaves the list where it was", "desktop", "/", async ({ page }) => {
+    const row = page.locator(".srow .sbody").nth(9); await row.waitFor(); await page.evaluate(() => scrollTo(0, 400));
+    const at = await page.evaluate(() => scrollY); assert.ok(at > 100, "the page scrolls");
+    await row.click(); await page.locator(".dtitle").waitFor(); await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => scrollY), at); assert.equal(await page.locator(".side a[aria-current]").first().innerText().then((t) => t.startsWith("Now")), true);
+    assert.ok((await page.locator(".barcta").boundingBox()).y >= 0, "New assignment stays in reach");
+    await page.getByRole("button", { name: "Close", exact: true }).click(); await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => scrollY), at);
+  });
   for (const size of ["desktop", "phone"]) {
     await check("a press on the handle moves an assignment without a drag", size, "/", async ({ page, read }) => {
       const grip = page.locator(".grip").nth(3); await grip.waitFor(); const before = await titles(read);
@@ -161,6 +170,29 @@ try {
       assert.ok(toast.y >= keep.y + keep.height || toast.y + toast.height <= keep.y, "the message is not over the way back");
       assert.ok(toast.x >= 0 && toast.x + toast.width <= page.viewportSize().width, "the message fits");
     });
+    await check("a takeover can be undone while the earlier agent has not stopped, and the focus stays in the assignment", size, (ids) => `/a/${ids.flash}`, async ({ page, read, seed }) => {
+      await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click();
+      const item = async () => (await read("item.show", { id: seed.ids.flash })).item;
+      await until(async () => (await item()).owner === "alex-demo", "the new owner");
+      await until(async () => page.evaluate(() => document.activeElement?.classList.contains("dtitle")), "the focus on the title");
+      const warn = await page.getByText("may still be working on this").boundingBox(), begin = await page.getByText("Start your agent").boundingBox();
+      assert.ok(warn.y < begin.y, "the warning comes before the instructions");
+      await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
+      await until(async () => (await item()).owner === "sam-demo", "the earlier owner"); assert.equal((await item()).branch, "work/flash"); assert.equal((await item()).agent, "gemini");
+    });
+    await check("a long form keeps its buttons and its way out in view", size, "/", async ({ page }) => {
+      await page.locator(".barcta").click(); await page.locator(".newitem summary").click(); await page.waitForTimeout(200);
+      const high = page.viewportSize().height;
+      for (const b of [button(page, "Add it", false), page.locator("dialog").getByRole("button", { name: "Close", exact: true })]) { const x = await b.boundingBox(); assert.ok(x.y >= 0 && x.y + x.height <= high, "in view"); }
+      await page.locator("dialog").getByRole("button", { name: "Close", exact: true }).click(); await page.locator("dialog").waitFor({ state: "detached" });
+    });
+    await check("a request for an exception is decided from Safeguards", size, "/safeguards", async ({ page, read }) => {
+      const card = page.locator(".ycard", { hasText: "Dates are shown with showDate" }); await card.waitFor();
+      await card.getByRole("link", { name: "See the safeguard" }).click();
+      const allow = page.locator(".decide").getByRole("button", { name: /^Allow for/ }); await allow.waitFor();
+      const b = await allow.boundingBox(); assert.ok(b.y + b.height < page.viewportSize().height, "the decision is on the first screen");
+      await allow.click(); await until(async () => (await read("inbox.list")).exceptions.length === 0, "the decision");
+    });
     await check("an unfinished form says what is missing at the field, and suggests the project of similar work", size, "/", async ({ page }) => {
       await page.locator(".barcta").click(); await page.locator("#n-title").fill("Something nobody has planned"); await button(page, "Add it", false).click();
       await page.locator(".fline", { has: page.locator("#n-project") }).getByRole("alert").waitFor();
@@ -169,7 +201,8 @@ try {
       assert.equal(await page.locator("#n-project option:checked").innerText(), "Offline reader");
     });
     await check("a safeguard is decided at the top of its page, and the decision can be taken back", size, "/safeguards", async ({ page, read }) => {
-      await page.getByText("Pages never talk to the network").first().click(); const start = button(page, "Start counting"); await start.waitFor();
+      await page.getByText("Pages never talk to the network").first().click(); const start = button(page.locator(".decide"), "Start counting"); await start.waitFor();
+      assert.equal(await button(page.locator(".ladder"), "Start counting").count(), 1, "and again below the evidence");
       const b = await start.boundingBox(); assert.ok(b.y + b.height < page.viewportSize().height, "the decision is on the first screen");
       const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
       await start.click(); await until(async () => (await level()) === "observe", "it counts");
@@ -241,6 +274,7 @@ try {
     await page.evaluate((s) => localStorage.setItem("lattice.session", s), session);
     await page.context().addInitScript((s) => localStorage.setItem("lattice.session", s), session);
     await page.goto(`${base}/start`); await page.getByText("Connect a repository").first().waitFor();
+    assert.equal(await page.evaluate(() => document.querySelector("main").scrollWidth - document.querySelector("main").clientWidth), 0, "the setup command does not widen the page");
     await page.goto(base); await button(page, "Add an assignment").click();
     const form = page.getByRole("dialog"); await form.getByRole("textbox").first().fill("Store articles for offline reading");
     await form.getByLabel("First project").fill("Offline Reader"); await page.keyboard.press("Enter");

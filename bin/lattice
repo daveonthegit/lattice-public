@@ -36,6 +36,7 @@ usage: lattice <command> [args]
   onboard [project] [--json]      actionable onboarding commands for humans & agents
   doctor [--json]                 check local config, hooks, and server connectivity
   know search <words> [--limit N] [--json]   (kind:decision, in:runbooks filters)
+  know ask "<question>"           an answer quoted from the pages you may open, with its source
   know show <path> [--json]
   know add <path> [--title T] [--kind K] [--from REF]... [--force] (--file F | - | <text>)
   know lint [--json]              broken links, orphan pages, stale index pages
@@ -1381,6 +1382,22 @@ ops_args() { # $1=action, rest=words -> JSON or an error line starting with "!"
     | .out' "$OPS_FILE" --args -- "$@" 2>&1
 }
 
+# The answer as short indented lines: empty values left out, times said as "2h ago".
+# Text with a line break or a control character stays quoted, so it cannot
+# imitate a line of its own. Scripts use --json.
+readable() { # $1=file
+  jq -r '
+    def text: if type=="string" then (if test("[\\x00-\\x1f\\x7f-\\x9f\\x{2028}\\x{2029}]") then tojson else . end) else tojson end;
+    def span: (if .<0 then -. else . end) as $s | if $s<90 then "a minute" elif $s<5400 then "\($s/60|round)m" elif $s<129600 then "\($s/3600|round)h" else "\($s/86400|round)d" end;
+    def value($k): if type=="number" and .>1000000000000 and ($k|test("(^at|At|^until|Until)$")) then ((now-(./1000)) as $d | if $d>=0 then "\($d|span) ago" else "in \($d|span)" end) else text end;
+    def bare: .==null or .==[] or .=={} or .=="";
+    def lines: to_entries[] | select(.value|bare|not) | .key as $k | .value
+      | if type=="object" then "\($k|text):", (lines|"  "+.)
+        elif type=="array" then "\($k|text):", (.[] | select(bare|not) | if type=="object" then ([lines] | to_entries[] | (if .key==0 then "- " else "  " end)+.value) else "- "+text end)
+        else "\($k|text): \(value($k))" end;
+    del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end' "$1"
+}
+
 cmd_do() {
   local op="${1:-}"; [ -n "$op" ] || die "do: usage: lattice do <action> [args] (see: lattice ops)"; shift
   local json=0 key="" raw="" words=()
@@ -1428,8 +1445,8 @@ cmd_do() {
     exit 1
   fi
   jq -r '.say // empty' "$BODY_FILE"
-  local rest; rest="$(jq 'del(.ok,.say,.at)' "$BODY_FILE")"
-  [ "$(printf '%s' "$rest" | jq 'keys-["id"]|length')" = 0 ] || printf '%s\n%s\n%s\n' "$FENCE_OPEN" "$rest" "$FENCE_CLOSE"
+  local rest; rest="$(readable "$BODY_FILE")"
+  [ -z "$rest" ] || printf '%s\n%s\n%s\n' "$FENCE_OPEN" "$rest" "$FENCE_CLOSE"
 }
 cmd_group() { # $1=group $2=verb ...
   local g="$1" v="${2:-}"

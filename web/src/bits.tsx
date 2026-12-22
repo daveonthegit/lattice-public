@@ -33,7 +33,7 @@ export function Agent({ i, now, long }: { i: ItemView; now: number; long?: boole
   if (!i.owner) return null;
   const word = { reporting: "reporting", away: "away", silent: "silent", none: "no agent yet" }[i.presence as string] ?? "";
   return (
-    <span className="agent"><span className={`dot d-${i.presence}`} aria-hidden="true" />
+    <span className="agent" title={i.presence === "away" ? "Away: no report in the last while, and nothing is wrong yet" : undefined}><span className={`dot d-${i.presence}`} aria-hidden="true" />
       <span className={i.agent ? "name" : ""}>{i.agent ?? "no agent yet"}</span>
       {long && i.agent && i.heardAt ? <span className="quiet">{i.presence === "silent" ? "silent for" : "reported"} {age(i.heardAt, now) === "now" ? "just now" : `${age(i.heardAt, now)}${i.presence === "silent" ? "" : " ago"}`}</span> : i.agent ? <><span className="sr-only">, {word}{i.heardAt ? "," : ""}</span>{i.heardAt ? <span className="quiet heard" title="Last report">{age(i.heardAt, now)}</span> : null}</> : null}
     </span>

@@ -62,6 +62,12 @@ export function Shell({
     setToast({ text, at: Date.now(), act });
     hideToast(act ? 8000 : Math.max(5000, text.length * 70));
   }, [hideToast]);
+  // On a phone the message lies over the page; writing needs that room.
+  useEffect(() => {
+    const on = (e: FocusEvent) => { if (matchMedia("(max-width: 760px)").matches && (e.target as Element).matches?.("textarea, input")) setToast(null); };
+    document.addEventListener("focusin", on);
+    return () => document.removeEventListener("focusin", on);
+  }, []);
   const openNew = useCallback((d?: NewDefaults) => setFresh(d ?? {}), []);
 
   // The server refused the session mid-use: go back to sign-in.
@@ -86,8 +92,12 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKey);
   }, [nav]);
 
+  const cameFrom = useRef(loc.pathname);
   useLayoutEffect(() => {
-    window.scrollTo(0, 0);
+    // On a wide screen an assignment opens beside the list, and the list stays where it is.
+    const list = (p: string) => p === "/" || p.startsWith("/a/"), beside = list(cameFrom.current) && list(loc.pathname) && matchMedia("(min-width: 1241px)").matches;
+    cameFrom.current = loc.pathname;
+    if (!beside) window.scrollTo(0, 0);
     // A message belongs to the page it was about, unless the action itself led here.
     setToast((t) => (t && Date.now() - t.at > 700 ? null : t));
   }, [loc.pathname]);
@@ -115,7 +125,7 @@ export function Shell({
           <button className="search" onClick={() => setPalette(true)} aria-label="Search or jump to">
             <Icon name="magnifer" size="sm" />Search or jump to<kbd>⌘</kbd><kbd>K</kbd>
           </button>
-          <NavLink className="it" to="/" end><Icon name="widget-4" />Now{waiting ? <span className="n hot" aria-label={`${waiting} for you`}>{waiting}</span> : null}</NavLink>
+          <Link className="it" to="/" aria-current={loc.pathname === "/" || loc.pathname.startsWith("/a/") ? "page" : undefined}><Icon name="widget-4" />Now{waiting ? <span className="n hot" aria-label={`${waiting} for you`}>{waiting}</span> : null}</Link>
           <NavLink className="it" to="/projects"><Icon name="checklist-minimalistic" />Projects{s && s.projectCount > 0 ? <span className="n">{s.projectCount}</span> : null}</NavLink>
           <NavLink className="it" to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
           <NavLink className="it" to="/safeguards"><Icon name="shield-check" />Safeguards{rules ? <span className="n hot" aria-label={`${rules} to decide`}>{rules}</span> : null}</NavLink>
@@ -152,7 +162,7 @@ export function Shell({
               <Icon name="plus" size="sm" /><span>New<span className="d-only"> assignment</span></span><kbd>P</kbd>
             </button>
           </header>
-          <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(3000)} onFocus={() => window.clearTimeout(toastTimer.current)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}</div> : null}</div>
+          <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(3000)} onFocus={() => window.clearTimeout(toastTimer.current)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}<button className="tx" aria-label="Hide this message" onClick={() => setToast(null)}><Icon name="close" size="sm" /></button></div> : null}</div>
           {children}
         </div>
       </div>
