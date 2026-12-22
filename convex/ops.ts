@@ -1,6 +1,7 @@
 // Entry points for the shared action list (lib/ops): `act` and `read` for the
 // signed-in web page, `actAs` and `readAs` for the HTTP API, and the sweep.
 import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ACCESS_TTL_MS } from "./lib/access";
 import { automationOn, notify, OFFER_TTL_MS } from "./lib/coord";
@@ -78,7 +79,14 @@ export const sweep = internalMutation({
     }
     for (const r of await ctx.db.query("op_receipts").withIndex("by_at", (q) => q.lt("at", now - 7 * DAY_MS)).take(500)) { await ctx.db.delete(r._id); done.receipts++; }
     // Deleting an old answer makes open pages close too, not only the next load.
-    for (const r of await ctx.db.query("repo_access").withIndex("by_checkedAt", (q) => q.lt("checkedAt", now - ACCESS_TTL_MS)).take(500)) { if (r.level !== "none") { await ctx.db.delete(r._id); done.access++; } }
+    // A refusal is kept, and read apart, so old refusals never stand in the way of old permissions.
+    let more = false;
+    for (const level of ["read", "write", "maintain", "admin"] as const) {
+      const old = await ctx.db.query("repo_access").withIndex("by_level_checkedAt", (q) => q.eq("level", level).lte("checkedAt", now - ACCESS_TTL_MS)).take(500);
+      for (const r of old) { await ctx.db.delete(r._id); done.access++; }
+      more ||= old.length === 500;
+    }
+    if (more) await ctx.scheduler.runAfter(0, internal.ops.sweep, a);
     return done;
   },
 });

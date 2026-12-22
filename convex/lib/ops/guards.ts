@@ -3,7 +3,7 @@
 // may do, and nothing starts by blocking.
 import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
-import { accessOf, atLeast, openPage, type Level } from "../access";
+import { accessOf, atLeast, openPage, shutRepos as closedRepos, type Level } from "../access";
 import { getItem, newId, notify, record } from "../coord";
 import { DAY_MS } from "../constants";
 import { badRule, BUILTINS, enforcement, LEVEL_NAME, LEVELS, METHOD_NAME, METHODS, missingFor, needsFor, recurring, type Guard, type GuardLevel, type Rule } from "../guards";
@@ -11,7 +11,6 @@ import { normalizeFilePath, normalizeRepo, parseActor, sanitizeOneLine } from ".
 import { holdSecrets, slug } from "../vault";
 import { pageRef } from "./context";
 import { fail, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Op } from "./types";
-import { shutRepos as deniedRepos } from "./views";
 import { findItem, maySee } from "./work";
 
 type Db = { db: QueryCtx["db"] };
@@ -30,11 +29,21 @@ async function findGuard(ctx: Db, c: Caller, id: string): Promise<Guard | null> 
 }
 const noGuard = (id: string) => fail(404, "not_found", `There is no safeguard ${id}.`);
 
-/** Corrections quote code, so a connected repository is shut unless GitHub recently said this person may read it. */
-async function shutRepos(ctx: Db, c: Caller): Promise<Set<string>> {
-  const [can, sources, denied] = await Promise.all([accessOf(ctx, c), ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect(), deniedRepos(ctx as QueryCtx, c)]);
-  for (const s of sources) if (!atLeast(can.get(s.repo), "read")) denied.add(s.repo);
-  return denied;
+/** Corrections quote code, so a connected repository is shut even before it was read. */
+const shutRepos = (ctx: Db, c: Caller) => closedRepos(ctx, c, true);
+
+/** Mistakes this person may know about. Everything said about corrections, also a number, starts from these. */
+async function openCorrections(ctx: Db, c: Caller) {
+  const [all, shut] = await Promise.all([correctionsOf(ctx, c), shutRepos(ctx, c)]);
+  return { shut, open: all.filter((r) => !shut.has(r.repo)), closed: new Set(all.filter((r) => shut.has(r.repo)).map((r) => r.cause)) };
+}
+type Seen = Awaited<ReturnType<typeof openCorrections>>;
+
+/** A trial counts past mistakes wherever they were made. Someone who may not know all of those hears how it went, not how many. */
+function trialFor(g: Guard, seen: Seen) {
+  if (!g.trial || !seen.closed.has(g.cause)) return g.trial;
+  const { caughtPast, totalPast, passedFixed, totalFixed, ...rest } = g.trial;
+  return { ...rest, misses: caughtPast < totalPast, complains: passedFixed < totalFixed };
 }
 
 /** Changing what a repository enforces needs someone who maintains it. */
@@ -51,14 +60,15 @@ function correctionView(r: Doc<"corrections">) {
   return { id: r.correctionId, repo: r.repo, ref: r.ref, path: r.path, said: r.said, bad: r.bad, good: r.good, cause: r.cause, kind: r.kind, by: r.by, madeBy: r.madeBy && parseActor(r.madeBy).agent, at: r.at };
 }
 
-function guardView(g: Guard, profiles: Doc<"repo_profiles">[], hits: Doc<"guard_hits">[], known: number) {
+function guardView(g: Guard, profiles: Doc<"repo_profiles">[], hits: Doc<"guard_hits">[], known: number, seen: Seen) {
+  const trial = trialFor(g, seen), mine = new Set(seen.open.map((r) => r.correctionId));
   const required = g.repos.map((r) => profiles.find((p) => p.repo === r)?.required);
   const req = required.every((x) => x === true) ? true : required.some((x) => x === false) ? false : undefined;
   return {
     id: g.guardId, title: g.title, repos: g.repos, cause: g.cause, rootCause: g.rootCause, method: g.method, methodName: METHOD_NAME[g.method] ?? g.method, ladder: g.ladder, rule: g.rule, command: g.command,
-    remedy: g.remedy, level: g.level, levelName: LEVEL_NAME[g.level], enforcement: enforcement(g.level, req), trial: g.trial, by: g.proposedBy, at: g.at, startedAt: g.startedAt, history: g.history, page: g.pageId, known,
-    caught: hits.filter((h) => !h.wrong && h.outcome !== "excepted").length, wrong: hits.filter((h) => h.wrong).length, corrections: g.correctionIds.length,
-    next: LEVELS.map((level) => ({ level, name: LEVEL_NAME[level], missing: missingFor(g, level, hits) })),
+    remedy: g.remedy, level: g.level, levelName: LEVEL_NAME[g.level], enforcement: enforcement(g.level, req), trial, by: g.proposedBy, at: g.at, startedAt: g.startedAt, history: g.history, page: g.pageId, known,
+    caught: hits.filter((h) => !h.wrong && h.outcome !== "excepted").length, wrong: hits.filter((h) => h.wrong).length, corrections: g.correctionIds.filter((id) => mine.has(id)).length,
+    next: LEVELS.map((level) => ({ level, name: LEVEL_NAME[level], missing: missingFor({ ...g, trial }, level, hits) })),
   };
 }
 const knownOf = async (ctx: Db, c: Caller, id: string) => (await ctx.db.query("guard_known").withIndex("by_guard", (q) => q.eq("tenant", c.tenant).eq("guardId", id)).collect()).filter((k) => k.goneAt === undefined);
@@ -91,10 +101,10 @@ export const GUARDS: Op[] = [
   read({
     name: "guard.list", title: "See safeguards", core: true, args: { repo: opt(REPO) },
     run: async (ctx, c, a) => {
-      const [guards, corrections, profiles, shut, exceptions] = await Promise.all([guardsOf(ctx, c), correctionsOf(ctx, c), profilesOf(ctx, c), shutRepos(ctx, c), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect()]);
-      const mine = guards.filter((g) => !g.repos.some((r) => shut.has(r)) && (!a.repo || g.repos.includes(a.repo)));
-      const seen = corrections.filter((r) => !shut.has(r.repo) && (!a.repo || r.repo === a.repo));
-      const views = await Promise.all(mine.map(async (g) => guardView(g, profiles, await hitsOf(ctx, c, g.guardId), (await knownOf(ctx, c, g.guardId)).length)));
+      const [guards, may, profiles, exceptions] = await Promise.all([guardsOf(ctx, c), openCorrections(ctx, c), profilesOf(ctx, c), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect()]);
+      const mine = guards.filter((g) => !g.repos.some((r) => may.shut.has(r)) && (!a.repo || g.repos.includes(a.repo)));
+      const seen = may.open.filter((r) => !a.repo || r.repo === a.repo);
+      const views = await Promise.all(mine.map(async (g) => guardView(g, profiles, await hitsOf(ctx, c, g.guardId), (await knownOf(ctx, c, g.guardId)).length, may)));
       const covered = new Set(mine.filter((g) => g.level !== "retired").map((g) => g.cause));
       return {
         ok: true, at: c.now, guards: views.sort((x, y) => Number(y.level === "proposed") - Number(x.level === "proposed") || y.at - x.at),
@@ -108,14 +118,14 @@ export const GUARDS: Op[] = [
     run: async (ctx, c, a) => {
       const g = await findGuard(ctx, c, a.guard);
       if (!g) return noGuard(a.guard);
-      const [profiles, hits, known, corrections, exceptions, page] = await Promise.all([
-        profilesOf(ctx, c), hitsOf(ctx, c, g.guardId), knownOf(ctx, c, g.guardId), correctionsOf(ctx, c),
+      const [profiles, hits, known, may, exceptions, page] = await Promise.all([
+        profilesOf(ctx, c), hitsOf(ctx, c, g.guardId), knownOf(ctx, c, g.guardId), openCorrections(ctx, c),
         ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant).eq("guardId", g.guardId)).collect(), g.pageId ? openPage(ctx, c, g.pageId) : null,
       ]);
       // The same mistake may also have been corrected in a repository that is closed to this person.
-      const shut = await shutRepos(ctx, c), past = corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo));
+      const past = may.open.filter((r) => r.cause === g.cause);
       return {
-        ok: true, guard: guardView(g, profiles, hits, known.length), corrections: past.map(correctionView), since: past.filter((r) => g.startedAt && r.at > g.startedAt).length,
+        ok: true, guard: guardView(g, profiles, hits, known.length, may), corrections: past.map(correctionView), since: past.filter((r) => g.startedAt && r.at > g.startedAt).length,
         hits: hits.slice(0, 30).map((h) => ({ id: h._id as string, repo: h.repo, sha: h.sha, path: h.path, line: h.line, outcome: h.outcome, wrong: h.wrong, by: h.actor, at: h.at })),
         known: known.slice(0, 50).map((k) => ({ repo: k.repo, path: k.path })), exceptions: exceptions.map(exceptionView), page: page && pageRef(page), mayDecide: (await mayDecide(ctx, c, g.repos)) === null,
       };
@@ -131,15 +141,16 @@ export const GUARDS: Op[] = [
       const item = a.item ? await findItem(ctx, c, a.item) : null;
       if (item && "ok" in item) return item;
       const [bad, good, said] = [a.bad, a.good, a.said].map((t) => (t ? holdSecrets(t).text : undefined));
-      const rows = await correctionsOf(ctx, c);
+      const rows = (await openCorrections(ctx, c)).open;
       const same = rows.find((r) => r.cause === cause && r.repo === repo && r.ref === a.ref && r.path === a.path);
       if (same) return { ok: true, id: same.correctionId, times: recurring(rows).find((x) => x.cause === cause)?.independent ?? 1, say: "Already recorded." };
       const correctionId = newId("c");
       await ctx.db.insert("corrections", { tenant: c.tenant, correctionId, repo, ref: a.ref, path: a.path && normalizeFilePath(a.path), said: sanitizeOneLine(said!, 400), bad, good, cause, kind: a.regression ? "regression" : "correction", by: c.login, madeBy: a.madeBy, itemId: item?.itemId, at: c.now });
       await record(ctx, c, "guard.correct", { repo, cause, correctionId });
-      const now = recurring(await correctionsOf(ctx, c)).find((x) => x.cause === cause);
-      const guard = (await guardsOf(ctx, c)).find((g) => g.cause === cause && g.level !== "retired");
-      if (guard?.startedAt) await notify(ctx, c, guard.proposedBy.split("/")[0], { kind: "recurred", evenSelf: true, link: `/safeguards/${guard.guardId}`, text: `“${guard.title}” did not stop this from happening again in ${repo}. Look at the rule.` });
+      const now = recurring((await openCorrections(ctx, c)).open).find((x) => x.cause === cause);
+      const covers = (await guardsOf(ctx, c)).filter((g) => g.cause === cause && g.level !== "retired"), guard = covers.find((g) => !g.repos.some((r) => shut.has(r))) ?? covers[0], owner = guard?.proposedBy.split("/")[0];
+      // Whoever proposed it may not be allowed to know where it happened again.
+      if (guard?.startedAt && !(await shutRepos(ctx, { ...c, login: owner! })).has(repo)) await notify(ctx, c, owner, { kind: "recurred", evenSelf: true, link: `/safeguards/${guard.guardId}`, text: `“${guard.title}” did not stop this from happening again in ${repo}. Look at the rule.` });
       const seen = guard && !guard.repos.some((r) => shut.has(r));
       return { ok: true, id: correctionId, times: now?.independent ?? 1, guard: seen ? guard.guardId : undefined, say: seen ? `Recorded. A safeguard already covers this: “${guard.title}”.` : now ? `Recorded. This has now been corrected on ${now.independent} separate changes. Propose a safeguard with guard.propose.` : "Recorded. If it happens again somewhere else, Lattice suggests a safeguard." };
     },
@@ -154,7 +165,7 @@ export const GUARDS: Op[] = [
     run: async (ctx, c, a) => {
       const cause = slug(a.cause), repos = [...new Set((a.repos as string[]).map(normalizeRepo))].filter(Boolean), shut = await shutRepos(ctx, c);
       if (!repos.length || repos.some((r) => shut.has(r))) return fail(400, "bad_repo", "Name at least one repository you can open.");
-      const past = recurring(await correctionsOf(ctx, c)).find((x) => x.cause === cause);
+      const past = recurring((await openCorrections(ctx, c)).open).find((x) => x.cause === cause);
       if (!past) return fail(409, "one_time", "A safeguard needs the same mistake corrected on at least two separate changes. Record corrections first.");
       const stronger = METHODS.slice(0, METHODS.indexOf(a.method));
       const ladder = (a.ladder as Array<Record<string, unknown>>).map((x) => ({ method: String(x.method ?? ""), verdict: "ruled out", why: sanitizeOneLine(String(x.why ?? ""), 300) }));
@@ -166,6 +177,8 @@ export const GUARDS: Op[] = [
       if (a.method !== "doc" && !rule && !a.command) return fail(400, "nothing_to_run", "Give a pattern, or a command that fails on the mistake.");
       if (a.page && !(await openPage(ctx, c, a.page))) return fail(404, "not_found", `There is no page ${a.page} that you can open.`);
       const prior = (await guardsOf(ctx, c)).find((g) => g.cause === cause && g.level !== "retired" && g.repos.some((r) => repos.includes(r)));
+      // It holds in a repository they can open, so they hear that much. Its name may speak of one they cannot.
+      if (prior?.repos.some((r) => shut.has(r))) return fail(409, "exists", "A safeguard you cannot open already covers this here. Ask someone who maintains the repository.");
       if (prior) return fail(409, "exists", `“${prior.title}” already covers this.`, { guard: prior.guardId });
       const guardId = newId("g");
       await ctx.db.insert("guards", {
@@ -194,7 +207,7 @@ export const GUARDS: Op[] = [
       const n = (x: number) => Math.max(0, Math.round(x));
       await ctx.db.patch(g._id, {
         trial: { caughtPast: n(a.caughtPast), totalPast: n(a.totalPast), passedFixed: n(a.passedFixed), totalFixed: n(a.totalFixed), known: found.length, falseAlarms: 0, scanned: n(a.scanned), newStopped: a.newStopped, brokeOnce: a.brokeOnce, cleanRuns: n(a.cleanRuns), by: c.actor, sha: a.sha, at: c.now },
-        history: [...g.history, { by: c.actor, text: `Tried it on ${repo} at ${a.sha.slice(0, 7)}: found ${n(a.caughtPast)} of ${n(a.totalPast)} past mistakes`, at: c.now }].slice(-40),
+        history: [...g.history, { by: c.actor, text: `Tried it on ${repo} at ${a.sha.slice(0, 7)}: ${n(a.caughtPast) < n(a.totalPast) ? "missed some of the past mistakes" : "found every past mistake"}`, at: c.now }].slice(-40),
       });
       await record(ctx, c, "guard.trial", { guardId: g.guardId, sha: a.sha });
       return { ok: true, id: g.guardId, say: `Recorded. ${found.length ? `${found.length} old ${found.length === 1 ? "place is" : "places are"} left alone; only new ones count.` : "Nothing breaks it today."}` };
@@ -214,7 +227,7 @@ export const GUARDS: Op[] = [
       if (no) return fail(403, "not_allowed", no);
       const level = a.level as GuardLevel;
       if (g.level === level) return { ok: true, id: g.guardId, level, say: `It already ${LEVEL_NAME[level].toLowerCase()}.` };
-      const hits = await hitsOf(ctx, c, g.guardId), missing = missingFor(g, level, hits);
+      const hits = await hitsOf(ctx, c, g.guardId), missing = missingFor({ ...g, trial: trialFor(g, await openCorrections(ctx, c)) }, level, hits);
       if (missing.length) return fail(409, "not_proved", missing.join(" "), { missing });
       await ctx.db.patch(g._id, { level, startedAt: level === "proposed" ? undefined : g.startedAt ?? (level === "retired" ? undefined : c.now), history: [...g.history, { by: c.actor, text: `${LEVEL_NAME[g.level]} → ${LEVEL_NAME[level]}${a.why ? `: ${sanitizeOneLine(a.why, 200)}` : ""}`, at: c.now }].slice(-40) });
       await notify(ctx, c, g.proposedBy.split("/")[0], { kind: "guard", link: `/safeguards/${g.guardId}`, text: `${c.login}: “${g.title}” now ${LEVEL_NAME[level].toLowerCase()}.` });
@@ -325,7 +338,8 @@ export const GUARDS: Op[] = [
       return {
         ok: true, repo, checks: Object.fromEntries(BUILTINS.map((b) => [b.id, p?.levels.find((l) => l.id === b.id)?.level ?? org?.levels.find((l) => l.id === b.id)?.level ?? "observe"])),
         commands: p?.commands ?? [], bounds: p?.bounds ?? [], risk: p?.risk ?? [],
-        guards: await Promise.all(mine.map(async (g) => ({ id: g.guardId, title: g.title, level: g.level, rule: g.rule, command: g.command, by: g.proposedBy, remedy: g.remedy, known: (await knownOf(ctx, c, g.guardId)).filter((k) => k.repo === repo).map((k) => ({ path: k.path, print: k.print })), exceptions: exceptions.filter((e) => e.guardId === g.guardId && e.repo === repo && e.state === "agreed" && e.until > c.now).map((e) => ({ path: e.path, until: e.until })), past: corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo) && (r.bad || r.good)).map((r) => ({ path: r.path, bad: r.bad, good: r.good })) }))),
+        // The rule holds here, so it is given in full. Its name and author may belong to a repository that is closed to the caller.
+        guards: await Promise.all(mine.map(async (g) => ({ id: g.guardId, ...(g.repos.some((r) => shut.has(r)) ? { title: `A rule for ${repo}` } : { title: g.title, by: g.proposedBy }), level: g.level, rule: g.rule, command: g.command, remedy: g.remedy, known: (await knownOf(ctx, c, g.guardId)).filter((k) => k.repo === repo).map((k) => ({ path: k.path, print: k.print })), exceptions: exceptions.filter((e) => e.guardId === g.guardId && e.repo === repo && e.state === "agreed" && e.until > c.now).map((e) => ({ path: e.path, until: e.until })), past: corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo) && (r.bad || r.good)).map((r) => ({ path: r.path, bad: r.bad, good: r.good })) }))),
       };
     },
   }),

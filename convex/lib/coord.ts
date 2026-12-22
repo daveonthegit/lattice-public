@@ -8,6 +8,7 @@
 //      two agents never both believe they have the work.
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { shutRepos } from "./access";
 import { HOUR_MS } from "./constants";
 import { appendEvent } from "./dbHelpers";
 import { compareWorkItems, isClosedState } from "./projects";
@@ -76,8 +77,7 @@ export async function record(ctx: MutationCtx, c: Ident, op: string, payload: Re
 
 /** The title of other work, for news to someone who may not be allowed to know it. */
 export async function titleFor(ctx: Db, tenant: string, login: string | undefined, other: Item): Promise<string> {
-  const rows = other.repo && login ? await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", tenant).eq("login", login)).collect() : [];
-  return rows.some((r) => r.repo === other.repo && r.level === "none") ? "other work" : `“${other.title}”`;
+  return other.repo && login && (await shutRepos(ctx, { tenant, login })).has(other.repo) ? "other work" : `“${other.title}”`;
 }
 
 // ---- items and their order ------------------------------------------------

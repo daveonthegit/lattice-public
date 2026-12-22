@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
+import { askAccess } from "./lib/access";
 import { ensurePersonAndActor } from "./lib/dbHelpers";
 import { formatActor, normalizeLogin, sanitizeOneLine } from "./lib/sanitize";
 
@@ -36,6 +37,7 @@ export const issueToken = internalMutation({
       tenant,
     });
 
+    if (tenant) await askAccess(ctx, { tenant, login, now });
     return { login, actor };
   },
 });

@@ -144,7 +144,7 @@ export const coordTables = {
   }).index("by_key", ["tenant", "key"]),
 
   // Who can open which repository, as GitHub last answered. No row, or an old
-  // one, means no: knowledge fails closed.
+  // one, means no: knowledge, safeguards and assignments fail closed.
   repo_access: defineTable({
     tenant: v.string(),
     repo: v.string(),
@@ -160,7 +160,7 @@ export const coordTables = {
   })
     .index("by_login", ["tenant", "login"])
     .index("by_repo", ["tenant", "repo"])
-    .index("by_checkedAt", ["checkedAt"]),
+    .index("by_level_checkedAt", ["level", "checkedAt"]),
 
   // What GitHub says about a pull request, tied to exact revisions.
   pull_requests: defineTable({

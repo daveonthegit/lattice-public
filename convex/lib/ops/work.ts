@@ -1,6 +1,7 @@
 // Assignments: one ranked list, taking work, sharing files, handing over.
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
+import { shutRepos } from "../access";
 import {
   activeProjects, agentOf, ask, automationOn, base, cleanPaths, closeRequests, closeTo, endIntents, filesChanged, filesOf, finish,
   freeFiles, getItem, lastHeard, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, titleFor, unmetDeps, whoHas,
@@ -14,7 +15,7 @@ import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
 import { fail, ID, list, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
-import { loadWorld, shutRepos, toView, type World, problemsOf, startFrom, PR_LINK } from "./views";
+import { loadWorld, toView, type World, problemsOf, startFrom, PR_LINK } from "./views";
 
 type Item = Doc<"work_items">;
 
@@ -778,6 +779,7 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const r = await ctx.db.query("coord_requests").withIndex("by_requestId", (q) => q.eq("tenant", c.tenant).eq("requestId", a.request)).first();
       if (!r) return fail(404, "not_found", `There is no request ${a.request}.${(await ctx.db.query("asks").withIndex("by_askId", (q) => q.eq("askId", a.request)).first())?.tenant === c.tenant ? ` It is a question: lattice ask answer ${a.request} "…"` : ""}`);
+      if (!(await maySee(ctx, c))(r.itemId)) return fail(404, "not_found", `There is no request ${a.request}.`);
       if (r.toLogin !== c.login) return fail(403, "not_recipient", `This was asked of ${r.toLogin}. Only they, or their agents, can answer.`);
       if (r.state !== "open") return { ok: true, request: r.requestId, state: r.state, say: `Already ${r.state === "done" ? "confirmed" : r.state === "cannot" ? "answered: cannot" : "withdrawn"}.` };
       if (a.answer === "cannot" && !a.note) return fail(400, "note_needed", "Say why, so the other side can choose something else.");

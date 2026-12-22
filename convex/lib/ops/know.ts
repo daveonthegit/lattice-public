@@ -3,7 +3,7 @@
 import { internal } from "../../_generated/api";
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
-import { accessOf, atLeast, mayOpen, openPage, pagesFor, textOf } from "../access";
+import { accessOf, askAccess, atLeast, mayOpen, openPage, pagesFor, textOf } from "../access";
 import { filesOf, newId, notify, record } from "../coord";
 import { DAY_MS, HOUR_MS } from "../constants";
 import { makeSnippet, normalizeForSearch, resolveLink, extractLinks, tokenize } from "../knowledge";
@@ -449,10 +449,7 @@ export const KNOW: Op[] = [
       const p = await profileOf(ctx, c);
       if (!p) await setProfile(ctx, c, { prevVisitAt: c.now - 7 * DAY_MS });
       else if (c.now - p.lastVisitAt > HOUR_MS / 2) await ctx.db.patch(p._id, { prevVisitAt: p.lastVisitAt, lastVisitAt: c.now });
-      const [can, sources] = await Promise.all([accessOf(ctx, c), sourcesOf(ctx, c.tenant)]);
-      const unknown = sources.some((s) => s.state !== "disconnected" && !can.has(s.repo));
-      if (unknown) await ctx.scheduler.runAfter(0, internal.vaultSync.refreshAccess, { tenant: c.tenant, login: c.login });
-      return { ok: true, checking: unknown };
+      return { ok: true, checking: await askAccess(ctx, c) };
     },
   }),
 ];

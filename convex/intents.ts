@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { onIntentTouched } from "./lib/coord";
-import { internalMutation } from "./_generated/server";
+import { internalMutation, type MutationCtx } from "./_generated/server";
+import { shutRepos } from "./lib/access";
 import {
   EXPIRE_AFTER_TOUCH_MS,
   MAX_WHAT_LENGTH,
@@ -26,6 +27,10 @@ import { intentSizeValidator, intentSourceValidator } from "./schema";
 function dedupeStrings(items: string[]): string[] {
   return [...new Set(items.filter((s) => s.length > 0))];
 }
+
+/** An overlap names someone else's work, so it is not told to who may not see that repository. */
+const closed = async (ctx: MutationCtx, tenant: string | undefined, login: string, repo: string, now: number) =>
+  !!tenant && (await shutRepos(ctx, { tenant, login: normalizeLogin(login), now })).has(repo);
 
 export const postIntent = internalMutation({
   args: {
@@ -183,7 +188,7 @@ export const postIntent = internalMutation({
           now,
         });
       }
-      return { intent: updated, overlaps, created: false };
+      return { intent: updated, overlaps: (await closed(ctx, tenant, login, repo, now)) ? [] : overlaps, created: false };
     }
 
     const intentId = await allocateIntentId(ctx);
@@ -241,7 +246,7 @@ export const postIntent = internalMutation({
         now,
       });
     }
-    return { intent: createdDoc, overlaps, created: true };
+    return { intent: createdDoc, overlaps: (await closed(ctx, tenant, login, repo, now)) ? [] : overlaps, created: true };
   },
 });
 
@@ -357,7 +362,7 @@ export const touchIntent = internalMutation({
       prUrl: updated.prUrl,
       now,
     });
-    return { intent: updated, overlaps };
+    return { intent: updated, overlaps: (await closed(ctx, tenant, args.login, updated.repo, now)) ? [] : overlaps };
   },
 });
 

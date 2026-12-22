@@ -9,7 +9,12 @@ import { Icon } from "../ui";
 import type { Change } from "./Changes";
 
 interface Correction { id: string; repo: string; ref?: string; path?: string; said: string; bad?: string; good?: string; kind: string; by: string; madeBy?: string; at: number }
-interface Trial { caughtPast: number; totalPast: number; passedFixed: number; totalFixed: number; known: number; scanned: number; newStopped: boolean; brokeOnce: boolean; cleanRuns: number; by: string; sha: string; at: number }
+/** What a trial showed, in numbers when this person may know them. */
+function triedOn(t: Trial) {
+  if (t.totalPast === undefined) return { finds: !t.misses, accepts: !t.complains, past: t.misses ? "Misses some past mistakes" : "Finds every past mistake", fixed: t.complains ? "Accepts some corrected versions" : "Accepts every corrected version" };
+  return { finds: t.caughtPast! >= t.totalPast, accepts: t.passedFixed! >= t.totalFixed!, past: `Finds ${t.caughtPast} of ${t.totalPast} past mistakes`, fixed: `Accepts ${t.passedFixed} of ${t.totalFixed} corrected versions` };
+}
+interface Trial { /** Left out when some of those mistakes are in a repository this person cannot open. */ caughtPast?: number; totalPast?: number; passedFixed?: number; totalFixed?: number; misses?: boolean; complains?: boolean; known: number; scanned: number; newStopped: boolean; brokeOnce: boolean; cleanRuns: number; by: string; sha: string; at: number }
 interface Guard {
   id: string; title: string; repos: string[]; cause: string; rootCause: string; method: string; methodName: string; ladder: Array<{ method: string; verdict: string; why: string }>; rule?: { pattern: string; paths: string[]; fix?: string }; command?: string; remedy: string;
   level: string; levelName: string; enforcement: { real: boolean; text: string }; trial?: Trial; by: string; at: number; startedAt?: number; history: Array<{ by: string; text: string; at: number }>; known: number; caught: number; wrong: number; corrections: number; next: Array<{ level: string; name: string; missing: string[] }>;
@@ -50,7 +55,7 @@ export function SafeguardsPage() {
     <main className="wide even guards"><GuardNav />
       <div className="phead"><h1>Mistakes that should not come back</h1><p>When the same thing is corrected on two separate changes, an agent finds the cause and proposes a rule. You decide what the rule may do.</p></div>
       {!r.guards.length && !r.patterns.length ? <Empty title="Nothing keeps being corrected"><p>{r.single ? `${count(r.single, "correction")} so far, none of them twice.` : "Agents record corrections from reviews. You will see them here when one repeats."}</p></Empty> : null}
-      {waiting.length || asked.length ? <section className="vsec"><h2>Ready to look at{" "}<span className="n">{waiting.length + asked.length}</span></h2><div className="cards">{asked.map((e) => <div key={e.id} className="ycard"><AskedException e={e} title={r.guards.find((g) => g.id === e.guard)?.title ?? "this rule"} /></div>)}{waiting.map((g) => <Link key={g.id} className="ycard link" to={`/safeguards/${g.id}`}><p className="ctext">{g.title}<Level g={g} /></p><p className="cwhy">{g.rootCause}</p><p className="quiet small">Corrected {g.corrections} times · {g.trial ? `finds ${g.trial.caughtPast} of ${g.trial.totalPast} past mistakes` : "not tried yet"} · {g.repos.join(", ")}</p><span className="golook">See the evidence and decide<Icon name="alt-arrow-right" size="sm" /></span></Link>)}</div></section> : null}
+      {waiting.length || asked.length ? <section className="vsec"><h2>Ready to look at{" "}<span className="n">{waiting.length + asked.length}</span></h2><div className="cards">{asked.map((e) => <div key={e.id} className="ycard"><AskedException e={e} title={r.guards.find((g) => g.id === e.guard)?.title ?? "this rule"} /></div>)}{waiting.map((g) => <Link key={g.id} className="ycard link" to={`/safeguards/${g.id}`}><p className="ctext">{g.title}<Level g={g} /></p><p className="cwhy">{g.rootCause}</p><p className="quiet small">Corrected {g.corrections} times · {g.trial ? triedOn(g.trial).past.replace(/^./, (x) => x.toLowerCase()) : "not tried yet"} · {g.repos.join(", ")}</p><span className="golook">See the evidence and decide<Icon name="alt-arrow-right" size="sm" /></span></Link>)}</div></section> : null}
       {r.patterns.length ? <section className="vsec"><h2>Corrected again and again</h2><p className="hint">No rule covers these yet. An agent proposes one when it next works here.</p>{r.patterns.map((p) => <Fold key={p.cause} title={<span className="cause"><b>{named(p.cause)}</b><span className="quiet small">Last time: {p.said}</span></span>} side={`${p.times} changes`}><ul className="corrs">{p.corrections.map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>)}</section> : null}
       {on.length ? <section className="vsec"><h2>Watching now</h2><ul className="glist">{on.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b><span className="quiet"><span className="mono">{g.repos.join(", ")}</span> · found {count(g.caught, "problem")}{g.wrong ? ` · wrong ${g.wrong === 1 ? "once" : `${g.wrong} times`}` : ""}</span></Link><span className="gend"><Level g={g} /><Icon name="alt-arrow-right" size="sm" /></span></li>)}</ul></section> : null}
       {off.length ? <Fold title="Switched off" side={off.length}><ul className="glist">{off.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b></Link></li>)}</ul></Fold> : null}
@@ -81,7 +86,7 @@ export function SafeguardPage() {
   useTitle(r?.ok ? r.guard.title : "Safeguard");
   if (!r) return <main className="wide"><GuardNav /><Waiting rows={6} /></main>;
   if (!r.ok) return <Missing r={r} what="safeguard" back={["/safeguards", "Back to Safeguards"]} />;
-  const g = r.guard, t = g.trial, agent = g.by.split("/")[1];
+  const g = r.guard, t = g.trial, tried = t && triedOn(t), agent = g.by.split("/")[1];
   const wrong = r.hits.filter((h) => h.wrong).length, asked = r.exceptions.filter((e) => e.state === "asked");
   const rungs = g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)), then = rungs[rungs.findIndex((n) => n.level === g.level) + 1];
   // The evidence comes before the decision. A question somebody asked comes before both.
@@ -91,7 +96,7 @@ export function SafeguardPage() {
         <h2><Level g={g} /></h2><p>{g.enforcement.text}</p>
         <ul className="cks">
           <li className="ck ck-ok"><Icon name="history" /><span><b>Corrected {g.corrections} times</b> <button className="lnkbtn" onClick={() => { const at = document.getElementById("evidence"); at?.querySelector("details")?.setAttribute("open", ""); at?.scrollIntoView({ block: "start" }); at?.focus({ preventScroll: true }); }}>See them</button></span></li>
-          {t ? t.caughtPast >= t.totalPast && t.passedFixed >= t.totalFixed ? null : <Proof ok={false} name={`Finds ${t.caughtPast} of ${t.totalPast} past mistakes, accepts ${t.passedFixed} of ${t.totalFixed} corrections`} /> : <Proof ok={false} name="Not tried yet" />}
+          {tried ? tried.finds && tried.accepts ? null : <Proof ok={false} name={`${tried.past}, ${tried.fixed.replace(/^A/, "a")}`} /> : <Proof ok={false} name="Not tried yet" />}
           {t && !t.newStopped ? <Proof ok={false} name="New and old mistakes are not told apart" /> : null}
           {wrong ? <Proof ok={false} name={`Wrong ${wrong === 1 ? "once" : `${wrong} times`}`} /> : null}
         </ul>
@@ -121,8 +126,8 @@ export function SafeguardPage() {
       <section className="dsec"><h2>Does it work?</h2>
         {!t ? <p className="hint">Not tried yet. An agent runs <span className="mono">lattice-guard prove {g.id}</span>. It cannot start before that.</p> : <>
           <ul className="cks">
-            <Proof ok={t.caughtPast >= t.totalPast} name={`Finds ${t.caughtPast} of ${t.totalPast} past mistakes`} text="Run on the code as it was before each correction." />
-            <Proof ok={t.passedFixed >= t.totalFixed} name={`Accepts ${t.passedFixed} of ${t.totalFixed} corrected versions`} text="It does not complain about the right way." />
+            <Proof ok={tried!.finds} name={tried!.past} text="Run on the code as it was before each correction." />
+            <Proof ok={tried!.accepts} name={tried!.fixed} text="It does not complain about the right way." />
             <Proof ok={t.brokeOnce && t.cleanRuns >= 3} name={t.brokeOnce ? `Failed once on purpose, then passed ${t.cleanRuns} times` : "Not seen failing"} text="A check that never failed proves nothing." />
             <Proof ok={t.newStopped} name={t.newStopped ? "Only new mistakes count" : "New and old mistakes are not told apart"} text={g.known ? `${count(g.known, "older place")} ${g.known === 1 ? "is" : "are"} left alone.` : `Nothing in ${count(t.scanned, "file")} breaks it today.`} />
           </ul>

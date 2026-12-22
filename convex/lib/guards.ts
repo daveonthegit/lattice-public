@@ -39,8 +39,11 @@ export function recurring(rows: Doc<"corrections">[]) {
     .filter((x) => x.independent >= INDEPENDENT).sort((a, b) => b.independent - a.independent);
 }
 
+/** How a trial went, for someone who may not know how many mistakes it was tried on. */
+type Outcome = Omit<NonNullable<Guard["trial"]>, "caughtPast" | "totalPast" | "passedFixed" | "totalFixed"> & { misses: boolean; complains: boolean };
+
 /** Why a guard may not go to `to` yet. Empty means it may. */
-export function missingFor(g: Pick<Guard, "level" | "trial" | "rule" | "command" | "method" | "ladder">, to: GuardLevel, hits: Doc<"guard_hits">[]): string[] {
+export function missingFor(g: Pick<Guard, "level" | "rule" | "command" | "method" | "ladder"> & { trial?: Guard["trial"] | Outcome }, to: GuardLevel, hits: Doc<"guard_hits">[]): string[] {
   if (to === "retired" || to === "proposed") return [];
   const from = g.level === "proposed" || g.level === "retired" ? -1 : LEVELS.indexOf(g.level as "observe");
   const at = LEVELS.indexOf(to as "observe");
@@ -53,8 +56,11 @@ export function missingFor(g: Pick<Guard, "level" | "trial" | "rule" | "command"
     const t = g.trial;
     if (!t) out.push("It has not been tried yet. Run lattice-guard prove.");
     else {
-      if (t.caughtPast < t.totalPast) out.push(`It misses ${t.totalPast - t.caughtPast} of the ${t.totalPast} mistakes it was made for.`);
-      if (t.passedFixed < t.totalFixed) out.push(`It still complains about ${t.totalFixed - t.passedFixed} corrected ${t.totalFixed - t.passedFixed === 1 ? "example" : "examples"}.`);
+      if ("misses" in t) {
+        if (t.misses) out.push("It misses some of the mistakes it was made for.");
+        if (t.complains) out.push("It still complains about some corrected examples.");
+      } else if (t.caughtPast < t.totalPast) out.push(`It misses ${t.totalPast - t.caughtPast} of the ${t.totalPast} mistakes it was made for.`);
+      if (!("misses" in t) && t.passedFixed < t.totalFixed) out.push(`It still complains about ${t.totalFixed - t.passedFixed} corrected ${t.totalFixed - t.passedFixed === 1 ? "example" : "examples"}.`);
       if (!t.brokeOnce) out.push("It was not shown to fail on the mistake.");
       if (t.cleanRuns < 3) out.push(`It passed cleanly ${t.cleanRuns} of 3 times.`);
       if (at >= 2 && !t.newStopped) out.push("It was not shown to stop a new violation while leaving old ones alone.");

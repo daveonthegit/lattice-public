@@ -2,6 +2,7 @@
 // roadmap and the pack an agent reads before it starts.
 import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
+import { shutRepos } from "../access";
 import {
   activeProjects, agentOf, base, byStack, closeTo, lastHeard, openStack, presenceOf, prRef, tenantItems, unmetDeps, type Presence,
 } from "../coord";
@@ -33,12 +34,6 @@ export interface World {
   files: Doc<"item_files">[]; requests: Doc<"coord_requests">[]; asks: Doc<"asks">[]; prs: Map<string, Doc<"pull_requests">>;
 }
 
-/** Repositories GitHub said this person cannot open. Their assignments are absent for them. */
-export async function shutRepos(ctx: QueryCtx, c: { tenant: string; login: string }): Promise<Set<string>> {
-  const rows = await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).collect();
-  return new Set(rows.filter((r) => r.level === "none").map((r) => r.repo));
-}
-
 /** The only kind of link that is ever shown as one. */
 export const PR_LINK = /^https:\/\/[a-z0-9.-]+\/[\w.-]+\/[\w.-]+\/pull\/\d+$/i;
 
@@ -46,7 +41,7 @@ export const PR_LINK = /^https:\/\/[a-z0-9.-]+\/[\w.-]+\/[\w.-]+\/pull\/\d+$/i;
 export const startFrom = (i: Pick<Item, "branch" | "earlier" | "progress">) =>
   i.earlier?.branch && !(i.progress && i.progress.at > i.earlier.at && agentOf(i.progress.by)) ? i.earlier.from ?? i.earlier.branch : i.branch;
 
-export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: string }): Promise<World> {
+export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: string; now?: number }): Promise<World> {
   const [all, projects, shut] = await Promise.all([tenantItems(ctx, c.tenant), activeProjects(ctx, c.tenant), shutRepos(ctx, c)]);
   const items = all.filter((i) => !i.repo || !shut.has(i.repo));
   const stack = openStack(items, projects);

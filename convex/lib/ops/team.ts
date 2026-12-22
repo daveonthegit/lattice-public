@@ -1,13 +1,13 @@
 // What one person has, what happens in one repository, and what everyone did.
 import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
-import { pagesFor } from "../access";
+import { pagesFor, shutRepos } from "../access";
 import { agentOf, tenantItems } from "../coord";
 import { DAY_MS, UNANNOUNCED_GRACE_MS } from "../constants";
 import { loadTenantMembership } from "../tenantScope";
 import { normalizeLogin } from "../sanitize";
 import { fail, num, opt, read, str, type Caller, type Op } from "./types";
-import { loadWorld, shutRepos, toView, type World } from "./views";
+import { loadWorld, toView, type World } from "./views";
 import { storyOf } from "./work";
 
 /** Branches with pushes that no assignment explains yet, in repositories this person may open. */

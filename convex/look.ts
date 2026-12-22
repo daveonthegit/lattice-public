@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalQuery, type QueryCtx } from "./_generated/server";
 import { DAY_MS, UNANNOUNCED_GRACE_MS } from "./lib/constants";
+import { shutRepos } from "./lib/access";
 import type { LookAsk, LookData, LookIntent } from "./lib/lookRenderer";
 import { normalizeLogin, normalizeRepo } from "./lib/sanitize";
 import { requireTenant } from "./lib/tenantScope";
@@ -39,7 +40,8 @@ export async function buildLook(
       q.eq("tenant", tenant).eq("state", "quiet"),
     )
     .collect();
-  const allActiveIntents = [...liveIntents, ...quietIntents];
+  const shut = await shutRepos(ctx, { tenant, login: viewerLogin, now });
+  const allActiveIntents = [...liveIntents, ...quietIntents].filter((i) => !shut.has(i.repo));
   const activeIntentIds = new Set(allActiveIntents.map((i) => i.intentId));
 
   // Active overlaps map: only include overlaps where both intents belong to this tenant.
@@ -118,13 +120,15 @@ export async function buildLook(
 
   // Landed today (last 24 hours), strictly within tenant
   const since = now - DAY_MS;
-  const recentLandings = await ctx.db
-    .query("landings")
-    .withIndex("by_tenant_landedAt", (q) =>
-      q.eq("tenant", tenant).gte("landedAt", since),
-    )
-    .order("desc")
-    .collect();
+  const recentLandings = (
+    await ctx.db
+      .query("landings")
+      .withIndex("by_tenant_landedAt", (q) =>
+        q.eq("tenant", tenant).gte("landedAt", since),
+      )
+      .order("desc")
+      .collect()
+  ).filter((l) => !shut.has(l.repo));
 
   const filteredLandings = args.me
     ? recentLandings.filter((l) => l.login === viewerLogin)
@@ -152,7 +156,7 @@ export async function buildLook(
   const unannounced = ghRows
     .filter((row) => {
       if (row.matchedIntentId !== undefined) return false;
-      if (row.ignored) return false;
+      if (row.ignored || shut.has(row.repo)) return false;
       if (now - row.firstSeenAt < UNANNOUNCED_GRACE_MS) return false;
       if (args.me && normalizeLogin(row.author) !== viewerLogin) return false;
       if (!args.all && repoFilter && row.repo !== repoFilter) return false;
@@ -212,7 +216,7 @@ export async function buildLook(
     viewerActor: args.viewerActor,
     viewerLogin,
     repoFilter,
-    liveCount: liveIntents.length,
+    liveCount: allActiveIntents.filter((i) => i.state === "live").length,
     landedTodayCount: recentLandings.length,
     overlapCount: uniqueOverlapPairs.size,
     asksForYouCount: asksForYou.length,

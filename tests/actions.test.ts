@@ -234,10 +234,10 @@ describe("one person, one repository, everyone", () => {
 
   it("stops telling someone about work in a repository that was closed to them", async () => {
     const { alex, alexAgent, jordanAgent, secret, t } = await shown();
-    await t.run(async (ctx) => { const row = (await ctx.db.query("repo_access").collect()).find((r) => r.login === "alex-demo"); await ctx.db.delete(row!._id); });
+    await t.run(async (ctx) => { const row = (await ctx.db.query("repo_access").collect()).find((r) => r.login === "alex-demo"); await ctx.db.patch(row!._id, { level: "write", checkedAt: Date.now() }); });
     await alexAgent.act("item.takeover", { id: secret }); await jordanAgent.act("item.takeover", { id: secret });
     expect((await alex.read("request.list")).requests).toHaveLength(1);
-    await t.run(async (ctx) => { await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "none", checkedAt: Date.now() } as any); });
+    await t.run(async (ctx) => { const row = (await ctx.db.query("repo_access").collect()).find((r) => r.login === "alex-demo"); await ctx.db.patch(row!._id, { level: "none", checkedAt: Date.now() }); });
     expect((await alex.read("request.list")).requests).toEqual([]);
     expect(JSON.stringify(await alexAgent.act("inbox.hear"))).not.toContain("Pay people");
   });

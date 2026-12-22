@@ -6,10 +6,10 @@ import { record, tenantItems } from "../coord";
 import { hasDependencyCycle, isClosedState, normalizeSlug, type ProjectVision } from "../projects";
 import { sanitizeOneLine } from "../sanitize";
 import { updateVisionCore, upsertMilestoneCore, upsertProjectCore } from "../../projects";
-import { pagesFor } from "../access";
+import { pagesFor, shutRepos } from "../access";
 import { pageRef } from "./context";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
-import { loadWorld, shutRepos, toView, type ItemView, type World } from "./views";
+import { loadWorld, toView, type ItemView, type World } from "./views";
 
 type Milestone = Doc<"milestones">;
 const PROJECT = str("Project id", 80), STONE = str("Milestone id", 80);

@@ -2,7 +2,7 @@
 // pack are built from this one function, so both start from the same facts.
 import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
-import { pagesFor } from "../access";
+import { pagesFor, shutRepos } from "../access";
 import { filesOf, samePlace } from "../coord";
 import { coverage, words } from "../similar";
 import type { Caller } from "./types";
@@ -35,14 +35,15 @@ export function readingFor(item: Doc<"work_items">, files: string[], pages: Page
   }).sort((a, b) => b.score - a.score || a.page.minutes - b.page.minutes);
 }
 
-export async function guardsFor(ctx: { db: QueryCtx["db"] }, tenant: string, repo?: string) {
+/** Safeguards on a repository that this person may open. One that also covers a closed repository is not named. */
+export async function guardsFor(ctx: { db: QueryCtx["db"] }, c: { tenant: string; login: string; now: number }, repo?: string) {
   if (!repo) return [];
-  const all = await ctx.db.query("guards").withIndex("by_guardId", (q) => q.eq("tenant", tenant)).collect();
-  return all.filter((g) => g.repos.includes(repo) && ["observe", "advise", "fix", "block"].includes(g.level));
+  const [all, shut] = await Promise.all([ctx.db.query("guards").withIndex("by_guardId", (q) => q.eq("tenant", c.tenant)).collect(), shutRepos(ctx, c, true)]);
+  return all.filter((g) => g.repos.includes(repo) && !g.repos.some((r) => shut.has(r)) && ["observe", "advise", "fix", "block"].includes(g.level));
 }
 
 export async function briefFor(ctx: QueryCtx, c: Caller, item: Doc<"work_items">) {
-  const [{ pages }, files, guards] = await Promise.all([pagesFor(ctx, c), filesOf(ctx, c.tenant, item.itemId), guardsFor(ctx, c.tenant, item.repo)]);
+  const [{ pages }, files, guards] = await Promise.all([pagesFor(ctx, c), filesOf(ctx, c.tenant, item.itemId), guardsFor(ctx, c, item.repo)]);
   const reading = readingFor(item, files.map((f) => f.path), pages).slice(0, 4);
   return {
     reading: reading.map((r) => ({ ...pageRef(r.page), because: r.because })),

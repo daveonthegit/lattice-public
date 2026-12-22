@@ -31,7 +31,7 @@ Two pages that say different things about one fact, such as the Node version, sh
 
 ### Who can read what
 
-GitHub decides. Lattice asks it who can open each connected repository, keeps the answer for at most six hours, and drops it when GitHub reports a change of access. With no fresh answer the page is hidden. Search, answers, article summaries, maps, counts and suggested reading use the same filter. An article needs access to **every** repository it cites.
+GitHub decides. Lattice asks it who can open each connected repository, keeps the answer for at most six hours, and drops it when GitHub reports a change of access. With no fresh answer the page is hidden. Search, answers, article summaries, maps, counts and suggested reading use the same filter. An article needs access to **every** repository it cites. Disconnecting a repository removes its pages; its assignments still follow GitHub's answer.
 
 ## The organization's own folder
 

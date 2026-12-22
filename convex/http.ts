@@ -1058,6 +1058,7 @@ http.route({
 
     const data = await ctx.runQuery(internal.projects.listProjects, {
       tenant: auth.tenant,
+      viewerLogin: auth.login,
       status,
       repo: repo || undefined,
     });
@@ -1556,6 +1557,7 @@ http.route({
       return jsonResponse({ ok: false, error: "project_required" }, 400);
     }
     const exported = await ctx.runQuery(internal.projects.exportProject, {
+      viewerLogin: auth.login,
       tenant: auth.tenant,
       projectId: project,
     });
@@ -1578,6 +1580,7 @@ http.route({
     const format = (url.searchParams.get("format") ?? "json").toLowerCase();
 
     const data = await ctx.runQuery(internal.projects.getParticipation, {
+      viewerLogin: auth.login,
       tenant: auth.tenant,
       projectId: project,
     });

@@ -130,7 +130,7 @@ export const forget = internalMutation({
     for (const q of await ctx.db.query("vault_questions").withIndex("by_login", (x) => x.eq("tenant", a.tenant)).take(2000)) {
       if (q.found.some((f) => from(f.pageId)) || q.answerCites.some(from) || (q.pageId && from(q.pageId))) await ctx.db.delete(q._id);
     }
-    for (const r of await ctx.db.query("repo_access").withIndex("by_repo", (x) => x.eq("tenant", a.tenant).eq("repo", a.repo)).collect()) if (r.level !== "none") await ctx.db.delete(r._id);
+    // Who may open the repository is kept, and still asked: its assignments stay closed to everyone else.
     await restateArticles(ctx, a.tenant);
   },
 });
@@ -164,7 +164,7 @@ export const accessChanged = internalMutation({
 export const accessPlan = internalQuery({
   args: { tenant: v.string(), login: v.optional(v.string()), repo: v.optional(v.string()) },
   handler: async (ctx, a) => {
-    const sources = (await ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", a.tenant)).collect()).filter((s) => s.state !== "disconnected" && (!a.repo || s.repo === a.repo));
+    const sources = (await ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", a.tenant)).collect()).filter((s) => !a.repo || s.repo === a.repo);
     const logins = a.login ? [normalizeLogin(a.login)] : [...(await loadTenantMembership(ctx, a.tenant)).authorizedLogins].filter((l) => l !== "lattice");
     return { repos: sources.map((s) => ({ owner: s.owner, repo: s.repo })), logins };
   },
@@ -172,7 +172,7 @@ export const accessPlan = internalQuery({
 
 export const tenants = internalQuery({
   args: {},
-  handler: async (ctx) => [...new Set((await ctx.db.query("vault_sources").collect()).filter((s) => s.state !== "disconnected").map((s) => s.tenant))],
+  handler: async (ctx) => [...new Set((await ctx.db.query("vault_sources").collect()).map((s) => s.tenant))],
 });
 
 export const connectAll = internalMutation({
@@ -290,10 +290,11 @@ export const syncRepo = internalAction({
         if ((batch.length >= 20 || size > 1_000_000) && !(await flush())) return { ok: false, why: "overtaken" };
       }
       if (!(await flush())) return { ok: false, why: "overtaken" };
+      // Once it is read, only a fresh yes opens its assignments. So everyone is asked about first.
+      if (!job.headSha) await ctx.runAction(internal.vaultSync.refreshAccess, a);
       const done = await ctx.runMutation(internal.vaultSync.finish, { ...a, claim: job.claim, headSha, paths: [...kept], code: [...code].flatMap((path) => (shas.has(path) ? [{ path, sha: shas.get(path)! }] : [])).slice(0, 5000), areas: areasOf(entries.filter((e) => e.type === "blob").map((e) => e.path)), required });
       if (!done.ok) return { ok: false, why: "overtaken" };
       await ctx.runMutation(internal.vaultSync.setAccess, { tenant: a.tenant, rows: [{ repo: a.repo, login: job.connectedBy, level: mine }] });
-      if (!job.headSha) await ctx.runAction(internal.vaultSync.refreshAccess, a);
       return { ok: true, read: fresh.length };
     } catch (e) {
       return stop(e instanceof GitHubError ? e.say : "Reading stopped half way. It is tried again later.");

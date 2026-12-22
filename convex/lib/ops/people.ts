@@ -9,11 +9,11 @@ import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
 import { isClosedState } from "../projects";
 import { normalizeLogin, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
-import { openPage } from "../access";
+import { openPage, shutRepos } from "../access";
 import { fail, list, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { findItem, maySee, storyOf } from "./work";
 import { looseBranches } from "./team";
-import { loadWorld, shutRepos, toView } from "./views";
+import { loadWorld, toView } from "./views";
 
 type Ask = Doc<"asks">;
 type Can = "answer" | "settle" | "withdraw" | "none";
