@@ -71,8 +71,8 @@ function FirstRun() {
   return (
     <Empty title="Nothing on the list yet">
       <p>First steps takes you through these, to a finished assignment. You can also add work right away.</p>
-      <ol className="steps firstrun">{[["Connect a repository", "Its pages become knowledge everyone can ask."], ["Connect your agent", "Two commands to copy. It then sees this list."], ["Add an assignment", "Say what should exist. Any agent can take it."]].map(([name, text], n) => <li key={name}><span className="pin" aria-hidden="true">{n + 1}</span><div><h3>{name}</h3><p className="hint">{text}</p></div></li>)}</ol>
-      <div className="btnrow"><Link className="btn primary" to="/start">First steps</Link><button className="btn" onClick={() => openNew?.()}>Add an assignment</button></div>
+      <ol className="steps firstrun">{[["Connect a repository", "Its pages become knowledge everyone can ask.", "/knowledge/sources"], ["Connect your agent", "Two commands to copy. It then sees this list.", "/start"], ["Add an assignment", "Say what should exist. Any agent can take it."]].map(([name, text, to], n) => <li key={name}><span className="pin" aria-hidden="true">{n + 1}</span><div><h3>{to ? <Link className="lnk" to={to}>{name}</Link> : <button className="lnkbtn" onClick={() => openNew?.()}>{name}</button>}</h3><p className="hint">{text}</p></div></li>)}</ol>
+      <div className="btnrow"><Link className="btn primary" to="/start">First steps</Link></div>
     </Empty>
   );
 }

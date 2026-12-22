@@ -576,12 +576,13 @@ main h1:focus, .modeform:focus { outline: none; }
 @media (max-width: 760px) {
   main :is(.quiet, .hint, .cwhy, .corrs, .calm, .lfoot, .blank p) > a.lnk { display: inline; min-height: 0; min-width: 0; padding-block: 14px; margin: 0; }
   .hits a.lnk, .logl a.lnk { min-height: 44px; margin-block: -11px; } .phead .links { gap: 0 18px; }
-  .fpair { grid-template-columns: minmax(0, 1fr) auto; } .newitem .sizepick button { width: 44px; }
+  /* The project keeps the whole line for its name; the size takes one line, not three. */
+  .fpair { grid-template-columns: minmax(0, 1fr); } .fpair > .fline:last-child { display: flex; align-items: center; gap: 10px; } .fpair > .fline:last-child > * { margin: 0; } .newitem .sizepick button { width: 44px; }
 }
 .steps.firstrun { margin: 18px 0 6px !important; } .steps.firstrun li { padding-bottom: 16px; } .steps.firstrun li > div { display: block !important; border: 0 !important; padding: 0 !important; } .steps.firstrun li > .pin { margin-top: 0 !important; }
 .movemenu .shut { display: none; }
 /* Nothing to send yet: only an outline, unlike the buttons that act. */
-.btn.short { background: transparent; border-color: var(--line-2); color: #a0a0aa; }
+.btn.short, .btn[aria-disabled="true"] { background: transparent; border: 1px dashed var(--line-2); color: #a0a0aa; cursor: not-allowed; }
 @media (max-width: 760px) {
   .movemenu .shut { display: flex; border-top: 1px solid var(--line-2); margin-top: 6px; }
   .rtools .btn.keep[aria-pressed="true"] { border: 1px solid #46549f !important; background: #1a1d2f; }
@@ -589,3 +590,5 @@ main h1:focus, .modeform:focus { outline: none; }
 }
 /* The page says its own name right below; the bar keeps the way back. */
 @media (max-width: 360px) { .bar .crumb .up ~ .sep, .bar .crumb .up ~ b { display: none; } }
+.modal .fpair .fline > .hint { margin: 0; }
+.steps.firstrun h3 > * { font: inherit; color: var(--fg); padding: 0 !important; display: inline-flex; align-items: center; min-height: 24px; } @media (max-width: 760px) { .steps.firstrun h3 > * { position: relative; min-height: 0; } .steps.firstrun h3 > *::after { content: ""; position: absolute; inset: -8px -10px -26px; } }

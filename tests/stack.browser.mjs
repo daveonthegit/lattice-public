@@ -262,6 +262,7 @@ try {
       assert.equal(await page.evaluate(() => document.activeElement.id), "n-project");
       await page.locator("#n-title").fill("Keep cover pictures on the phone too"); await page.getByText("Same as #").waitFor();
       assert.equal(await page.locator("#n-project option:checked").innerText(), "Offline reader");
+      if (size === "phone") for (const width of [320, 390]) { await page.setViewportSize({ width, height: 700 }); assert.ok((await page.locator("#n-project").boundingBox()).width > 200, `the project has room for its name at ${width}`); }
     });
     await check("a safeguard is decided at the top of its page, and the decision can be taken back", size, "/safeguards", async ({ page, read }) => {
       await page.getByText("Pages never talk to the network").first().click(); const start = button(page.locator(".decide"), "Start counting"); await start.waitFor();
