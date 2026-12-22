@@ -340,6 +340,17 @@ try {
     await button(page, "Add it anyway", false).click(); await page.locator(".detail .dtitle").waitFor(); await page.getByText("Any agent can take it").first().waitFor();
     assert.equal(await page.getByText("may be the same work").count(), 0, "whoever answered is not asked again");
   });
+  for (const size of ["desktop", "phone"]) await check("code left out of a shorter version opens where it is, and another version keeps the place", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
+    const more = page.getByRole("button", { name: /see Technical/ }).first(); await more.waitFor(); await more.scrollIntoViewIfNeeded();
+    const under = () => page.evaluate(() => { const hs = [...document.querySelectorAll(".rbody h2, .rbody h3")]; return (hs.filter((h) => h.getBoundingClientRect().top < 160).at(-1) ?? hs[0]).id; });
+    await page.evaluate(() => scrollBy(0, 250)); await page.waitForTimeout(200); const was = await under(); assert.ok(await page.evaluate(() => scrollY > 300));
+    await more.click(); await page.locator(".rbody pre").first().waitFor(); await page.waitForTimeout(200);
+    assert.equal(await under(), was, "the same section");
+    await page.evaluate(() => [...document.querySelectorAll(".filters button")].find((b) => b.textContent.startsWith("Overview")).click());
+    await page.locator(".rbody pre").first().waitFor({ state: "detached" }); await page.waitForTimeout(200);
+    const h1 = await page.locator(".rhead h1").boundingBox(), first = await page.evaluate((id) => !!document.getElementById(id), was);
+    assert.ok(first || (h1.y >= 0 && h1.y < 400), "the start, when that version has no such section");
+  });
   await check("More holds every page the tabs do not", "phone", "/", async ({ page }) => {
     await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Questions" }).click();
     await page.getByRole("heading", { name: "Questions", level: 1 }).waitFor(); assert.equal(await page.locator("dialog[open]").count(), 0);

@@ -7,7 +7,7 @@ export function age(from: number, now: number): string {
   const d = Math.max(0, now - from);
   if (d < MIN) return "now";
   if (d < HOUR) return `${Math.floor(d / MIN)}m`;
-  if (d < DAY) return `${Math.floor(d / HOUR)}h`;
+  if (d < 2 * DAY) return `${Math.floor(d / HOUR)}h`;
   return `${Math.floor(d / DAY)}d`;
 }
 

@@ -464,3 +464,5 @@ button.picked { border: 0; background: none; padding: 4px 0; text-align: left; f
 @media (max-width: 760px) { .rtools { justify-content: flex-start; } .rtools .keep.asktop { margin-left: -14px; } .bar .btn { height: 44px; } .bar .btn.icon { width: 44px; } .toast button, .yhead .lnk0, .more, .idbtn { min-height: 44px; } .srow { grid-template-columns: 44px minmax(0, 1fr); } }
 .modeform + .vsec, .modeform + .roadcols { margin-top: 32px; }
 .chg { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fg-3); min-height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; }
+.lnkbtn.deeper { padding: 4px 0; font-style: italic; text-align: left; } .rcols article { scroll-margin-top: 72px; }
+@media (max-width: 760px) { .chg, .mapcols .lnk, .lnkbtn, .checks .lnk, .mnotes .lnk0, main .crumbs a, .detail .dtop a { min-height: 44px; } .subnav a { min-width: 44px; box-sizing: border-box; text-align: center; } .modal.newitem { max-height: calc(100dvh - 148px); } }

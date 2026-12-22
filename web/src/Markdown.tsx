@@ -50,7 +50,8 @@ export function inline(text: string, from: string, go?: Go): ReactNode[] {
     else if (m[3] !== undefined) {
       const label = m[0].startsWith("!") ? m[3] || "image" : m[3];
       out.push(href(from, (m[4] ?? m[5])!, inline(label, from, go), k++, go));
-    } else if (m[6] !== undefined) out.push(<strong key={k++}>{inline(m[6], from, go)}</strong>);
+    } else if (go && m[7] && /: see Technical\.$/.test(m[7])) out.push(<button key={k++} type="button" className="lnkbtn deeper">{m[7]}</button>); // the reader opens that version
+    else if (m[6] !== undefined) out.push(<strong key={k++}>{inline(m[6], from, go)}</strong>);
     else if (m[7] !== undefined) out.push(<em key={k++}>{inline(m[7], from, go)}</em>);
     else if (m[8] !== undefined) out.push(href(from, m[8], m[8], k++, go));
     last = at + m[0].length;

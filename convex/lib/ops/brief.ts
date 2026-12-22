@@ -3,7 +3,7 @@
 import type { ItemView } from "./views";
 import type { Outcome } from "./types";
 
-const ago = (at: number, now: number) => { const m = Math.max(1, Math.round((now - at) / 60_000)); return m < 90 ? `${m}m ago` : m < 36 * 60 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+const ago = (at: number, now: number) => { const m = Math.max(1, Math.round((now - at) / 60_000)); return m < 90 ? `${m}m ago` : m < 48 * 60 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`; };
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const cut = (s: string, max = 160) => { const one = s.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
 const STATE: Record<string, string> = { ready: "ready", in_progress: "in progress", in_review: "in review", blocked: "blocked", done: "done", dropped: "dropped" };

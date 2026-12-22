@@ -39,9 +39,16 @@ function Reader({ id }: { id: string }) {
   const pick = useSelection(body, !!panel);
   const go = useCallback((path: string) => (r?.ok && r.page.repo ? pageUrl(`${r.page.repo}:${path}`) : null), [r]);
   const doc = useMemo(() => <Markdown text={text} path={r?.ok ? r.page.path : ""} go={go} />, [text, r?.ok && r.page.path, go]);
+  const keep = useRef<string>();
+  useLayoutEffect(() => {
+    if (!keep.current || !ready || r.depth !== depth) return;
+    const el = document.getElementById(keep.current) ?? body.current?.closest("article"); keep.current = undefined;
+    el?.scrollIntoView({ block: "start" });
+  }, [text, ready, depth]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!r) return <main className="wide vault"><VaultNav /><Waiting rows={7} label="Opening the page" /></main>;
   if (!r.ok) return <main className="wide vault"><VaultNav /><div className="blank"><h3>This page cannot be shown</h3><p>{r.say}</p><Link className="btn" to="/knowledge">Knowledge</Link></div></main>;
-  const p = r.page, choose = (d: Depth) => { setDepth(d); try { localStorage.setItem("lattice.depth", d); } catch { /* private window */ } };
+  // Another version keeps the place: the same section, or the start when that version does not have it.
+  const p = r.page, choose = (d: Depth) => { keep.current = scrollY > 300 ? section : undefined; setDepth(d); try { localStorage.setItem("lattice.depth", d); } catch { /* private window */ } };
   const minutes = r.depths.find((d) => d.depth === depth)!.minutes, contents = r.sections.length > 1;
   const toc = <ol>{r.sections.map((s) => <li key={s.id} className={`l${s.level}`}><a href={`#${s.id}`} aria-current={section === s.id ? "location" : undefined}>{s.title}</a></li>)}</ol>;
   return (
@@ -65,7 +72,7 @@ function Reader({ id }: { id: string }) {
           {r.me.changedSince ? <p className="flagline"><Icon name="history" size="sm" /><span>This page changed since you read it.</span></p> : null}
           {contents ? <details className="toc-in"><summary><Icon name="list-check" size="sm" />On this page<span className="side-n">{r.sections.length}</span></summary>{toc}</details> : null}
           {resume ? <div className="resume"><button className="lnk0" onClick={resume}><Icon name="alt-arrow-down" size="sm" />Continue where you stopped</button><button className="btn ghost icon sm" aria-label="Hide this" onClick={dismiss}><Icon name="close" size="sm" /></button></div> : null}
-          <div ref={body} className="rbody">{doc}</div>
+          <div ref={body} className="rbody" onClick={(e) => { if ((e.target as Element).closest(".deeper")) choose("technical"); }}>{doc}</div>
           {p.held ? <p className="hint">{count(p.held, "line")} looked like a secret and {p.held === 1 ? "is" : "are"} not shown.</p> : null}
           <footer className="rfoot">
             {wrong ? <div className="modeform"><Form op="know.flag" args={{ page: id }} fields={[{ name: "why", label: "What is wrong?", kind: "text", max: 280, hint: "Everyone who opens the page sees this until someone fixes it." }]} submit="Mark it" onDone={() => setWrong(false)} onCancel={() => setWrong(false)} /></div>
