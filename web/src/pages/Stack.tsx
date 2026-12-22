@@ -40,7 +40,7 @@ export function StackPage() {
             {FILTERS.map(([k, name]) => <button key={k} aria-pressed={filter === k} onClick={() => setParams((p) => { if (k === "all") p.delete("show"); else p.set("show", k); return p; }, { replace: true })}>{name}<span>{stack?.ok ? stack.counts[k] : ""}</span></button>)}
           </div>}
         </div>
-        <p className="lsub">{empty ? "One order for the whole team. Agents take work from the top." : filter === "all" ? "One order for the whole team. Agents take work from the top. Press a number to move its row." : filter === "mine" ? "What you are responsible for." : filter === "person" ? "An agent cannot move these on alone." : "Nobody has these yet. Any agent can take one."}</p>
+        <p className="lsub">{empty ? "One order for the whole team. Agents take work from the top." : filter === "all" ? "One order for the whole team. Agents take work from the top. Click or drag a number to move its row." : filter === "mine" ? "What you are responsible for." : filter === "person" ? "An agent cannot move these on alone." : "Nobody has these yet. Any agent can take one."}</p>
         {!stack ? <Waiting rows={7} label="Loading assignments" /> : !stack.ok ? <Empty title="The list could not be shown"><p>{stack.say}</p></Empty>
           : empty ? <FirstRun />
           : <List stack={stack} filter={filter} openId={id} viewer={viewer} />}

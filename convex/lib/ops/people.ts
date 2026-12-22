@@ -123,7 +123,7 @@ export const PEOPLE: Op[] = [
   }),
   write({
     name: "ask.answer", title: "Answer a question", core: true, typed: ["ask", "answer", "text"],
-    args: { ask: str("Question id", 40), answer: str("yes, no, or the answer in your own words. Also: counter to suggest something else, withdraw to take back your question, reopen to take back your answer", 280), text: opt(str("More detail, or your other suggestion", 280)) },
+    args: { ask: str("Question id", 40), answer: str("yes, no, or the whole answer in your own words. Also: counter to suggest something else, withdraw to take back your question, reopen to take back your answer", 280), text: opt(str("More detail, or your other suggestion", 280)) },
     run: async (ctx, c, a) => {
       const ask = await findAsk(ctx, c, a.ask);
       if (!ask) return fail(404, "not_found", `There is no question ${a.ask}.`);

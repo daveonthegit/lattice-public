@@ -34,9 +34,9 @@ export function ProjectsRoad() {
   const all = (r.ok ? r.projects : []) as P[], open = all.filter((p) => p.status === "active" || p.status === "paused"), old = all.filter((p) => !open.includes(p));
   return (
     <main className="wide even">
-      <div className="phead row-h"><div><h1>Projects</h1><p>What the team wants to be true, and how far it is.</p></div>{adding ? null : <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New project</button>}</div>
+      <div className="phead row-h"><div><h1>Projects</h1><p>What the team wants to be true, and how far it is.</p></div>{adding || !open.length ? null : <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New project</button>}</div>
       {adding ? <div className="modeform"><h3>New project</h3><Form op="project.add" fields={[{ name: "name", label: "Name", max: 120 }, { name: "goal", label: "What is true when it is finished", kind: "text", max: 400 }, { name: "repos", label: "Repositories, one on each line", kind: "lines", optional: true }, { name: "target", label: "Target date", kind: "date", optional: true }]} map={(v) => ({ ...v, id: projectId(String(v.name)) })} submit="Start the project" onDone={() => setAdding(false)} onCancel={() => setAdding(false)} /></div> : null}
-      {!open.length && !adding ? <Empty title="No projects yet"><p>A project gives assignments a goal and an order.</p></Empty> : null}
+      {!open.length && !adding ? <Empty title="No projects yet"><p>A project gives assignments a goal and an order.</p><div className="btnrow"><button className="btn primary" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New project</button></div></Empty> : null}
       <ul className="projects">{open.map((p) => (
         <li key={p.id}><Link to={`/projects/${p.id}`} className="pcard">
           <span className="ptop"><span className="pname">{p.name}{p.status === "paused" ? <span className="quiet"> · paused</span> : null}</span>

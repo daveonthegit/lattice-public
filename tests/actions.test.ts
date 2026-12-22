@@ -142,6 +142,9 @@ describe("taking work", () => {
     expect(await first()).toBeFalsy();
     await alex.act("item.move", { id, to: 1 }); await jordan.act("item.move", { id, to: 3 });
     expect(await first()).toMatchObject({ by: "jordan-demo/web", from: 1 });
+    // Taking a move back brings back what was said before it.
+    await alex.act("item.move", { id, to: 2 }); await alex.act("item.move", { id, to: 3 });
+    expect(await first()).toMatchObject({ by: "jordan-demo/web", from: 1 });
   });
 });
 

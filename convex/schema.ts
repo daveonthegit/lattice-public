@@ -398,6 +398,8 @@ export default defineSchema({
     movedBy: v.optional(v.string()),
     movedAt: v.optional(v.number()),
     movedFrom: v.optional(v.number()),
+    /** What the list said before the last move, so that taking the move back restores it. */
+    movedBefore: v.optional(v.object({ by: v.string(), at: v.number(), from: v.number() })),
     nextStep: v.optional(v.string()),
     progress: v.optional(
       v.object({ text: v.string(), by: v.string(), at: v.number() }),

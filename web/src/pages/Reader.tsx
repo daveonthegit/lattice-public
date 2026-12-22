@@ -102,7 +102,7 @@ function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: 
   return (
     <div ref={box} className="spanel" role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className="yhead"><h2>{panel.kind === "ask" ? "Ask" : "New note"}</h2><button className="btn ghost icon" aria-label="Close" onClick={onClose}><Icon name="close" size="sm" /></button></div>
-      {quote ? <blockquote className="picked">{quote.length > 160 ? `${quote.slice(0, 157)}…` : quote}</blockquote> : null}
+      {quote ? <blockquote className="picked" aria-label="About these words">{quote.length > 160 ? `${quote.slice(0, 157)}…` : quote}</blockquote> : null}
       {panel.kind === "note" ? <Form op="know.note" args={{ page, quote, section: section || undefined }} fields={[{ name: "text", label: "Note", kind: "text", max: 1000 }, { name: "shared", label: "Teammates can see it", kind: "check", value: "yes" }]} submit="Save note" onDone={onClose} onCancel={onClose} />
         : done ? <><p className="qwas">{done.q}</p><Answer found={done.found} files={done.files} q={quote ? `${done.q} (“${quote.slice(0, 120)}”)` : done.q} /><button className="btn ghost" onClick={() => setDone(null)}>Ask something else</button></>
           : <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) void ask(q.trim()); }}><label htmlFor="aq">Your question</label><textarea id="aq" className="field" rows={2} autoFocus maxLength={400} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (q.trim()) void ask(q.trim()); } }} />

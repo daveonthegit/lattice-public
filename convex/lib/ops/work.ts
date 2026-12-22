@@ -325,9 +325,10 @@ export const WORK: Op[] = [
       if (bad(item)) return item;
       const { from, to } = await placeInStack(ctx, c, item.itemId, a.to);
       if (from === to) return { ok: true, id: item.itemId, from, to, say: `“${item.title}” is already #${to}.` };
-      // Putting something back where it just was leaves no trace on the list; the history keeps both.
+      // Putting something back where it just was shows what the list said before; the history keeps both.
+      const before = item.movedBefore, last = item.movedBy && item.movedAt && item.movedFrom ? { by: item.movedBy, at: item.movedAt, from: item.movedFrom } : undefined;
       const back = item.movedBy === c.actor && item.movedFrom === to && c.now - (item.movedAt ?? 0) < 10 * 60_000;
-      await ctx.db.patch(item._id, back ? { movedBy: undefined, movedAt: undefined, movedFrom: undefined } : { movedBy: c.actor, movedAt: c.now, movedFrom: from });
+      await ctx.db.patch(item._id, back ? { movedBy: before?.by, movedAt: before?.at, movedFrom: before?.from, movedBefore: undefined } : { movedBy: c.actor, movedAt: c.now, movedFrom: from, movedBefore: last });
       await notify(ctx, c, item.ownerLogin, { kind: "moved", itemId: item.itemId, text: `${c.login} moved “${item.title}” from #${from} to #${to}${a.why ? `: ${a.why}` : ""}.` });
       await record(ctx, c, "item.move", { itemId: item.itemId, from, to, why: a.why });
       const w = await loadWorld(ctx, c), later = toView(w, w.items.find((i) => i.itemId === item.itemId)!, c.now).waitsOn.filter((r) => r.n && r.n > to);

@@ -420,3 +420,14 @@ main.wide.even { max-width: 1016px; } @media (min-width: 981px) { .even.guards .
 .sbody .did { color: var(--fg-3); } .sbody .did .cut { -webkit-line-clamp: 1; } .sbody .notes { color: var(--fg-2); } .sbody .owner { font-weight: 400; } .sbody .where .areas { display: none; }
 @media (min-width: 1200px) { .even .pcard { grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 150px; gap: 0 36px; } }
 @media (max-width: 760px) { .quietrow { margin: 0 0 -8px !important; } main.wide .quietrow .btn { border-color: transparent; background: none; padding: 0; color: var(--link); } }
+/* A message sits under the list, clear of the panel where the work goes on. */
+@media (min-width: 761px) { .toasts { right: auto; left: calc(var(--side) + 28px); } }
+.ycard.link .ctext { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .ycard.link .ctext .ic { color: var(--fg-3); flex: none; }
+.spanel .picked { font-style: normal; padding: 8px 10px; border-radius: 6px; background: #22264a; }
+.btn.primary kbd { background: rgba(255,255,255,.16); color: #fff; border-color: transparent; }
+.grip { align-self: start; padding-bottom: 12px; } .grip:focus-visible { outline: none; } .grip:focus-visible .rank { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (max-width: 400px) { .diagram svg { max-width: 100%; height: auto; } .diagram { padding-inline: 8px; } }
+@media (max-width: 760px) {
+  code.lines.cmd { white-space: pre-wrap; overflow-wrap: anywhere; overflow-x: visible; } .grip { align-self: stretch; } .grip .dots { display: none; }
+  .mhead .btn.icon { width: 44px; height: 44px; } main .crumbs a { min-height: 40px; } .bigsearch input { height: 44px; } .sbody { padding-right: 4px; }
+}
