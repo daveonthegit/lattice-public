@@ -504,7 +504,6 @@ main.wide.wide { max-width: 1212px; }
 .backto { padding-inline: 8px 10px !important; margin-left: -8px; min-width: 0; flex: 0 1 auto; } .backto span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side a.it .n { white-space: nowrap; padding-left: 6px; }
 .even .glist, .sources, .logl { max-width: none; }
-.btn.short { background: var(--fill); border-color: var(--line-2); color: var(--stage-past); }
 .stillon { border-top: 1px solid var(--line-2); margin-top: 14px; padding-top: 12px; display: grid; gap: 10px; } .stillon p { display: flex; gap: 8px; } .stillon p > .ic { flex: none; margin-top: 3px; color: var(--fg-3); } .stillon b { font-weight: 600; } .stillon .btnrow { margin: 0; }
 @media (max-width: 760px) {
   /* The message is a part of the bar below, not something lying on the page. */
@@ -580,8 +579,7 @@ main h1:focus, .modeform:focus { outline: none; }
 }
 .steps.firstrun { margin: 18px 0 6px !important; } .steps.firstrun li { padding-bottom: 16px; } .steps.firstrun li > div { display: block !important; border: 0 !important; padding: 0 !important; } .steps.firstrun li > .pin { margin-top: 0 !important; }
 .movemenu .shut { display: none; }
-/* Nothing to send yet: only an outline, unlike the buttons that act. */
-.btn.short, .btn[aria-disabled="true"] { background: transparent; border: 1px dashed var(--line-2); color: var(--fg-3); cursor: not-allowed; }
+.btn.short, .btn[aria-disabled="true"] { cursor: not-allowed; }
 @media (max-width: 760px) {
   .movemenu .shut { display: flex; border-top: 1px solid var(--line-2); margin-top: 6px; }
   .rtools .btn.keep[aria-pressed="true"] { border: 1px solid var(--mine-line) !important; background: var(--mine); }
@@ -591,5 +589,7 @@ main h1:focus, .modeform:focus { outline: none; }
 @media (max-width: 360px) { .bar .crumb .up ~ .sep, .bar .crumb .up ~ b { display: none; } }
 .modal .fpair .fline > .hint { margin: 0; }
 .steps.firstrun h3 > * { font: inherit; color: var(--fg); padding: 0 !important; display: inline-flex; align-items: center; min-height: 24px; } @media (max-width: 760px) { .steps.firstrun h3 > * { position: relative; min-height: 0; } .steps.firstrun h3 > *::after { content: ""; position: absolute; inset: -8px -10px -26px; } }
-/* The words of the progress never run into the date. */
-.pcard .pbar { min-width: 32px; width: auto; } @media (min-width: 1200px) and (max-width: 1399px) { .even .pcard { grid-template-columns: minmax(0, 1fr) 290px 130px; gap: 0 28px; } }
+/* Every project's bar has the whole column, with its words below, so two bars can be compared and none meets the date. */
+.pcard .prog { flex: 1 1 100%; display: grid; gap: 6px; } .pcard .pbar { width: 100%; }
+.newitem .fpair .flabel { flex: none; }
+@media (min-width: 1200px) and (max-width: 1399px) { .even .pcard { grid-template-columns: minmax(0, 1fr) 250px 130px; gap: 0 28px; } }

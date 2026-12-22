@@ -262,7 +262,7 @@ try {
       assert.equal(await page.evaluate(() => document.activeElement.id), "n-project");
       await page.locator("#n-title").fill("Keep cover pictures on the phone too"); await page.getByText("Same as #").waitFor();
       assert.equal(await page.locator("#n-project option:checked").innerText(), "Offline reader");
-      if (size === "phone") for (const width of [320, 390]) { await page.setViewportSize({ width, height: 700 }); assert.ok((await page.locator("#n-project").boundingBox()).width > 200, `the project has room for its name at ${width}`); }
+      if (size === "phone") for (const width of [320, 390]) { await page.setViewportSize({ width, height: 700 }); assert.ok((await page.locator("#n-project").boundingBox()).width > 200, `the project has room for its name at ${width}`); assert.ok((await page.locator("#n-size").boundingBox()).height < 30, `the word Size stays whole at ${width}`); }
     });
     await check("a safeguard is decided at the top of its page, and the decision can be taken back", size, "/safeguards", async ({ page, read }) => {
       await page.getByText("Pages never talk to the network").first().click(); const start = button(page.locator(".decide"), "Start counting"); await start.waitFor();
@@ -436,13 +436,15 @@ try {
     assert.deepEqual(wrong, []);
   });
   await check("a project's progress stops before its date at every width", "desktop", "/projects", async ({ page }) => {
-    for (const width of [1100, 1200, 1280, 1366, 1440]) {
+    for (const width of [390, 1100, 1200, 1280, 1366, 1440]) {
       await page.setViewportSize({ width, height: 800 }); await page.locator(".pcard").first().waitFor();
       const met = await page.evaluate(() => [...document.querySelectorAll(".pcard")].flatMap((c) => {
         const parts = [...c.querySelectorAll(".ptext, .pend > *")].map((e) => [e.textContent, e.getBoundingClientRect()]).filter(([t]) => t.trim());
         return parts.flatMap(([a, x], i) => parts.slice(i + 1).filter(([, y]) => x.left < y.right - 1 && y.left < x.right - 1 && x.top < y.bottom - 1 && y.top < x.bottom - 1).map(([b]) => `${a} / ${b}`));
       }));
       assert.deepEqual(met, [], `at ${width}`);
+      const bars = await page.evaluate(() => [...document.querySelectorAll(".pcard .pbar")].map((e) => Math.round(e.getBoundingClientRect().width)));
+      assert.equal(new Set(bars).size, 1, `the bars can be compared at ${width}: ${bars}`); assert.ok(bars[0] > 100);
     }
   });
   await check("choosing a repository on the map brings what is inside it into view", "phone", "/knowledge/map", async ({ page }) => {
