@@ -64,7 +64,7 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
       .map((r) => ({ id: r.requestId, kind: r.kind, text: r.text, path: r.path, about: about(r.itemId), from: r.fromLogin, late: r.lateAt !== undefined, at: r.createdAt })),
     offers: [...see.values()].filter((i) => i.offer?.to === c.login && !isClosedState(i.state)).map((i) => ({ id: i.itemId, title: i.title, note: i.offer!.note, from: i.offer!.by, at: i.offer!.at })),
     approvals,
-    notices: notices.filter((n) => (!n.itemId || see.has(n.itemId)) && !over(n)).map((n) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined, by: n.actor })),
+    notices: notices.filter((n) => (!n.itemId || see.has(n.itemId)) && !over(n)).map((n) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined || (c.person && n.actor === c.actor), by: n.actor })),
   };
 }
 

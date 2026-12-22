@@ -339,7 +339,7 @@ export const WORK: Op[] = [
       await notify(ctx, c, item.ownerLogin, { kind: "moved", itemId: item.itemId, text: `${c.login} moved “${item.title}” from #${from} to #${to}${a.why ? `: ${a.why}` : ""}.` });
       await record(ctx, c, "item.move", { itemId: item.itemId, from, to, why: a.why });
       const w = await loadWorld(ctx, c), later = toView(w, w.items.find((i) => i.itemId === item.itemId)!, c.now).waitsOn.filter((r) => r.n && r.n > to);
-      return { ok: true, id: item.itemId, from, to, say: `Moved “${item.title}” from #${from} to #${to}.${later.length ? ` It still waits for ${later.map((r) => `#${r.n}`).join(", ")}, further down.` : ""}`, ...(later.length ? { waitsOn: later } : {}) };
+      return { ok: true, id: item.itemId, from, to, say: `Moved from #${from} to #${to}: “${item.title}”.${later.length ? ` It still waits for ${later.map((r) => `#${r.n}`).join(", ")}, further down.` : ""}`, ...(later.length ? { waitsOn: later } : {}) };
     },
   }),
   write({

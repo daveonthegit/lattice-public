@@ -453,3 +453,9 @@ button.picked { border: 0; background: none; padding: 4px 0; text-align: left; f
 .rnote:not(.warn) { color: var(--fg-3); } .glist time, .chead time, .sbody .ag { white-space: nowrap; }
 /* What holds the project up comes before the plan on a phone, when there is any. */
 @media (max-width: 760px) { .roadcols:not(.even) .roadside { display: contents; } .roadside > * { order: 2; } .roadside > #held-up:has(.held) { order: -1; } .roadcols .road { order: 1; } }
+.held span { display: block; } .held .came { color: var(--fg-2); }
+.mapin { scroll-margin-top: 72px; }
+/* Each step keeps to itself: a line stands between what one asks and the next. */
+@media (min-width: 1200px) { .steps li + li > div:has(> :nth-child(2)) { border-top: 1px solid var(--line); padding-top: 18px; } .steps li + li:has(> div > :nth-child(2)) > .pin { margin-top: 16px; } .steps li:not(:last-child)::before { display: none; } }
+@media (max-width: 760px) { .glist li { flex-wrap: wrap; gap: 0 12px; padding-bottom: 12px; } .glist li > a { flex: 1 1 100%; padding-bottom: 4px; } }
+@media (max-width: 480px) { .profile li { grid-template-columns: 142px minmax(0, 1fr); } .profile li > div:first-child { grid-column: 1 / -1; grid-row: auto; } .profile li > .quiet { grid-column: 2; grid-row: auto; align-self: center; } }

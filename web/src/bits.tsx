@@ -21,7 +21,7 @@ export function Face({ login, size }: { login?: string; size?: "lg" }) {
   return login ? <span className={`avatar ${avClass(login)}${size ? " lg" : ""}`} aria-hidden="true">{initial(names[login] ?? login)}</span> : <span className="avatar nobody" aria-hidden="true" />;
 }
 
-const STAGE: Record<string, [string, number]> = { backlog: ["Not started", 1], ready: ["Not started", 1], in_progress: ["In progress", 2], blocked: ["Blocked", 2], in_review: ["In review", 3], done: ["Done", 4], dropped: ["Dropped", 0] };
+const STAGE: Record<string, [string, number]> = { backlog: ["Not started", 0], ready: ["Not started", 0], in_progress: ["In progress", 2], blocked: ["Blocked", 2], in_review: ["In review", 3], done: ["Done", 4], dropped: ["Dropped", 0] };
 export const stageName = (state: string) => STAGE[state]?.[0] ?? state;
 export function Stage({ state, label = true }: { state: string; label?: boolean }) {
   const [name, n] = STAGE[state] ?? [state, 0];
@@ -35,7 +35,7 @@ export function Agent({ i, now, long }: { i: ItemView; now: number; long?: boole
   return (
     <span className="agent" title={i.presence === "away" ? "Away: no report in the last while, and nothing is wrong yet" : undefined}><span className={`dot d-${i.presence}`} aria-hidden="true" />
       <span className={i.agent ? "name" : ""}>{i.agent ?? "no agent yet"}</span>
-      {long && i.agent && i.heardAt ? <span className="quiet">{i.presence === "silent" ? "silent for" : "reported"} {age(i.heardAt, now) === "now" ? "just now" : `${age(i.heardAt, now)}${i.presence === "silent" ? "" : " ago"}`}</span> : i.agent ? <><span className="sr-only">, {word}{i.heardAt ? "," : ""}</span>{i.heardAt ? <span className="quiet heard" title="Last report">{age(i.heardAt, now)}</span> : null}</> : null}
+      {long && i.agent && i.heardAt ? <span className="quiet">{i.presence === "silent" ? "silent for" : i.presence === "away" ? "away, reported" : "reported"} {age(i.heardAt, now) === "now" ? "just now" : `${age(i.heardAt, now)}${i.presence === "silent" ? "" : " ago"}`}</span> : i.agent ? <><span className="sr-only">, {word}{i.heardAt ? "," : ""}</span>{i.heardAt ? <span className="quiet heard" title="Last report">{age(i.heardAt, now)}</span> : null}</> : null}
     </span>
   );
 }

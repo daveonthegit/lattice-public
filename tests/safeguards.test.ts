@@ -114,6 +114,8 @@ describe("what a safeguard may do", () => {
     expect(await waiting()).toBe(1);
     expect(await h.alex.act("guard.level", { guard: id, level: "observe" })).toMatchObject({ ok: true });
     expect(await waiting()).toBe(0);
+    // The person's own decision is no news to that person, and still reaches the agent that asked.
+    expect(await h.alex.read("inbox.list")).toMatchObject({ notices: expect.arrayContaining([expect.objectContaining({ kind: "decided", read: true })]) });
     expect((await h.alexAgent.act("inbox.hear")).news.map((n: any) => n.text).join()).toContain("alex-demo agreed: Should “Dates go through showDate” start counting");
   });
 

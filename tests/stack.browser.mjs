@@ -318,6 +318,16 @@ try {
     }
     assert.deepEqual(wrong, []);
   });
+  await check("choosing a repository on the map brings what is inside it into view", "phone", "/knowledge/map", async ({ page }) => {
+    const about = page.locator(".mapin"); await about.waitFor();
+    assert.ok(await about.evaluate((e) => e.getBoundingClientRect().top > innerHeight * 0.6), "it starts out of sight");
+    await page.locator(".mapbox").getByRole("button", { name: /sync-service/ }).click();
+    await page.waitForFunction(() => { const e = document.querySelector(".mapin"); return /sync-service/.test(e.querySelector("h2").textContent) && e.getBoundingClientRect().top < innerHeight * 0.5; });
+  });
+  await check("finished work keeps the name it has in the plan", "desktop", "/projects/offline-reader", async ({ page }) => {
+    const row = page.locator("#finished li").filter({ hasText: "Keep articles in one database" });
+    await row.waitFor(); assert.match(await row.innerText(), /200 articles open in 15 ms/);
+  });
   await check("More holds every page the tabs do not", "phone", "/", async ({ page }) => {
     await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Questions" }).click();
     await page.getByRole("heading", { name: "Questions", level: 1 }).waitFor(); assert.equal(await page.locator("dialog[open]").count(), 0);

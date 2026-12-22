@@ -96,17 +96,20 @@ function NoAnswer({ q }: { q: string }) {
 interface MapRepo { repo: string; what?: string; areas: Array<{ path: string; files: number; page?: string; working: string[] }>; pages: number; open: number; main?: string }
 export function VaultMap() {
   const m = useSteady(useRead<{ repos: MapRepo[]; links: Array<{ from: string; to: string; via: string; title: string }> }>("know.map")), [on, setOn] = useState<string | null>(null);
+  const inside = useRef<HTMLElement>(null);
   useTitle("Map");
   if (!m) return <main className="wide vault"><VaultNav /><Waiting /></main>;
   const repos = m.ok ? m.repos : [], links = m.ok ? m.links : [], shown = repos.find((r) => r.repo === on) ?? repos[0];
   const beside = shown ? [...new Set(links.flatMap((l) => (l.from === shown.repo ? [l.to] : l.to === shown.repo ? [l.from] : [])))] : [];
+  // Where the list stands above the details, a press must show what it changed.
+  const bring = () => requestAnimationFrame(() => { const at = inside.current; if (at && at.getBoundingClientRect().top > innerHeight * 0.6) at.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); });
   const near = (r: string) => !on || r === on || links.some((l) => (l.from === on && l.to === r) || (l.to === on && l.from === r));
   return (
     <main className="wide vault"><VaultNav />
       <div className="phead"><h1>How the repositories fit together</h1><p>Drawn from what their own pages say. Choose one to look inside.</p></div>
       {!repos.length ? <Empty title="Nothing to draw yet"><p>Connect a repository first.</p><Link className="btn primary" to="/knowledge/sources">Connect a repository</Link></Empty> : <><div className="mapcols">
-        <div>{links.length ? <Diagram source={`flowchart LR\n${repos.map((r, n) => `r${n}[${r.repo}]`).join("\n")}\n${links.map((l) => `r${repos.findIndex((r) => r.repo === l.from)} --> r${repos.findIndex((r) => r.repo === l.to)}`).join("\n")}`} /> : null}<div className="mapbox" role="group" aria-label="Repositories">{repos.map((r) => <button key={r.repo} className={`mrepo${near(r.repo) ? "" : " far"}`} aria-pressed={shown?.repo === r.repo} onClick={() => setOn(r.repo)}><b className="mono">{r.repo}</b><span>{r.what}</span><span className="quiet">{count(r.pages, "page")}{r.open ? ` · ${r.open} open` : ""}</span></button>)}</div></div>
-        {shown ? <section className="mapin" aria-live="polite"><h2><span className="mono">{shown.repo}</span></h2><p>{shown.what}</p>{shown.main ? <Link className="btn" to={pageUrl(shown.main)}>How it works</Link> : null}
+        <div>{links.length ? <Diagram source={`flowchart LR\n${repos.map((r, n) => `r${n}[${r.repo}]`).join("\n")}\n${links.map((l) => `r${repos.findIndex((r) => r.repo === l.from)} --> r${repos.findIndex((r) => r.repo === l.to)}`).join("\n")}`} /> : null}<div className="mapbox" role="group" aria-label="Repositories">{repos.map((r) => <button key={r.repo} className={`mrepo${near(r.repo) ? "" : " far"}`} aria-pressed={shown?.repo === r.repo} onClick={() => { setOn(r.repo); bring(); }}><b className="mono">{r.repo}</b><span>{r.what}</span><span className="quiet">{count(r.pages, "page")}{r.open ? ` · ${r.open} open` : ""}</span></button>)}</div></div>
+        {shown ? <section className="mapin" ref={inside} aria-live="polite"><h2><span className="mono">{shown.repo}</span></h2><p>{shown.what}</p>{shown.main ? <Link className="btn" to={pageUrl(shown.main)}>How it works</Link> : null}
           {beside.length ? <><h3>Connected to</h3><ul className="maplinks">{beside.map((x) => <li key={x}><span className="mono">{x}</span>{links.filter((l) => (l.from === shown.repo && l.to === x) || (l.to === shown.repo && l.from === x)).map((l) => <Link key={l.via} className="lnk small" to={pageUrl(l.via)}>{l.title}</Link>)}</li>)}</ul></> : null}
           <h3>Inside</h3><ul className="areas-l">{shown.areas.map((a) => <li key={a.path}><span><span className="mono">{a.path}</span>{a.working.map((id) => <Link key={id} className="chg" to={`/a/${id}`}>Being changed</Link>)}</span><span className="abar" aria-hidden="true"><i style={{ width: `${Math.max(6, (100 * a.files) / Math.max(...shown.areas.map((x) => x.files)))}%` }} /></span><span className="quiet">{count(a.files, "file")}</span>{a.page ? <Link className="lnk small" to={pageUrl(a.page)}>Read</Link> : <span />}</li>)}</ul></section> : null}
       </div></>}
@@ -127,7 +130,7 @@ export function VaultChanges() {
     <main className="wide even vault"><VaultNav />
       <div className="phead row-h"><div><h1>What changed</h1><p>{!r?.ok ? " " : r === week && quiet ? "Nothing new since your last visit. This is the last week." : `Since ${day(r.since)}. Finished work first, then the pages behind it.`}</p></div><div className="filters" role="group" aria-label="How far back">{([[undefined, "Last visit"], [7, "7 days"], [30, "30 days"]] as const).map(([d, name]) => <button key={name} aria-pressed={days === d} onClick={() => setDays(d)}>{name}</button>)}</div></div>
       {!r ? <Waiting /> : !r.ok ? null : !r.pages.length && !r.work.length ? <Empty title="You are up to date"><p>Nothing new {days ? `in ${days} days` : "since your last visit"}.</p>{days === 30 ? null : <button className="btn" onClick={() => setDays(30)}>Show the last 30 days</button>}</Empty> : <div className="briefing">
-        {r.work.length ? <section className="vsec"><h2>Finished</h2><ul className="held">{r.work.map((w) => <li key={w.id}><Link to={`/a/${w.id}`}><b>{w.summary ?? w.title}</b><span>{who(w.by)} · {ago(w.at, Date.now())} · {w.proof === "merged" ? "merged" : "no proof yet"}</span></Link></li>)}</ul></section> : null}
+        {r.work.length ? <section className="vsec"><h2>Finished</h2><ul className="held">{r.work.map((w) => <li key={w.id}><Link to={`/a/${w.id}`}><b>{w.title}</b>{w.summary ? <span className="came">{w.summary}</span> : null}<span>{who(w.by)} · {ago(w.at, Date.now())} · {w.proof === "merged" ? "merged" : "no proof yet"}</span></Link></li>)}</ul></section> : null}
         {r.pages.length ? <section className="vsec"><h2>Pages</h2>{r.pages.map((p) => <PageRow key={p.id} p={p} because={`${p.what} · ${ago(p.at, Date.now())}`} lead />)}</section> : null}</div>}
     </main>
   );
