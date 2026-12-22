@@ -112,7 +112,8 @@ export const GUARDS: Op[] = [
         profilesOf(ctx, c), hitsOf(ctx, c, g.guardId), knownOf(ctx, c, g.guardId), correctionsOf(ctx, c),
         ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant).eq("guardId", g.guardId)).collect(), g.pageId ? openPage(ctx, c, g.pageId) : null,
       ]);
-      const past = corrections.filter((r) => r.cause === g.cause);
+      // The same mistake may also have been corrected in a repository that is closed to this person.
+      const shut = await shutRepos(ctx, c), past = corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo));
       return {
         ok: true, guard: guardView(g, profiles, hits, known.length), corrections: past.map(correctionView), since: past.filter((r) => g.startedAt && r.at > g.startedAt).length,
         hits: hits.slice(0, 30).map((h) => ({ id: h._id as string, repo: h.repo, sha: h.sha, path: h.path, line: h.line, outcome: h.outcome, wrong: h.wrong, by: h.actor, at: h.at })),
@@ -125,7 +126,8 @@ export const GUARDS: Op[] = [
     args: { repo: REPO, cause: str("Short name for the underlying mistake; the same mistake gets the same name", 60), said: str("What was wrong and what is right", 400), ref: str("Where it was corrected: a pull request link or a commit", 240), path: opt(str("File", 300)), bad: opt(str("The wrong code", 2000)), good: opt(str("The corrected code", 2000)), madeBy: opt(str("Actor that made the mistake", 100)), regression: opt(yes("It broke something that worked before")), item: opt(str("Assignment id", 40)) },
     run: async (ctx, c, a) => {
       const repo = normalizeRepo(a.repo), cause = slug(a.cause);
-      if ((await shutRepos(ctx, c)).has(repo)) return fail(404, "not_found", `There is no repository ${repo}.`);
+      const shut = await shutRepos(ctx, c);
+      if (shut.has(repo)) return fail(404, "not_found", `There is no repository ${repo}.`);
       const item = a.item ? await findItem(ctx, c, a.item) : null;
       if (item && "ok" in item) return item;
       const [bad, good, said] = [a.bad, a.good, a.said].map((t) => (t ? holdSecrets(t).text : undefined));
@@ -138,7 +140,8 @@ export const GUARDS: Op[] = [
       const now = recurring(await correctionsOf(ctx, c)).find((x) => x.cause === cause);
       const guard = (await guardsOf(ctx, c)).find((g) => g.cause === cause && g.level !== "retired");
       if (guard?.startedAt) await notify(ctx, c, guard.proposedBy.split("/")[0], { kind: "recurred", evenSelf: true, link: `/safeguards/${guard.guardId}`, text: `“${guard.title}” did not stop this from happening again in ${repo}. Look at the rule.` });
-      return { ok: true, id: correctionId, times: now?.independent ?? 1, guard: guard?.guardId, say: guard ? `Recorded. A safeguard already covers this: “${guard.title}”.` : now ? `Recorded. This has now been corrected on ${now.independent} separate changes. Propose a safeguard with guard.propose.` : "Recorded. If it happens again somewhere else, Lattice suggests a safeguard." };
+      const seen = guard && !guard.repos.some((r) => shut.has(r));
+      return { ok: true, id: correctionId, times: now?.independent ?? 1, guard: seen ? guard.guardId : undefined, say: seen ? `Recorded. A safeguard already covers this: “${guard.title}”.` : now ? `Recorded. This has now been corrected on ${now.independent} separate changes. Propose a safeguard with guard.propose.` : "Recorded. If it happens again somewhere else, Lattice suggests a safeguard." };
     },
   }),
   write({
@@ -269,15 +272,15 @@ export const GUARDS: Op[] = [
   read({
     name: "guard.profile", title: "See what a repository expects", core: true, typed: ["repo"], args: { repo: opt(str("Repository name; the organization’s defaults if left out", 100)) },
     run: async (ctx, c, a) => {
-      const repo = a.repo ? normalizeRepo(a.repo) : "";
-      if (repo && (await shutRepos(ctx, c)).has(repo)) return fail(404, "not_found", `There is no repository ${repo}.`);
+      const repo = a.repo ? normalizeRepo(a.repo) : "", shut = await shutRepos(ctx, c);
+      if (repo && shut.has(repo)) return fail(404, "not_found", `There is no repository ${repo}.`);
       const rows = await profilesOf(ctx, c), p = rows.find((r) => r.repo === repo), org = rows.find((r) => r.repo === "");
       const level = (id: string): GuardLevel => p?.levels.find((l) => l.id === id)?.level ?? org?.levels.find((l) => l.id === id)?.level ?? "observe";
       const sources = await ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect(), can = await accessOf(ctx, c);
       return {
         ok: true, repo, revision: p?.updatedAt ?? 0, updatedBy: p?.updatedBy, mayDecide: (await mayDecide(ctx, c, repo ? [repo] : [])) === null, required: p?.required, requiredCheckedAt: p?.requiredCheckedAt,
         checks: BUILTINS.map((b) => ({ ...b, level: level(b.id), levelName: LEVEL_NAME[level(b.id)], from: p?.levels.some((l) => l.id === b.id) ? "repo" : org?.levels.some((l) => l.id === b.id) ? "org" : "start", enforcement: enforcement(level(b.id), p?.required) })),
-        commands: p?.commands ?? [], bounds: p?.bounds ?? [], risk: p?.risk ?? [], debt: p?.debt ?? [], repos: [...new Set([...rows.map((r) => r.repo).filter(Boolean), ...sources.filter((s) => atLeast(can.get(s.repo), "read") && s.state !== "disconnected").map((s) => s.repo)])].sort(),
+        commands: p?.commands ?? [], bounds: p?.bounds ?? [], risk: p?.risk ?? [], debt: p?.debt ?? [], repos: [...new Set([...rows.map((r) => r.repo).filter((r) => r && !shut.has(r)), ...sources.filter((s) => atLeast(can.get(s.repo), "read") && s.state !== "disconnected").map((s) => s.repo)])].sort(),
       };
     },
   }),
@@ -308,14 +311,15 @@ export const GUARDS: Op[] = [
     name: "guard.bundle", title: "Get the rules for a repository", typed: ["repo"], args: { repo: REPO },
     run: async (ctx, c, a) => {
       const repo = normalizeRepo(a.repo);
-      if ((await shutRepos(ctx, c)).has(repo)) return fail(404, "not_found", `There is no repository ${repo}.`);
+      const shut = await shutRepos(ctx, c);
+      if (shut.has(repo)) return fail(404, "not_found", `There is no repository ${repo}.`);
       const [guards, profiles, exceptions, corrections] = await Promise.all([guardsOf(ctx, c), profilesOf(ctx, c), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect(), correctionsOf(ctx, c)]);
       const p = profiles.find((r) => r.repo === repo), org = profiles.find((r) => r.repo === "");
       const mine = guards.filter((g) => g.repos.includes(repo) && g.level !== "retired");
       return {
         ok: true, repo, checks: Object.fromEntries(BUILTINS.map((b) => [b.id, p?.levels.find((l) => l.id === b.id)?.level ?? org?.levels.find((l) => l.id === b.id)?.level ?? "observe"])),
         commands: p?.commands ?? [], bounds: p?.bounds ?? [], risk: p?.risk ?? [],
-        guards: await Promise.all(mine.map(async (g) => ({ id: g.guardId, title: g.title, level: g.level, rule: g.rule, command: g.command, remedy: g.remedy, known: (await knownOf(ctx, c, g.guardId)).filter((k) => k.repo === repo).map((k) => ({ path: k.path, print: k.print })), exceptions: exceptions.filter((e) => e.guardId === g.guardId && e.repo === repo && e.state === "agreed" && e.until > c.now).map((e) => ({ path: e.path, until: e.until })), past: corrections.filter((r) => r.cause === g.cause && (r.bad || r.good)).map((r) => ({ path: r.path, bad: r.bad, good: r.good })) }))),
+        guards: await Promise.all(mine.map(async (g) => ({ id: g.guardId, title: g.title, level: g.level, rule: g.rule, command: g.command, remedy: g.remedy, known: (await knownOf(ctx, c, g.guardId)).filter((k) => k.repo === repo).map((k) => ({ path: k.path, print: k.print })), exceptions: exceptions.filter((e) => e.guardId === g.guardId && e.repo === repo && e.state === "agreed" && e.until > c.now).map((e) => ({ path: e.path, until: e.until })), past: corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo) && (r.bad || r.good)).map((r) => ({ path: r.path, bad: r.bad, good: r.good })) }))),
       };
     },
   }),

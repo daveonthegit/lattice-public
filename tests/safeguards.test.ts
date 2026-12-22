@@ -78,6 +78,20 @@ describe("what a safeguard may do", () => {
     expect((await h.alexAgent.act("inbox.hear")).news.map((n: any) => n.text).join()).toContain("alex-demo agreed: Should “Dates go through showDate” start counting");
   });
 
+  it("never quotes or names a repository that is closed to the reader", async () => {
+    const h = await setup(), id = await proposed(h);
+    await h.t.run(async (ctx) => {
+      await ctx.db.insert("vault_sources", { tenant: "acme", repo: "payroll", owner: "example-org", state: "ready", claim: 0, pages: 0, held: 0, areas: [], connectedBy: "alex-demo", connectedAt: 1 } as any);
+      await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "maintain", checkedAt: Date.now() } as any);
+    });
+    for (const cause of ["raw date", "salary rounding"]) for (const n of [1, 2]) await h.alexAgent.act("guard.correct", { repo: "payroll", cause, said: "Pay dates were wrong", ref: `example-org/payroll#${n}`, bad: "paySalary(date)" });
+    expect(await h.alexAgent.act("guard.propose", { ...PROPOSAL, title: "Salaries are rounded once", cause: "salary-rounding", repos: ["payroll"] })).toMatchObject({ ok: true });
+    await h.alex.act("guard.set", { repo: "payroll", check: "bounds", level: "advise" });
+    const seen = (who: Hand) => Promise.all([who.read("guard.show", { guard: id }), who.read("guard.bundle", { repo: REPO }), who.read("guard.profile", {}), who.read("guard.list"), who.act("guard.correct", { repo: REPO, cause: "salary rounding", said: "Rounded twice", ref: `#9 ${who.login}` })]).then((x) => JSON.stringify(x));
+    expect(await seen(h.alexAgent)).toMatch(/paySalary/);
+    expect(await seen(h.jordanAgent)).not.toMatch(/payroll|paySalary|Salaries/);
+  });
+
   it("lets only someone who maintains the repository decide", async () => {
     const h = await setup(), id = await proposed(h);
     expect(await h.jordan.act("guard.level", { guard: id, level: "observe" })).toMatchObject({ ok: false, error: "not_allowed" });
