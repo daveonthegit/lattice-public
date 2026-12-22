@@ -11,7 +11,7 @@ import { normalizeLogin, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
 import { openPage } from "../access";
 import { fail, list, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
-import { findItem } from "./work";
+import { findItem, maySee } from "./work";
 import { looseBranches } from "./team";
 import { shutRepos } from "./views";
 
@@ -83,10 +83,11 @@ export const PEOPLE: Op[] = [
     // What an agent hears at the start of a turn: each thing once, never twice.
     name: "inbox.hear", title: "Hear what changed since last time", args: {},
     run: async (ctx, c) => {
-      const unread = (await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).take(100)).filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor);
+      const can = await maySee(ctx, c);
+      const unread = (await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(200)).filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor && (!n.itemId || can(n.itemId))).reverse().slice(0, 12);
       for (const n of unread) await ctx.db.patch(n._id, { toldAgentAt: c.now });
-      const open = (await ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect()).filter((r) => !r.toActor || r.toActor === c.actor);
-      return { ok: true, news: unread.slice(0, 12).map((n) => ({ text: n.text, itemId: n.itemId })), requests: open.map((r) => ({ id: r.requestId, text: r.text, itemId: r.itemId })) };
+      const open = (await ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect()).filter((r) => (!r.toActor || r.toActor === c.actor) && can(r.itemId));
+      return { ok: true, news: unread.map((n) => ({ text: n.text, itemId: n.itemId })), requests: open.map((r) => ({ id: r.requestId, text: r.text, itemId: r.itemId })) };
     },
   }),
   read({
@@ -187,7 +188,7 @@ export const PEOPLE: Op[] = [
     name: "branch.hide", title: "Hide a branch until its next push", typed: ["id"], args: { id: str("Branch row id", 80) },
     run: async (ctx, c, a) => {
       const id = ctx.db.normalizeId("gh_activity", a.id), row = id && (await ctx.db.get(id));
-      if (!row || row.tenant !== c.tenant) return fail(404, "not_found", "There is no such branch here.");
+      if (!row || row.tenant !== c.tenant || (await shutRepos(ctx, c)).has(row.repo)) return fail(404, "not_found", "There is no such branch here.");
       await ctx.db.patch(row._id, { ignored: true });
       return { ok: true, say: `Hidden until the next push to ${row.branch ?? "it"}.` };
     },
@@ -196,7 +197,7 @@ export const PEOPLE: Op[] = [
     name: "branch.match", title: "Say which assignment a branch belongs to", typed: ["id", "item"], args: { id: str("Branch row id", 80), item: str("Assignment id", 40) },
     run: async (ctx, c, a) => {
       const id = ctx.db.normalizeId("gh_activity", a.id), row = id && (await ctx.db.get(id));
-      if (!row || row.tenant !== c.tenant) return fail(404, "not_found", "There is no such branch here.");
+      if (!row || row.tenant !== c.tenant || (await shutRepos(ctx, c)).has(row.repo)) return fail(404, "not_found", "There is no such branch here.");
       const item = await findItem(ctx, c, a.item);
       if ("ok" in item) return item;
       const intent = item.linkedIntentIds.at(-1);

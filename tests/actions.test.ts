@@ -133,6 +133,43 @@ describe("taking work", () => {
   });
 });
 
+describe("nothing gets stuck where nobody looks", () => {
+  it("gives work only to someone who can pick it up", async () => {
+    const { alex, add } = await team();
+    const id = await add("Store articles");
+    for (const [op, args] of [["item.give", { id, to: "nobody-here" }], ["item.offer", { id, to: "nobody-here" }], ["item.add", { project: "reader", title: "Another", owner: "nobody-here" }]] as const)
+      expect(await alex.act(op, args)).toMatchObject({ ok: false, error: "unknown_person" });
+    expect(await alex.act("item.give", { id, to: "sam" })).toMatchObject({ ok: true });
+  });
+
+  it("says when work waits for something that was dropped", async () => {
+    const { alex, jordan, jordanAgent, add } = await team();
+    const first = await add("Store articles"), second = await add("Render page margins", { after: [first], owner: "jordan-demo" });
+    await alex.act("item.drop", { id: first, why: "Not needed" });
+    expect((await jordan.read("item.show", { id: second })).item).toMatchObject({ next: { kind: "wait", text: "Waits for “Store articles”, which was dropped" }, waitsOn: [{ id: first, dropped: true }] });
+    expect((await jordanAgent.act("inbox.hear")).news.map((n: any) => n.text).join()).toContain("which was dropped. Let it start");
+    await jordan.act("item.unwait", { id: second, on: first });
+    expect(await jordanAgent.act("item.start", { id: second })).toMatchObject({ ok: true });
+  });
+
+  it("does not fold two assignments into a circle, even through a third", async () => {
+    const { alex, add } = await team();
+    const one = await add("Store articles"), two = await add("Render page margins", { after: [one] }), three = await add("Export highlights", { after: [two] });
+    expect(await alex.act("item.merge", { id: one, into: three })).toMatchObject({ ok: false, error: "would_loop" });
+    expect((await alex.read("item.show", { id: one })).item.state).toBe("ready");
+  });
+
+  it("tells an agent the newest news even when a person never opens the page, and loses none", async () => {
+    const { t, alexAgent } = await team();
+    const say = (from: number, to: number) => t.run(async (ctx) => { for (let n = from; n < to; n++) await ctx.db.insert("notices", { tenant: "acme", login: "alex-demo", kind: "given", text: `News ${n}`, needsYou: false, actor: "sam/gemini", at: n }); });
+    const hear = async () => (await alexAgent.act("inbox.hear")).news.map((n: any) => n.text) as string[];
+    await say(0, 30);
+    expect([...await hear(), ...await hear(), ...await hear()]).toEqual(Array.from({ length: 30 }, (_, n) => `News ${n}`));
+    for (let n = 30; n < 230; n += 12) { await say(n, n + 12); await hear(); }
+    await say(300, 301); expect(await hear()).toEqual(["News 300"]);
+  });
+});
+
 describe("one person, one repository, everyone", () => {
   async function shown() {
     const x = await team();
@@ -174,6 +211,17 @@ describe("one person, one repository, everyone", () => {
     const all = (who: typeof alex) => Promise.all([who.read("people.show", { login: "jordan-demo" }), who.read("log.list"), who.read("repo.show", { repo: "payroll" })]).then((x) => JSON.stringify(x.slice(0, 2)) + x[2]!.ok);
     expect(await all(jordan)).toMatch(/Pay people on time.*true$/);
     expect(await all(alex)).not.toMatch(/Pay people|payroll/); expect(await all(alex)).toMatch(/false$/);
+    expect(await alex.read("item.check", { repo: "payroll", paths: ["src/pay.ts"] })).toMatchObject({ ok: false, status: 404 });
+  });
+
+  it("stops telling someone about work in a repository that was closed to them", async () => {
+    const { alex, alexAgent, jordanAgent, secret, t } = await shown();
+    await t.run(async (ctx) => { const row = (await ctx.db.query("repo_access").collect()).find((r) => r.login === "alex-demo"); await ctx.db.delete(row!._id); });
+    await alexAgent.act("item.takeover", { id: secret }); await jordanAgent.act("item.takeover", { id: secret });
+    expect((await alex.read("request.list")).requests).toHaveLength(1);
+    await t.run(async (ctx) => { await ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "none", checkedAt: Date.now() } as any); });
+    expect((await alex.read("request.list")).requests).toEqual([]);
+    expect(JSON.stringify(await alexAgent.act("inbox.hear"))).not.toContain("Pay people");
   });
 
   it("lists what everyone did, newest first, and tells a report from an event", async () => {

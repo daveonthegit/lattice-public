@@ -10,6 +10,7 @@ import { DAY_MS, EXPIRE_AFTER_TOUCH_MS, QUIET_AFTER_MS } from "../constants";
 import { allocateIntentId, appendEvent, ensurePersonAndActor, recomputeOverlapsForIntent } from "../dbHelpers";
 import { hasDependencyCycle, isClosedState } from "../projects";
 import { normalizeLogin, parseActor, sanitizeOneLine } from "../sanitize";
+import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
 import { fail, ID, list, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
@@ -24,11 +25,23 @@ export async function findItem(ctx: QueryCtx, c: Caller, id: string): Promise<It
   if (!item || (item.repo && (await shutRepos(ctx, c)).has(item.repo))) return fail(404, "not_found", `There is no assignment ${id}.`);
   return item;
 }
+/** Tells which assignments this person may still hear about. */
+export async function maySee(ctx: QueryCtx, c: Caller): Promise<(itemId: string) => boolean> {
+  const shut = await shutRepos(ctx, c);
+  if (!shut.size) return () => true;
+  const closed = new Set((await tenantItems(ctx, c.tenant)).filter((i) => i.repo && shut.has(i.repo)).map((i) => i.itemId));
+  return (id) => !closed.has(id);
+}
 async function openItem(ctx: QueryCtx, c: Caller, id: string): Promise<Item | Failure> {
   const item = await findItem(ctx, c, id);
   if ("ok" in item) return item;
   if (isClosedState(item.state)) return fail(409, "already_closed", `“${item.title}” is already ${item.state === "done" ? "done" : "dropped"}.`);
   return item;
+}
+/** Work goes only to someone who can pick it up. */
+export async function unknownPerson(ctx: QueryCtx, c: Caller, login: string): Promise<Failure | null> {
+  if (login === c.login || (await loadTenantMembership(ctx, c.tenant, { now: c.now })).authorizedLogins.has(login)) return null;
+  return fail(404, "unknown_person", `${login} has not used Lattice in this organization. See people.list for who has.`);
 }
 const bad = (x: object): x is Failure => "ok" in x && (x as Failure).ok === false;
 const core = (r: { ok: false; status: number; error: string }, say: string) => fail(r.status, r.error, say);
@@ -230,6 +243,7 @@ export const WORK: Op[] = [
   read({
     name: "item.check", title: "Check who is changing some files", core: true, typed: ["repo"], args: { repo: str("Repository name"), paths: PATHS, id: opt(ID) },
     run: async (ctx, c, a) => {
+      if ((await shutRepos(ctx, c)).has(a.repo)) return fail(404, "not_found", `There is nothing about ${a.repo} that you can open.`);
       const files = await whoHas(ctx, c.tenant, a.repo, cleanPaths(a.paths), a.id);
       const w = await loadWorld(ctx, c);
       return { ok: true, files: files.map((f) => ({ ...f, by: f.holder ? w.byId.get(f.holder)?.title : undefined })), say: files.every((f) => f.state === "clear") ? "Nobody is changing these." : sayFiles(files).trim() };
@@ -261,6 +275,8 @@ export const WORK: Op[] = [
       size: opt(pick("S hours, M a day or two, L longer", ["S", "M", "L"])), fresh: opt(yes("Say it is different from similar work")),
     },
     run: async (ctx, c, a) => {
+      const nobody = a.owner ? await unknownPerson(ctx, c, normalizeLogin(a.owner)) : null;
+      if (nobody) return nobody;
       const stack = openStack(await tenantItems(ctx, c.tenant), await activeProjects(ctx, c.tenant));
       const r = await createItemCore(ctx, { ...c, projectId: a.project, title: a.title, description: a.brief, repo: a.repo, labels: a.areas, dependsOn: a.after, milestoneId: a.milestone, state: "ready", size: a.size });
       if (!r.ok) return core(r, r.error === "project_not_found" ? `There is no project ${a.project}.` : r.error === "dependency_not_found" ? "One of the assignments it should wait for does not exist." : `It could not be added (${r.error.replace(/_/g, " ")}).`);
@@ -354,7 +370,8 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      const to = a.to === "me" ? c.login : normalizeLogin(a.to);
+      const to = a.to === "me" ? c.login : normalizeLogin(a.to), nobody = await unknownPerson(ctx, c, to);
+      if (nobody) return nobody;
       if (item.ownerLogin && item.ownerLogin !== to) return fail(409, "already_claimed", `${who(item)} has it. Offer it to them, or take it over.`, { choices: [`item.offer ${item.itemId} ${to}`, `item.takeover ${item.itemId}`] });
       if (item.ownerLogin === to) return { ok: true, id: item.itemId, say: `${to} already has “${item.title}”.` };
       await ctx.db.patch(item._id, { ownerLogin: to, ownerActor: undefined, claimVersion: item.claimVersion + 1, claimedAt: c.now, updatedAt: c.now, updatedBy: c.actor });
@@ -474,7 +491,8 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      const to = normalizeLogin(a.to);
+      const to = normalizeLogin(a.to), nobody = await unknownPerson(ctx, c, to);
+      if (nobody) return nobody;
       if (to === item.ownerLogin) return fail(409, "already_theirs", `${to} already has “${item.title}”.`);
       if (item.offer?.to === to) return { ok: true, id: item.itemId, say: `Already offered to ${to}.` };
       await ctx.db.patch(item._id, { offer: { to, by: c.actor, note: sanitizeOneLine(a.note ?? "", 400), at: c.now }, updatedAt: c.now, updatedBy: c.actor });
@@ -571,8 +589,10 @@ export const WORK: Op[] = [
       if (bad(item)) return item;
       if (bad(into)) return into;
       if (item._id === into._id) return fail(400, "same_item", "These are the same assignment.");
-      if (into.dependsOn.includes(item.itemId)) return fail(409, "would_loop", `“${into.title}” waits for this one. Let it start first.`);
-      const waiting = (await tenantItems(ctx, c.tenant)).filter((i) => i.dependsOn.includes(item.itemId));
+      const all = await tenantItems(ctx, c.tenant);
+      // Whatever waited for this one will wait for the other, so the other may not wait for it, near or far.
+      if (hasDependencyCycle(item.itemId, into.dependsOn, new Map(all.map((i) => [i.itemId, i.dependsOn])))) return fail(409, "would_loop", `“${into.title}” waits for this one. Let it start first.`);
+      const waiting = all.filter((i) => i.dependsOn.includes(item.itemId));
       for (const i of waiting) await ctx.db.patch(i._id, { dependsOn: [...new Set(i.dependsOn.map((d) => (d === item.itemId ? into.itemId : d)))].filter((d) => d !== i.itemId) });
       await ctx.db.patch(into._id, {
         linkedPrUrls: [...new Set([...into.linkedPrUrls, ...item.linkedPrUrls])], updatedAt: c.now, updatedBy: c.actor,
@@ -694,7 +714,8 @@ export const WORK: Op[] = [
     run: async (ctx, c) => {
       const open = await ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect();
       // An agent sees its own requests and those meant for whichever agent is next.
-      return { ok: true, requests: open.filter((r) => c.person || !r.toActor || r.toActor === c.actor).map(reqView) };
+      const mine = open.filter((r) => c.person || !r.toActor || r.toActor === c.actor), can = await maySee(ctx, c);
+      return { ok: true, requests: mine.filter((r) => can(r.itemId)).map(reqView) };
     },
   }),
   write({
@@ -761,6 +782,10 @@ async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, in
   await freeFiles(ctx, c, item.itemId, "released");
   await endIntents(ctx, c, item);
   await ctx.db.patch(item._id, { state: "dropped", completedAt: c.now, completedBy: c.actor, completedSummary: sanitizeOneLine(why, 280), mergedInto: into, offer: undefined, claimVersion: item.claimVersion + 1, updatedAt: c.now, updatedBy: c.actor });
+  // Nothing will ever finish it, so whoever waits for it has to hear that.
+  if (!into) for (const i of (await tenantItems(ctx, c.tenant)).filter((x) => !isClosedState(x.state) && x.dependsOn.includes(item.itemId))) {
+    await notify(ctx, c, i.ownerLogin ?? parseActor(i.createdBy).login, { kind: "waits", itemId: i.itemId, evenSelf: true, text: `“${i.title}” waits for “${item.title}”, which was dropped. Let it start, or choose what it waits for.` });
+  }
   await record(ctx, c, "item.drop", { itemId: item.itemId, why, into });
 }
 

@@ -9,7 +9,7 @@ import { isClosedState } from "../projects";
 import { parseActor } from "../sanitize";
 
 type Item = Doc<"work_items">;
-export interface Ref { id: string; n: number | null; title: string; owner?: string; agent?: string }
+export interface Ref { id: string; n: number | null; title: string; owner?: string; agent?: string; dropped?: boolean }
 export interface Next { text: string; who?: string; kind: "do" | "wait" | "settle" | "review" | "ask" | "free" | "silent" | "connect" | "done"; /** The next step of the work itself, though no agent is on it yet. */ step?: boolean }
 export interface SharedFile { path: string; mine: "holding" | "waiting"; other: Ref; both: boolean; asked?: boolean }
 
@@ -58,7 +58,7 @@ export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: strin
 
 export function refTo(w: World, id: string): Ref | null {
   const i = w.byId.get(id);
-  return i ? { id, n: w.place.get(id) ?? null, title: i.title, owner: i.ownerLogin, agent: agentOf(i.ownerActor) } : null;
+  return i ? { id, n: w.place.get(id) ?? null, title: i.title, owner: i.ownerLogin, agent: agentOf(i.ownerActor), ...(i.state === "dropped" ? { dropped: true } : {}) } : null;
 }
 const refs = (w: World, ids: string[]) => ids.flatMap((id) => refTo(w, id) ?? []);
 
@@ -99,7 +99,8 @@ function nextOf(w: World, i: Item, now: number): Next {
   if (i.state === "done" || i.state === "dropped") return { kind: "done", text: i.state === "done" ? "Done" : "Dropped" };
   const settle = w.requests.find((r) => r.itemId === i.itemId && (r.kind === "settle" || r.kind === "rebase"));
   if (settle) return { kind: "settle", text: `${settle.kind === "settle" ? "Settle" : "Rebase"} ${base(settle.path ?? "the shared file")}`, who: settle.toLogin };
-  const waits = refs(w, unmetDeps(i, w.byId));
+  const waits = refs(w, unmetDeps(i, w.byId)), gone = waits.find((r) => w.byId.get(r.id)?.state === "dropped");
+  if (gone) return { kind: "wait", text: `Waits for “${gone.title}”, which was dropped`, who: i.ownerLogin };
   if (waits.length) return { kind: "wait", text: `Waits for ${waits.map((r) => (r.n ? `#${r.n}` : `“${r.title}”`)).join(", ")}` };
   if (i.state === "blocked") return { kind: "wait", text: i.blockedReason ?? "Blocked", who: i.ownerLogin };
   const q = w.asks.find((a) => a.ref === i.itemId);
