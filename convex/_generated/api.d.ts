@@ -29,6 +29,7 @@ import type * as lib_ids from "../lib/ids.js";
 import type * as lib_knowledge from "../lib/knowledge.js";
 import type * as lib_lookRenderer from "../lib/lookRenderer.js";
 import type * as lib_membership from "../lib/membership.js";
+import type * as lib_ops_brief from "../lib/ops/brief.js";
 import type * as lib_ops_context from "../lib/ops/context.js";
 import type * as lib_ops_guards from "../lib/ops/guards.js";
 import type * as lib_ops_index from "../lib/ops/index.js";
@@ -85,6 +86,7 @@ declare const fullApi: ApiFromModules<{
   "lib/knowledge": typeof lib_knowledge;
   "lib/lookRenderer": typeof lib_lookRenderer;
   "lib/membership": typeof lib_membership;
+  "lib/ops/brief": typeof lib_ops_brief;
   "lib/ops/context": typeof lib_ops_context;
   "lib/ops/guards": typeof lib_ops_guards;
   "lib/ops/index": typeof lib_ops_index;
