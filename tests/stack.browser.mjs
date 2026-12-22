@@ -170,7 +170,9 @@ try {
       assert.equal(await page.locator(".note-card", { hasText: "has not confirmed" }).count(), 1); assert.equal(await page.getByText("Not confirmed yet.").count(), 0);
       assert.match(await card.innerText(), /last commit on\s+work\/flash, not main/); assert.match(await card.innerText(), /src\/paywall\/gate\.ts/);
       const box = async (sel) => page.locator(sel).first().boundingBox(), toast = await box(".toast"), keep = await box(size === "phone" ? ".backbtn" : ".barcta");
-      assert.ok(toast.y >= keep.y + keep.height || toast.y + toast.height <= keep.y, "the message is not over the way back");
+      assert.ok(toast.y >= keep.y + keep.height || toast.y + toast.height <= keep.y || toast.x + toast.width <= keep.x, "the message is not over the way back");
+      if (size === "desktop") assert.ok(toast.y + toast.height <= (await box(".bar")).y + (await box(".bar")).height, "the message covers nothing on the page");
+      assert.match(await page.locator(".note-card", { hasText: "Start your agent" }).innerText(), /Until Sam’s gemini stops, leave gate\.ts to it/);
       assert.ok(toast.x >= 0 && toast.x + toast.width <= page.viewportSize().width, "the message fits");
     });
     await check("a takeover can be undone while the earlier agent has not stopped, and the focus stays in the assignment", size, (ids) => `/a/${ids.flash}`, async ({ page, read, seed }) => {
@@ -178,7 +180,7 @@ try {
       const item = async () => (await read("item.show", { id: seed.ids.flash })).item;
       await until(async () => (await item()).owner === "alex-demo", "the new owner");
       await until(async () => page.evaluate(() => document.activeElement?.classList.contains("dtitle")), "the focus on the title");
-      const warn = await page.getByText("may still be working on this").boundingBox(), begin = await page.getByText("Start your agent").boundingBox();
+      const warn = await page.getByText("may still be working on this").boundingBox(), begin = await page.locator(".detail").getByText("Start your agent").boundingBox();
       assert.ok(begin.y < warn.y, "the next step comes first");
       if (size === "desktop") assert.ok(warn.y < page.viewportSize().height, "and the warning is in view with it");
       await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
@@ -224,8 +226,9 @@ try {
     await check("a project does not count unproved work as finished without saying so", size, "/projects", async ({ page }) => {
       await page.locator(".pcard", { hasText: "Offline" }).getByText("both awaiting proof").waitFor(); await page.getByText(/days? left, none done|Due today, none done/).waitFor();
     });
-    await check("the first assignment says what already works", size, "/", async ({ page }) => {
-      await page.locator(".srow .did").first().waitFor(); assert.equal(await page.locator(".srow .did").nth(1).isVisible(), size === "desktop");
+    await check("every started assignment says what already works", size, "/", async ({ page }) => {
+      await page.locator(".srow .did").first().waitFor(); assert.equal(await page.locator(".srow .did").nth(1).isVisible(), true);
+      assert.equal(await page.locator(".srow", { hasText: "Decide about the paywall" }).getByText("The answer is known before the page is drawn").isVisible(), true);
     });
     await check("a milestone that was only said to be reached does not look proved", size, "/projects/offline-reader", async ({ page }) => {
       const first = page.locator(".stone").first(); await first.getByText("Reported reached, awaiting proof").waitFor();
@@ -267,6 +270,40 @@ try {
     });
 
     // ---- what needs this person ------------------------------------------------
+
+    await check("the menu of an assignment is in view for every assignment", size, "/", async ({ page, read }) => {
+      const high = page.viewportSize().height;
+      for (const i of (await read("stack.list")).items) {
+        await page.goto(base + `/a/${i.id}`); await button(page, "More actions").click(); const m = await page.locator(".detail .menu").boundingBox(), side = await page.locator(".panelside").boundingBox();
+        assert.ok(m.y >= 0 && m.y + m.height <= high, `#${i.n} from top to bottom`); assert.ok(m.x >= side.x && m.x + m.width <= page.viewportSize().width, `#${i.n} from side to side`);
+      }
+    });
+    await check("a question can be answered on the assignment it is about", size, "/", async ({ page, read }) => {
+      const id = (await read("inbox.list")).asks[0].about.id; await page.goto(base + `/a/${id}`);
+      const card = page.locator(".detail .ycard.ask"); await card.getByLabel("Your answer").fill("Name the price"); await card.getByRole("button", { name: "Send", exact: true }).click();
+      await until(async () => (await read("inbox.list")).asks.length === 0, "the answer"); await card.waitFor({ state: "detached" });
+    });
+    await check("work that waits for its owner to start an agent is on their list", size, (ids) => `/a/${ids.flash}`, async ({ page }) => {
+      const badge = async () => Number((await page.locator(size === "phone" ? ".tabbar" : ".rail, aside").first().getByRole("link", { name: /^Now/ }).innerText()).replace(/\D/g, ""));
+      await button(page, "Take over").waitFor(); const before = await badge();
+      await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click(); await until(async () => (await badge()) === before + 1, "one more thing for this person");
+      await page.goto(base + "/"); const card = page.locator(".cwrap", { hasText: "Decide about the paywall" }); await card.waitFor(); if (await card.locator(".cover").count()) await card.locator(".cover").click();
+      await card.getByRole("link", { name: "Start your agent" }).click(); await page.locator(".detail").getByText("Tell it this").waitFor();
+    });
+    await check("Escape closes an answer, and the keyboard goes back to where it was asked", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
+      const ask = page.locator(size === "phone" ? ".asktop" : ".askline.slim"); await ask.click(); await page.getByLabel("Your question").fill("Why does the furthest position win?"); await page.keyboard.press("Enter");
+      await page.getByRole("region", { name: "Answer" }).waitFor(); await page.keyboard.press("Escape"); await page.locator(".spanel").waitFor({ state: "detached" });
+      await until(async () => ask.evaluate((e) => e === document.activeElement), "the focus on Ask");
+      await page.locator(".barcta").click(); await page.getByRole("dialog").waitFor(); await page.keyboard.press("Escape"); await until(async () => page.locator(".barcta").evaluate((e) => e === document.activeElement), "the focus on New assignment");
+    });
+    await check("letting a safeguard block shows first what that does", size, "/safeguards", async ({ page, read }) => {
+      const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
+      await page.getByText("Pages never talk to the network").first().click();
+      await button(page.locator(".decide"), "Start counting").click(); await button(page.locator(".decide"), "Let it advise").click(); await until(async () => (await level()) === "advise", "it advises");
+      assert.equal(await page.locator(".decide").getByRole("button", { name: /block/i }).count(), 0, "nothing in that place goes further");
+      await button(page, "See what that does").click(); await button(page, "Let it block…").click(); await page.getByText("fails the check until it is corrected or excepted").waitFor(); assert.equal(await level(), "advise");
+      await button(page, "Let it block").click(); await until(async () => (await level()) === "block", "it blocks");
+    });
 
     await check("a question is answered once and leaves the page", size, "/", async ({ page, read }) => {
       const you = page.locator(size === "phone" ? ".phone-you" : ".panelside"); await you.getByText("Should the paywall name the price").waitFor();

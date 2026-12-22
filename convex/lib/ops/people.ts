@@ -13,7 +13,7 @@ import { openPage } from "../access";
 import { fail, list, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { findItem, maySee, storyOf } from "./work";
 import { looseBranches } from "./team";
-import { shutRepos } from "./views";
+import { loadWorld, shutRepos, toView } from "./views";
 
 type Ask = Doc<"asks">;
 type Can = "answer" | "settle" | "withdraw" | "none";
@@ -71,7 +71,11 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
   const over = (n: Doc<"notices">) => n.kind === "guard" && n.needsYou && !!n.link && begun.has(n.link);
   const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a, sight)))).filter((a) => a !== null);
   const told = await Promise.all(recent.map((n) => newsOpen(ctx, c, sight, n.link))), notices = recent.filter((_, i) => told[i]);
+  // A person's own work that stands still until they do something. An agent hears of it when it asks for work.
+  const w = c.person ? await loadWorld(ctx, c) : null;
+  const yours = w?.stack.filter((i) => i.ownerLogin === c.login).map((i) => toView(w, i, c.now)).filter((v) => v.next.kind === "connect" || v.next.kind === "silent").map((v) => ({ id: v.id, n: v.n, title: v.title, kind: v.next.kind }));
   return {
+    ...(yours?.length ? { yours } : {}),
     exceptions: await exceptionsFor(ctx, c),
     asks: [...mineAsks, ...asks].map((a) => ({ ...askView(a, c.login), about: about(a.ref) })).filter((a) => a.can === "answer" || a.can === "settle"),
     requests: requests.filter((r) => see.has(r.itemId) && (c.person || !r.toActor || r.toActor === c.actor))
@@ -87,7 +91,7 @@ export const PEOPLE: Op[] = [
     name: "inbox.list", title: "See what needs you", core: true, args: {},
     run: async (ctx, c) => {
       const n = await needsYou(ctx, c);
-      const here = n.asks.length + n.requests.length + n.offers.length, decide = n.approvals.filter((a) => a.mine).length + n.exceptions.length;
+      const here = n.asks.length + n.requests.length + n.offers.length + (n.yours?.length ?? 0), decide = n.approvals.filter((a) => a.mine).length + n.exceptions.length;
       return { ok: true, at: c.now, ...n, ...(c.person ? {} : { forPerson: decide, say: `${here ? `${here} ${here === 1 ? "thing waits" : "things wait"} for your answer.` : "Nothing waits for your answer."}${decide ? ` ${decide} more ${decide === 1 ? "is" : "are"} for ${c.login} to decide, on the web page.` : ""}` }), count: here + (c.person ? decide : 0), unread: n.notices.filter((x) => !x.read).length };
     },
   }),

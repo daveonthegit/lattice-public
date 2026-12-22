@@ -49,7 +49,7 @@ export function StackPage() {
         {stack?.ok ? <p className="lfoot">{stack.lastHeardAt ? `Last report ${ago(stack.lastHeardAt, stack.at)}. ` : ""}Lattice knows what agents and GitHub report. No report does not mean nothing is happening. <Link className="lnk" to="/activity">Activity</Link></p> : null}
       </div>
       <aside className="panelside" aria-label={id ? "Assignment" : "For you"}>
-        {id ? <Assignment key={id} id={id} onClose={close} total={stack?.ok ? stack.counts.all : 0} items={stack?.ok ? stack.items : []} /> : narrow ? null : <ForYou />}
+        {id ? <Assignment key={id} id={id} onClose={close} total={stack?.ok ? stack.counts.all : 0} items={stack?.ok ? stack.items : []} /> : narrow ? null : <ForYou bare={!!empty} />}
       </aside>
     </main>
   );
@@ -121,11 +121,11 @@ function Row({ i, now, open, moved, viewer, place, total, onGrab, onMove }: { i:
         <span className="c1">
           <span className="what">{i.title}</span>
           <span className="where"><Stage state={i.state} />{i.repo ? <span className="mono">{i.repo}</span> : null}{meta.length ? <span className="areas">{meta.join(", ")}</span> : null}</span>
-          <Notes i={i} now={now} />
+          <Notes i={i} />
         </span>
         <span className="c2">
           <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}</span>
-          <span className="did">{i.progress ? <><span className="cut">{i.progress.text}</span></> : <span className="quiet added">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
+          <span className="did">{i.progress ? <><span className="quiet">Works</span><span className="cut" title={i.progress.text}>{i.progress.text}</span></> : <span className="quiet added">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
         </span>
         <span className="c3">
           <span className="owner"><Face login={i.owner} /><span>{i.owner ? who(i.owner) : "Free"}</span></span>
@@ -168,14 +168,13 @@ export function NextLine({ i, viewer }: { i: ItemView; viewer: string }) {
   return <><span className="quiet">Next</span><b className="cut">{n.text}</b></>;
 }
 
-/** Only what changes someone's plan: shared files, an offer, a move, who is held up. */
-function Notes({ i, now }: { i: ItemView; now: number }) {
+/** Only what changes someone's plan: shared files, an offer, who is held up. */
+function Notes({ i }: { i: ItemView }) {
   const who = useWho(), out: Array<[string, React.ReactNode, string]> = [];
   for (const s of i.shared.slice(0, 1)) out.push(["intersect-minimalistic", <><span className="mono">{file(s.path)}</span>{s.both ? <> was changed here and in #{s.other.n}</> : s.mine === "waiting" ? <> waits for #{s.other.n}. The rest goes on.</> : <>: #{s.other.n} waits for this</>}{i.shared.length > 1 ? ` · ${i.shared.length - 1} more` : ""}</>, s.both ? "warn" : ""]);
   if (i.offer) out.push(["users-group-rounded", <>Offered to {who(i.offer.to, "you")}</>, "warn"]);
   if (!i.shared.length && i.closeTo[0]) out.push(["link-minimalistic", <>Close to #{i.closeTo[0].n} {i.closeTo[0].title}</>, ""]);
   if (i.holdingUp.length) out.push(["routing-2", <>{i.holdingUp.map((r) => `#${r.n}`).join(", ")} {i.holdingUp.length === 1 ? "starts" : "start"} when this is done</>, ""]);
-  if (i.moved && now - i.moved.at < 86_400_000) out.push(["sort-vertical", <>{who(i.moved.by)} moved it from #{i.moved.from} · {age(i.moved.at, now)}</>, ""]);
   if (!out.length) return null;
   return <span className="notes">{out.slice(0, 1).map(([icon, text, tone], n) => <span key={n} className={`rnote ${tone}`}><Icon name={icon} size="sm" /><span>{text}</span></span>)}</span>;
 }

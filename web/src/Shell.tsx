@@ -62,6 +62,8 @@ export function Shell({
     setToast({ text, at: Date.now(), act });
     hideToast(act ? 8000 : Math.max(5000, text.length * 70));
   }, [hideToast]);
+  // A message belongs to the page it was said on, or to the one the action opened.
+  useEffect(() => setToast((t) => (t && Date.now() - t.at > 1200 ? null : t)), [loc.pathname]);
   // On a phone the message lies over the page; writing needs that room.
   useEffect(() => {
     const on = (e: FocusEvent) => { if (matchMedia("(max-width: 760px)").matches && (e.target as Element).matches?.("textarea, input")) setToast(null); };
@@ -222,10 +224,11 @@ function Dialog({ label, onClose, children }: {
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    const dialog = ref.current!;
+    const dialog = ref.current!, from = document.activeElement as HTMLElement | null;
     dialog.showModal();
     dialog.querySelector<HTMLElement>("[data-initial]")?.focus();
-    return () => dialog.close();
+    // The keyboard goes back to what opened it, unless the next page already took it.
+    return () => { dialog.close(); requestAnimationFrame(() => { if (from?.isConnected && (document.activeElement ?? document.body) === document.body) from.focus({ preventScroll: true }); }); };
   }, []);
 
   return (

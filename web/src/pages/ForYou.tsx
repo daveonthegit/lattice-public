@@ -9,12 +9,13 @@ import { useAct, useBusy, useRead, useSteady } from "../ops";
 import { Icon } from "../ui";
 
 type About = { id: string; title: string } | undefined;
-interface Inbox {
+export interface Inbox {
   at: number; count: number; unread: number;
   asks: Array<{ id: string; from: string; to: string; text: string; reply?: string; state: string; can: string; at: number; about: About }>;
   requests: Array<{ id: string; kind: string; text: string; about: About; from: string; late: boolean; at: number }>;
   offers: Array<{ id: string; title: string; note?: string; from: string; at: number }>;
   approvals: Array<{ id: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number }>;
+  yours?: Array<{ id: string; n: number | null; title: string; kind: string }>;
   exceptions: Array<{ id: string; guard: string; title: string; repo: string; path: string; why: string; by: string; until: number }>;
   notices: Array<{ id: string; kind: string; text: string; itemId?: string; link?: string; at: number; read: boolean; by: string }>;
 }
@@ -23,10 +24,10 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
   const inbox = useSteady(useRead<Inbox>("inbox.list")), start = useRead("start.show");
   if (!inbox) return compact ? null : <div className="you"><h2>For you</h2><Waiting rows={3} label="Loading what needs you" /></div>;
   if (!inbox.ok) return null;
-  const mine = inbox.approvals.filter((a) => a.mine), n = inbox.asks.length + inbox.requests.length + inbox.offers.length + mine.length + inbox.exceptions.length;
+  const mine = inbox.approvals.filter((a) => a.mine), n = inbox.asks.length + inbox.requests.length + inbox.offers.length + mine.length + inbox.exceptions.length + (inbox.yours?.length ?? 0);
   // With nothing on the list either, the list below says how to begin.
-  if (bare && !n) return null;
-  const steps = start?.ok && !start.hidden && !start.complete ? (start.steps as Array<{ title: string; done: boolean }>) : null;
+  if (bare && compact && !n) return null;
+  const steps = !(bare && !compact) && start?.ok && !start.hidden && !start.complete ? (start.steps as Array<{ title: string; done: boolean }>) : null;
   const todo = steps?.find((s) => !s.done);
   const start1 = todo ? <Link className="startline" to="/start"><span className="ring" style={{ ["--p" as string]: `${(100 * steps!.filter((s) => s.done).length) / steps!.length}%` }} /><span><b>First steps</b><span className="quiet">{compact ? `${steps!.filter((s) => s.done).length}/${steps!.length}` : `Next: ${todo.title.toLowerCase()}`}</span></span><Icon name="alt-arrow-right" size="sm" /></Link> : null;
   return (
@@ -39,6 +40,7 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
         ...inbox.requests.map((r) => [r.id, r.text, <Request key={r.id} r={r} now={inbox.at} />] as const),
         ...mine.map((a) => [a.id, a.text, <Decide key={a.id} a={a} now={inbox.at} />] as const),
         ...inbox.exceptions.map((e) => [e.id, `Let ${e.path} break “${e.title}”?`, <Exception key={e.id} e={e} />] as const),
+        ...(inbox.yours ?? []).map((y) => [y.id, y.title, <Yours key={y.id} y={y} />] as const),
       ]} />
       {compact ? <><div className="pair">{start1}<News inbox={inbox} compact /></div><Branches /></> : <>{start1}<Branches /><News inbox={inbox} /></>}
     </div>
@@ -70,7 +72,7 @@ function Head({ by, verb, at, now }: { by: string; verb: string; at: number; now
 }
 const About = ({ a }: { a: About }) => (a ? <Link className="cabout" to={`/a/${a.id}`}>{a.title}<Icon name="alt-arrow-right" size="sm" /></Link> : null);
 
-function Ask({ a, now }: { a: Inbox["asks"][number]; now: number }) {
+export function Ask({ a, now, here }: { a: Inbox["asks"][number]; now: number; here?: boolean }) {
   const act = useAct(), [busy, run] = useBusy(), [own, setOwn] = useState(false), [text, setText] = useState("");
   const say = (answer: string, more = {}) => run(() => act("ask.answer", { ask: a.id, answer, ...more }));
   const settle = a.can === "settle";
@@ -79,7 +81,7 @@ function Ask({ a, now }: { a: Inbox["asks"][number]; now: number }) {
       <Head by={settle ? a.to : a.from} verb={settle ? "suggests something else" : a.to === "@all" ? "asks everyone" : "asks you"} at={a.at} now={now} />
       {settle ? <p className="qwas">You asked: {a.text}</p> : null}
       <p className="ctext">{settle ? a.reply : a.text}</p>
-      <About a={a.about} />
+      {here ? null : <About a={a.about} />}
       {!settle && !yesOrNo(a.text) ? <WordsAnswer ask={a.id} /> : own ? <div className="own"><label htmlFor={`o-${a.id}`}>Your answer</label><textarea id={`o-${a.id}`} className="field" rows={2} autoFocus maxLength={280} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setOwn(false); } }} />
         <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => { if (text.trim()) void say("counter", { text }); }}>Send</button><button className="btn ghost" onClick={() => setOwn(false)}>Cancel</button></div></div>
         : <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => void say("yes")}>{settle ? "Agree" : "Yes"}</button><button className="btn" aria-disabled={busy} onClick={() => void say("no")}>No</button>{settle ? null : <button className="btn" onClick={() => setOwn(true)}>Answer in words</button>}</div>}
@@ -105,7 +107,7 @@ const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => (
     <div className="btnrow"><Do op="item.accept" args={{ id: o.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: o.id, pass: true }}>Pass</Do><Link className="btn ghost" to={`/a/${o.id}`}>Open</Link></div></article>
 );
 export const Decide = ({ a, now }: { a: Inbox["approvals"][number]; now: number }) => (
-  <article className="ycard"><Head by={a.byActor} verb="asks you to decide" at={a.at} now={now} /><p className="ctext">{a.text}</p>{a.why ? <p className="cwhy">{a.why}</p> : null}
+  <article className="ycard"><Head by={a.byActor} verb={a.yes === "Agree" ? "asks you to decide" : `asks: ${a.yes.toLowerCase()}?`} at={a.at} now={now} /><p className="ctext">{a.text}</p>{a.why ? <p className="cwhy">{a.why}</p> : null}
     <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">{a.yes}</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div></article>
 );
 const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {
@@ -113,6 +115,13 @@ const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {
   return <article className="ycard"><div className="chead"><Face login={e.by.split("/")[0]} /><span><b>{who(e.by)}</b> asks for an exception</span></div><p className="ctext">Let <span className="mono">{e.path.split("/").pop()}</span> break “{e.title}”?</p><p className="cwhy">{e.why}</p>
     <div className="btnrow"><Do op="guard.decide" args={{ exception: e.id, answer: "agree" }} kind="primary">Allow for {Math.max(1, Math.round((e.until - Date.now()) / 86_400_000))} days</Do><Do op="guard.decide" args={{ exception: e.id, answer: "refuse" }}>Refuse</Do><Link className="cabout" to={`/safeguards/${e.guard}`}>See the safeguard<Icon name="alt-arrow-right" size="sm" /></Link></div></article>;
 };
+
+/** Your own work that stands still until you do something. */
+const YOURS: Record<string, [string, string]> = { connect: ["No agent is on it yet", "Start your agent"], silent: ["Your agent went quiet", "Look at it"] };
+const Yours = ({ y }: { y: NonNullable<Inbox["yours"]>[number] }) => (
+  <article className="ycard"><div className="chead"><Icon name={y.kind === "silent" ? "clock-circle" : "code-square"} /><span><b>{y.n ? `#${y.n} ` : ""}is yours</b> {YOURS[y.kind]?.[0].toLowerCase()}</span></div><p className="ctext">{y.title}</p>
+    <div className="btnrow"><Link className="btn primary" to={`/a/${y.id}`}>{YOURS[y.kind]?.[1] ?? "Open"}</Link></div></article>
+);
 
 /** A branch of yours nobody announced: which assignment is it? */
 function Branches() {

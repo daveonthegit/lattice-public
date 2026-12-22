@@ -388,7 +388,7 @@ main :is(.pill, .proj-slug, .repo-pill, .proj-counts, .meta-line, .item-meta, .c
 code.lines.cmd { white-space: pre; overflow-x: auto; overflow-wrap: normal; scrollbar-width: thin; min-width: 0; }
 /* A long form scrolls inside itself; the way out and the way on stay in view. */
 .mhead { display: flex; align-items: center; justify-content: space-between; } .mhead .btn { margin: -6px -8px -6px 0; }
-.modal.newitem { max-height: 82dvh; overflow-y: auto; padding-bottom: 0; } .mfoot { position: sticky; bottom: 0; margin: 0 -18px; padding: 12px 18px 16px; background: var(--raised); }
+.modal.newitem { display: flex; flex-direction: column; max-height: 82dvh; padding-bottom: 0; } .mbody { display: grid; gap: 14px; overflow-y: auto; min-height: 0; margin: 0 -18px; padding: 4px 18px 16px; } .mfoot { flex: none; margin: 0 -18px; padding: 12px 18px 16px; border-top: 1px solid var(--line-2); }
 .resume .lnk0 { text-align: left; }
 @media (max-width: 760px) { .modal.newitem { max-height: 88dvh; } .toast .tx { width: 40px; } }
 @media (max-width: 360px) { .subnav { gap: 0; margin-inline: -16px; padding-inline: 10px 14px; } .subnav a { padding-inline: 5px; font-size: 13px; } }
@@ -405,7 +405,7 @@ code.lines.cmd { white-space: pre; overflow-x: auto; overflow-wrap: normal; scro
 /* Search: one group for each kind, the closest name first. */
 .found section + section { margin-top: 14px; } .found h3 { margin: 0; padding: 8px 10px 2px; font-size: 13px; font-weight: 500; color: var(--fg-3); } .found .klist { margin-top: 0; } .found .kitem { border: 0; border-radius: 8px; } .found button.kitem { width: 100%; background: none; font: inherit; text-align: left; cursor: pointer; } .found .t { font-size: 15px; } .found .from { font-size: 13px; }
 /* An open menu is what the person is using: a message waits behind it, and leaves room under what it could cover. */
-body:has(.menu) .toasts { visibility: hidden; } .shell:has(.toast) :is(main.wide, .listside, .panelside) { padding-bottom: 150px; }
+body:has(.menu) .toasts { visibility: hidden; } @media (max-width: 760px) { .shell:has(.toast) :is(main.wide, .listside, .panelside) { padding-bottom: 170px; } }
 .since { margin: 20px 0 0; } .verdictline { font-size: 18px; line-height: 1.45; max-width: 60ch; margin: 0 0 28px; text-wrap: pretty; }
 .blank h1 { font-size: 22px !important; margin-bottom: 8px !important; } .blank .dtitle, .detail .blank :is(h1, h2) { margin: 0 0 8px; font-size: 22px; }
 /* Three columns need room. Below that a row stacks, as on a phone. */
@@ -420,8 +420,11 @@ main.wide.even { max-width: 1120px; } @media (min-width: 981px) { .even.guards .
 .sbody .did { color: var(--fg-3); } .sbody .did .cut { -webkit-line-clamp: 1; } .sbody .notes { color: var(--fg-2); } .sbody .owner { font-weight: 400; } .sbody .where .areas { display: none; }
 @media (min-width: 1200px) { .even .pcard { grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 150px; gap: 0 36px; } }
 @media (max-width: 760px) { .quietrow { margin: 4px 0 0 !important; }  }
-/* A message sits under the list, clear of the panel where the work goes on. */
-@media (min-width: 761px) { .toasts { right: auto; left: calc(var(--side) + 28px); } }
+/* A message sits in the empty middle of the top bar, so it covers nothing that can be read or pressed. */
+@media (min-width: 761px) {
+  .toasts { top: 4px; bottom: auto; right: 190px; left: calc(var(--side) + 150px); display: grid; justify-items: center; pointer-events: none; } .toasts .toast { pointer-events: auto; max-width: 100%; box-sizing: border-box; padding: 0 14px; min-height: 36px; font-size: 13px; animation-name: drop; } .toasts .toast button { font-size: 13px; min-height: 28px; } .toasts .toast > span { -webkit-line-clamp: 1; }
+}
+@keyframes drop { from { opacity: 0; transform: translateY(-8px); } }
 .ycard.link .ctext { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .ycard.link .ctext .ic { color: var(--fg-3); flex: none; }
 .spanel .picked { font-style: normal; padding: 8px 10px; border-radius: 6px; background: #22264a; }
 .btn.primary kbd { background: rgba(0,0,0,.28); color: #fff; border-color: transparent; }
@@ -466,3 +469,28 @@ button.picked { border: 0; background: none; padding: 4px 0; text-align: left; f
 .chg { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--fg-3); min-height: 24px; box-sizing: border-box; display: inline-flex; align-items: center; }
 .lnkbtn.deeper { padding: 4px 0; font-style: italic; text-align: left; } .rcols article { scroll-margin-top: 72px; }
 @media (max-width: 760px) { .chg, .mapcols .lnk, .lnkbtn, .checks .lnk, .mnotes .lnk0, main .crumbs a, .detail .dtop a { min-height: 44px; } .subnav a { min-width: 44px; box-sizing: border-box; text-align: center; } .modal.newitem { max-height: calc(100dvh - 148px); } }
+/* The menu stays inside the panel, and on a phone it is always the sheet above the tabs. */
+@media (min-width: 761px) { .menu.start { right: auto; left: 0; transform-origin: top left; } .menu.above.start { transform-origin: bottom left; } }
+@media (max-width: 760px) { .menu.above { top: auto; bottom: 84px; transform-origin: bottom; } }
+/* What is next and what works read as two short lines with their names in one column. */
+@media (min-width: 761px) {
+  .stack-list .next, .stack-list .did { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 0 8px; align-items: baseline; } .stack-list .youtag { grid-column: 2; justify-self: start; margin-top: 2px; } .stack-list .next .ic { justify-self: start; }
+  .stack-list .next.k-free > *, .stack-list .did .added { grid-column: 1 / -1; }
+  .stack-list .did .cut { -webkit-line-clamp: 1; color: var(--fg-2); }
+  main .cabout, main .crumbs a, main .dtop a, main .ycard .lnk { display: inline-flex; align-items: center; min-height: 24px; }
+}
+.cards.here { margin: 16px 0; } .cards.here:empty { display: none; } .ycard .chead > .ic { color: var(--fg-2); }
+.spanel:focus, #may:focus { outline: none; } #may { scroll-margin-top: 72px; } .ladder .modeform { grid-column: 1 / -1; }
+/* A link inside a line has room for a finger without pushing the line down. */
+.ck .lnkbtn, .nextup .lnkbtn { display: inline; min-height: 0; padding-block: 0; } @media (max-width: 760px) { .ck .lnkbtn, .nextup .lnkbtn { position: relative; } .ck .lnkbtn::after, .nextup .lnkbtn::after { content: ""; position: absolute; inset: -12px -8px; } }
+/* Every page ends where the bar above it ends. */
+main.wide:not(.reader), main.wide.even { max-width: 1212px; }
+.phead h1, main.wide h1, .lhead h1 { font-size: 28px; }
+.alike button { align-items: center; justify-content: flex-start; } .alike .btn { flex: none; } .alike .atitle { display: grid; white-space: normal; min-width: 0; } .alike .atitle small { font-size: 13px; }
+.ladder .modeform { max-width: none; } .ladder .modeform .hint { display: grid; gap: 4px; }
+@media (max-width: 760px) {
+  /* Every row says what works, on one line, as far as there is something to say. */
+  .stack-list .srow:not(.unowned) .sbody .did:not(:has(.added)) { display: flex; gap: 7px; flex: 1 1 100%; } .stack-list .sbody .did .cut { -webkit-line-clamp: 1; color: var(--fg-2); }
+  .yhead .lnk0, main .lfoot > .lnk, .cabout, main .lnk { min-width: 44px; } main .ycard .lnk, main .lfoot > .lnk, .cwhy .lnk { min-height: 44px; }
+}
+@media (max-width: 360px) { .cwrap.shut time { display: none; } .pair > * { white-space: nowrap; } .pair > :is(.startline, .newsline) { padding-inline: 9px; font-size: 15px; } .pair .newsline { gap: 6px; } }

@@ -111,7 +111,7 @@ export function Form({ op, args = {}, fields, submit, onDone, onCancel, danger, 
   return (
     <form className="form" onSubmit={(e) => { e.preventDefault(); void send(); }} onKeyDown={(e) => { if (e.key === "Escape" && onCancel) { e.stopPropagation(); onCancel(); } if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}>
       {fields.map((f, n) => {
-        const fid = `${id}${f.name}`, common = { id: fid, className: "field", value: v[f.name], autoFocus: n === 0, "aria-invalid": err?.name === f.name || undefined, "aria-describedby": f.hint ? `${fid}h` : undefined, onChange: (e: { target: { value: string } }) => set(f.name, e.target.value) };
+        const fid = `${id}${f.name}`, common = { id: fid, className: "field", value: v[f.name], autoFocus: n === 0, "aria-invalid": err?.name === f.name || undefined, "aria-describedby": [err?.name === f.name && `${fid}e`, f.hint && `${fid}h`].filter(Boolean).join(" ") || undefined, onChange: (e: { target: { value: string } }) => set(f.name, e.target.value) };
         if (f.kind === "check") return <label key={f.name} className="check"><input type="checkbox" checked={!!v[f.name]} onChange={(e) => set(f.name, e.target.checked ? "yes" : "")} />{f.label}</label>;
         return (
           <div key={f.name} className="fline">
@@ -121,11 +121,12 @@ export function Form({ op, args = {}, fields, submit, onDone, onCancel, danger, 
               : f.kind === "item" ? <select {...common}><option value="">Choose an assignment</option>{items.map((i) => <option key={i.id} value={i.id}>{i.n ? `#${i.n} ` : ""}{i.title}</option>)}</select>
               : f.kind === "pick" ? <select {...common}>{f.options!.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
               : <input {...common} type={f.kind === "date" ? "date" : "text"} maxLength={f.max} autoComplete="off" />}
+            {err?.name === f.name ? <p id={`${fid}e`} className="errline" role="alert">{err.text}</p> : null}
             {f.hint ? <p id={`${fid}h`} className="hint">{f.hint}</p> : null}
           </div>
         );
       })}
-      {err ? <p className="errline" role="alert">{err.text}</p> : null}
+      {err && !err.name ? <p className="errline" role="alert">{err.text}</p> : null}
       <div className="btnrow"><button type="submit" className={`btn ${danger ? "warnbtn" : "primary"}`} aria-disabled={busy}>{submit}</button>{onCancel ? <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button> : null}</div>
     </form>
   );

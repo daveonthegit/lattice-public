@@ -4,6 +4,7 @@ import { hmacSha256Hex } from "../convex/lib/github";
 import { ALL } from "../convex/lib/ops";
 import { createAuthedUser, createTestBackend } from "./helpers";
 import { agent, person, team } from "./team";
+import { briefly } from "../convex/lib/ops/brief";
 import { pressing } from "../convex/lib/ops/roadmap";
 
 const HOUR = 3_600_000;
@@ -563,6 +564,22 @@ describe("adding work from the command line", () => {
     expect(plain).toMatchObject({ ok: true, similar: [] }); expect(JSON.stringify(plain)).not.toContain("two offices");
     expect(JSON.stringify(await alexAgent.act("item.add", { project: "reader", title: "Sync payroll between the offices" }))).not.toContain("two offices");
     expect((await jordanAgent.act("item.add", { project: "reader", title: "Sync payroll between all offices" })).similar.map((s: any) => s.id)).toContain(secret);
+  });
+});
+
+describe("what a person's own list holds", () => {
+  it("counts work that waits for them to start an agent, and tells an agent how to answer", async () => {
+    const { t, alex, jordan, alexAgent, add } = await team();
+    const id = await add("Try it on an old phone");
+    await alex.act("item.give", { id, to: "me" });
+    expect(await alex.read("inbox.list")).toMatchObject({ count: 1, yours: [{ id, n: 1, title: "Try it on an old phone", kind: "connect" }] });
+    expect((await jordan.read("inbox.list")).yours).toBeUndefined(); expect((await alexAgent.read("inbox.list")).yours).toBeUndefined();
+    await alexAgent.act("item.start", { id }); expect(await alex.read("inbox.list")).toMatchObject({ count: 0 });
+    const ask = (await jordan.act("ask.send", { to: "alex-demo", text: "Which phone?" })).id;
+    expect(briefly("inbox.list", await alexAgent.read("inbox.list") as any)!.lines[0]).toBe(`question ${ask} from jordan-demo: Which phone? (lattice ask answer ${ask} "…")`);
+    expect((await alexAgent.act("request.answer", { request: ask, answer: "done" })).say).toBe(`There is no request ${ask}. It is a question: lattice ask answer ${ask} "…"`);
+    const elsewhere = await agent(t, "sam", "claude", "globex");
+    expect((await elsewhere.act("request.answer", { request: ask, answer: "done" })).say).toBe(`There is no request ${ask}.`);
   });
 });
 

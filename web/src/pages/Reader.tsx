@@ -19,7 +19,7 @@ interface Page {
   conflicts: Array<{ why: string; page: PageRef }>; replacedBy?: PageRef; cites: Array<PageRef & { changed: boolean }>; code: string[]; related: PageRef[];
   tasks: Array<{ id: string; title: string; n: number | null }>; notes: Note[]; me: { progress: number; finished: boolean; bookmarked: boolean; changedSince: boolean };
 }
-interface Picked { quote: string; section: string; x: number; y: number; below: boolean }
+interface Picked { note?: Note; quote: string; section: string; x: number; y: number; below: boolean }
 type Panel = { kind: "ask" | "note"; at: Picked } | null;
 
 const saved = (): Depth => { try { const d = localStorage.getItem("lattice.depth"); return d && d in DEPTH ? (d as Depth) : "detailed"; } catch { return "detailed"; } };
@@ -72,7 +72,7 @@ function Reader({ id }: { id: string }) {
           {r.me.changedSince ? <p className="flagline"><Icon name="history" size="sm" /><span>This page changed since you read it.</span></p> : null}
           {contents ? <details className="toc-in"><summary><Icon name="list-check" size="sm" />On this page<span className="side-n">{r.sections.length}</span></summary>{toc}</details> : null}
           {resume ? <div className="resume"><button className="lnk0" onClick={resume}><Icon name="alt-arrow-down" size="sm" />Continue where you stopped</button><button className="btn ghost icon sm" aria-label="Hide this" onClick={dismiss}><Icon name="close" size="sm" /></button></div> : null}
-          <div ref={body} className="rbody" onClick={(e) => { if ((e.target as Element).closest(".deeper")) choose("technical"); }}>{doc}</div>
+          <div ref={body} className="rbody" onClick={(e) => { if ((e.target as Element).closest(".deeper")) return choose("technical"); const n = (e.target as Element).closest("a, button") || !getSelection()?.isCollapsed ? undefined : noteAt(body.current, r.notes, e.clientX, e.clientY); if (n) setPanel({ kind: "ask", at: { note: n, quote: n.quote, section: n.section ?? "", x: 0, y: 0, below: false } }); }}>{doc}</div>
           {p.held ? <p className="hint">{count(p.held, "line")} looked like a secret and {p.held === 1 ? "is" : "are"} not shown.</p> : null}
           <footer className="rfoot">
             {wrong ? <div className="modeform"><Form op="know.flag" args={{ page: id }} fields={[{ name: "why", label: "What is wrong?", kind: "text", max: 280, hint: "Everyone who opens the page sees this until someone fixes it." }]} submit="Mark it" onDone={() => setWrong(false)} onCancel={() => setWrong(false)} /></div>
@@ -103,25 +103,28 @@ function SelectBar({ at, title, onPick, onDone }: { at: Picked; title: string; o
 
 function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: string; onClose: () => void }) {
   const act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [done, setDone] = useState<Parameters<typeof Answer>[0] | null>(null), box = useRef<HTMLDivElement>(null);
-  const { quote, section } = panel.at, close = useRef(onClose); close.current = onClose;
-  useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, [done]);
+  const { quote, section } = panel.at, who = useWho(), close = useRef(onClose); close.current = onClose;
+  // The answer takes the place of the question, for the keyboard as well.
+  useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); if (done) box.current?.focus({ preventScroll: true }); }, [done]);
   // Over the page on a small screen, the keyboard stays with what can be seen, and goes back afterwards.
   useEffect(() => {
     const from = document.activeElement as HTMLElement | null, over = () => !!box.current && getComputedStyle(box.current).position === "fixed";
     const keep = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) { e.preventDefault(); e.stopPropagation(); close.current(); return; }
       if (e.key !== "Tab" || !box.current || !over()) return;
       const all = [...box.current.querySelectorAll<HTMLElement>("a[href], button, input, textarea, select")], at = all.indexOf(document.activeElement as HTMLElement), next = e.shiftKey ? at - 1 : at + 1;
       if (at < 0 || next < 0 || next >= all.length) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0]?.focus(); }
     };
     const outside = (e: PointerEvent) => { if (over() && !box.current!.contains(e.target as Node)) close.current(); };
     document.addEventListener("keydown", keep, true); document.addEventListener("pointerdown", outside);
-    return () => { document.removeEventListener("keydown", keep, true); document.removeEventListener("pointerdown", outside); if (from?.isConnected) from.focus({ preventScroll: true }); else document.querySelector<HTMLElement>(".asktop, .askline")?.focus({ preventScroll: true }); };
+    return () => { document.removeEventListener("keydown", keep, true); document.removeEventListener("pointerdown", outside); if (from?.isConnected) from.focus({ preventScroll: true }); else requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>(".asktop, .askline")].find((x) => x.offsetParent)?.focus({ preventScroll: true })); };
   }, []);
   const ask = (text: string) => run(async () => { const r = await act("know.ask", { text, page, quote: quote || undefined }, { quiet: true }); if (r.ok) setDone({ q: text, found: r.found, files: r.files }); });
   return (
-    <div ref={box} className="spanel" role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onClick={(e) => { if ((e.target as Element).closest("a[href]") && getComputedStyle(e.currentTarget).position === "fixed") onClose(); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
+    <div ref={box} className="spanel" tabIndex={-1} role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onClick={(e) => { if ((e.target as Element).closest("a[href]") && getComputedStyle(e.currentTarget).position === "fixed") onClose(); }}>
       <div className="yhead"><h2>{panel.kind === "ask" ? "Ask" : "New note"}</h2><button className="btn ghost icon" aria-label="Close" onClick={onClose}><Icon name="close" size="sm" /></button></div>
       {quote ? <blockquote className="picked" aria-label="About these words">{quote.length > 160 ? `${quote.slice(0, 157)}…` : quote}</blockquote> : null}
+      {panel.at.note ? <p className="qwas"><b>{who(panel.at.note.by)}</b>: {panel.at.note.text}</p> : null}
       {panel.kind === "note" ? <Form op="know.note" args={{ page, quote, section: section || undefined }} fields={[{ name: "text", label: "Note", kind: "text", max: 1000 }, { name: "shared", label: "Teammates can see it", kind: "check", value: "yes" }]} submit="Save note" onDone={onClose} onCancel={onClose} />
         : done ? <><p className="qwas">{done.q}</p><Answer found={done.found} files={done.files} q={quote ? `${done.q} (“${quote.slice(0, 120)}”)` : done.q} /><button className="btn ghost" onClick={() => setDone(null)}>Ask something else</button></>
           : <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) void ask(q.trim()); }}><label htmlFor="aq">Your question</label><textarea id="aq" className="field" rows={2} autoFocus maxLength={400} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (q.trim()) void ask(q.trim()); } }} />
@@ -161,7 +164,7 @@ function useProgress(id: string, body: RefObject<HTMLDivElement>, me: Page["me"]
       const el = body.current;
       if (!el) return;
       // Just under the top bar, where a link to a section puts it; at the very end, whatever is in the upper half.
-      const end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4, line = end ? window.innerHeight / 2 : 140, hs = heads(el);
+      const end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4, line = end ? window.innerHeight / 2 : 200, hs = heads(el);
       setAt((hs.filter((h) => h.getBoundingClientRect().top < line).at(-1) ?? hs[0])?.id);
       if (!moved) return;
       const box = el.getBoundingClientRect(), p = Math.min(1, Math.max(0, (window.innerHeight - box.top) / box.height));
@@ -218,6 +221,10 @@ function findWords(within: Element, quotes: string[]): Range[] {
     if (!m) return [];
     const r = document.createRange(); r.setStart(...place(m.index)); r.setEnd(...place(m.index + m[0].length)); return [r];
   });
+}
+/** The note whose underlined words were pressed. */
+function noteAt(body: Element | null, notes: Note[], x: number, y: number): Note | undefined {
+  return body ? notes.find((n) => findWords(body, [n.quote]).some((r) => [...r.getClientRects()].some((b) => x >= b.left && x <= b.right && y >= b.top && y <= b.bottom))) : undefined;
 }
 /** Brings noted words into view and marks their paragraph for a moment. */
 function showWords(quote: string) {

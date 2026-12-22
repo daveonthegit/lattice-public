@@ -71,9 +71,10 @@ const SHORT: Record<string, (r: any) => Short> = {
     return {
       say: r.say ?? (r.count ? `${some(r.count, "thing")} for you.` : "Nothing waits for you."),
       lines: [
-        ...r.asks.map((a: any) => cut(`question ${a.askId ?? a.id} from ${a.fromLogin ?? a.from}: ${a.text}`, 320)),
-        ...r.requests.map((q: any) => cut(`request ${q.id} from ${q.from}: ${q.text}`, 320)),
-        ...r.offers.map((o: any) => cut(`offer ${o.id} from ${o.from}: ${o.title}`, 320)),
+        ...r.asks.map((a: any) => cut(`question ${a.id} from ${a.from}: ${cut(a.text, 240)} (lattice ask answer ${a.id} ${a.can === "settle" ? "yes|no" : "\"…\""})`, 320)),
+        ...r.requests.map((q: any) => cut(`request ${q.id} from ${q.from}: ${cut(q.text, 220)} (lattice request answer ${q.id} done|cannot)`, 320)),
+        ...r.offers.map((o: any) => cut(`offer ${o.id} from ${o.from}: ${o.title} (lattice item accept ${o.id})`, 320)),
+        ...(r.yours ?? []).map((y: any) => cut(`yours ${y.id}: ${y.title} · ${y.kind === "silent" ? "its agent went quiet" : "no agent has started"}`, 320)),
         ...r.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text ?? a.title ?? a.op}`, 320)),
         ...r.exceptions.map((e: any) => cut(`for a person ${e.id}: an exception for ${e.path}. ${e.why}`, 320)),
         ...news.slice(0, 12).map((n: any) => cut(`news: ${n.text} (${ago(n.at, r.at)})`, 320)),

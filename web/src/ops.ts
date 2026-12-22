@@ -50,7 +50,7 @@ export function useAct() {
     }
     if (!r.ok) toast(named(r.say ?? "That did not work."));
     const undo = how.undo ?? (r.undo as { op: string; args: Args } | undefined);
-    if (r.ok && !how.quiet && r.say) toast(brief(named(r.say)), undo && { label: "Undo", run: () => void send({ session, ...undo!, key: newKey() }).then((x) => { toast(brief(named((x as Reply).say ?? "Undone"))); giveBack(from); }, () => toast("Could not undo that.")) });
+    if (r.ok && !how.quiet && r.say) toast(brief(named(r.say)), undo && { label: "Undo", run: () => void send({ session, ...undo!, key: newKey() }).then((x) => { const back = x as Reply; toast(!back.ok ? named(back.say ?? "Could not undo that.") : undo!.op === "item.move" ? `Undone. Back at #${undo!.args.to}.` : brief(named(`Undone. ${back.say ?? ""}`))); giveBack(from); }, () => toast("Could not undo that.")) });
     return r;
   }, [send, session, toast, named]);
 }

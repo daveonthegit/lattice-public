@@ -8,6 +8,7 @@ import { copyText } from "../format";
 import { inline } from "../Markdown";
 import { useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
+import { Ask, type Inbox } from "./ForYou";
 import { NextLine } from "./Stack";
 import { ChangeCheck, type Change } from "./Changes";
 
@@ -54,7 +55,7 @@ export function Assignment({ id, onClose, total, items }: { id: string; onClose:
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{name}</dt><dd>{children}</dd></div>;
 
 function Body({ d, items }: { d: Shown; items: ItemView[] }) {
-  const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at;
+  const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, inbox = useRead<Inbox>("inbox.list");
   const [mode, setMode] = useState<Mode>(null);
   const closed = i.state === "done" || i.state === "dropped";
   return (
@@ -72,6 +73,7 @@ function Body({ d, items }: { d: Shown; items: ItemView[] }) {
           {i.presence === "silent" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : i.next.kind === "free" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : <Fact name="Next"><span className="nextbig"><NextLine i={i} viewer={viewer} /></span></Fact>}
         </dl>
       )}
+      {inbox?.ok ? <div className="cards here">{inbox.asks.filter((a) => a.about?.id === i.id).map((a) => <Ask key={a.id} a={a} now={inbox.at} here />)}</div> : null}
       <Callouts d={d} setMode={setMode} />
       {mode ? <ModeForm mode={mode} d={d} items={items} done={() => {
         // Whoever just got the work reads on from its top: what exists, and what to do next.
@@ -109,7 +111,7 @@ function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
       {i.offer ? <div className="note-card"><p className="nt"><Icon name="users-group-rounded" />{who(i.offer.by, "You")} offered this to {who(i.offer.to, "you")}</p>{i.offer.note ? <p>{i.offer.note}</p> : null}<p className="quiet">It stays with {who(i.owner, "you")} until then. After a day without an answer the offer ends.</p><div className="btnrow">{i.offer.to === viewer ? <><Do op="item.accept" args={{ id: i.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: i.id, pass: true }}>Pass</Do></> : <Do op="item.unoffer" args={{ id: i.id }}>Take the offer back</Do>}</div></div> : null}
       {i.note ? <div className="note-card"><p className="nt"><Icon name="document-text" />Note from {who(i.note.by, "you")}</p><p>{i.note.text}</p></div> : null}
       {i.presence === "silent" ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take it over</button>}</div></div> : null}
-      {mine && i.presence === "none" ? <StartAgent i={i} /> : null}
+      {mine && i.presence === "none" ? <StartAgent i={i} leave={i.earlier ? changed.map((f) => file(f.path)) : undefined} /> : null}
       {i.earlier ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed.{mine ? changed.length ? changed.length === d.files.length ? <> Its change to <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> may not be pushed yet. Read what exists now, and change it once the agent has stopped.</> : <> You can start now. Only leave <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> until it has stopped, so that no change is lost.</> : " You can start now: it has not changed a file yet." : " The files it changed are left alone until then."}</p>{stop?.late && !mine ? <div className="btnrow"><Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do></div> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : mine ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{stop?.late ? <Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do> : null}<Do op="item.return" args={{ id: i.id }}>Give it back</Do></div> : null}</div> : null}
       {mine && i.presence === "none" ? <PickUp d={d} /> : null}
       {i.shared.map((s) => <SharedCard key={s.path} s={s} i={i} />)}
@@ -136,9 +138,9 @@ function PickUp({ d }: { d: Shown }) {
 }
 
 /** What to say to an agent, so nobody has to know a command. */
-function StartAgent({ i }: { i: ItemView }) {
-  const { toast } = useApp(), text = `Work on Lattice assignment ${i.id}`;
-  return <div className="note-card"><p className="nt"><Icon name="code-square" />Start your agent</p><p>Tell it this. It gets what works, what is next, the files to stay out of and the pages to read.</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div></div>;
+function StartAgent({ i, leave }: { i: ItemView; leave?: string[] }) {
+  const { toast } = useApp(), whose = useWhose(), text = `Work on Lattice assignment ${i.id}`;
+  return <div className="note-card"><p className="nt"><Icon name="code-square" />Start your agent</p>{leave?.length ? <p className="warnish">Until {whose(i.earlier!.actor)} {i.earlier!.actor.split("/")[1]} stops, leave <span className="mono">{leave.join(", ")}</span> to it.</p> : null}<p>Tell it this. It gets what works, what is next, the files to stay out of and the pages to read.</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div></div>;
 }
 
 const WAYS: Array<[string, string, string]> = [
@@ -179,7 +181,8 @@ function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => vo
   const pick = (m: Mode) => () => { setMore(false); setMode(m); };
   const list: Array<[string, Mode]> = [["Change it", "edit"], ["Make it wait for…", "wait"], ["Split off a part", "split"], ["Fold into another", "merge"], ...(i.owner ? [["Mark it done", "done"] as [string, Mode]] : []), ...(!mine && i.owner ? [["Give it to someone", "give"] as [string, Mode]] : []), ["Drop it", "drop"]];
   // Opens towards the room there is.
-  const above = !!box.current && innerHeight - box.current.getBoundingClientRect().bottom < 40 + 34 * list.length;
+  const at = box.current?.getBoundingClientRect(), above = !!at && innerHeight - at.bottom < 40 + 34 * list.length;
+  const start = !!at && at.right - 215 < (box.current!.closest(".detail")?.getBoundingClientRect().left ?? 0);
   return (
     <div className="acts">
       {!i.owner ? <><Do op="item.give" args={{ id: i.id, to: "me" }} kind="primary" undo={{ op: "item.release", args: { id: i.id } }}>Take it</Do><button className="btn" onClick={() => setMode("give")}>Give it to…</button></>
@@ -187,7 +190,7 @@ function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => vo
         : <>{i.presence === "silent" ? null : <button className="btn" onClick={() => setMode("takeover")}>Take over</button>}<button className="btn" onClick={() => setMode("join")}>Help</button></>}
       <button className="btn" onClick={() => setMode("ask")}>Ask</button>
       <div className="menubox" ref={box}><button className="btn icon" aria-label="More actions" aria-expanded={more} aria-haspopup="menu" onClick={() => setMore((m) => !m)}><Icon name="menu-dots" /></button>
-        {more ? <div className={`menu${above ? " above" : ""}`} role="menu" onKeyDown={(e) => { if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")], n = all.indexOf(document.activeElement as HTMLButtonElement); all[(n + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus(); }}>{list.map(([name, m]) => <button key={name} role="menuitem" className={m === "drop" ? "warn" : ""} onClick={pick(m)}>{name}</button>)}</div> : null}
+        {more ? <div className={`menu${above ? " above" : ""}${start ? " start" : ""}`} role="menu" onKeyDown={(e) => { if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")], n = all.indexOf(document.activeElement as HTMLButtonElement); all[(n + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus(); }}>{list.map(([name, m]) => <button key={name} role="menuitem" className={m === "drop" ? "warn" : ""} onClick={pick(m)}>{name}</button>)}</div> : null}
       </div>
     </div>
   );

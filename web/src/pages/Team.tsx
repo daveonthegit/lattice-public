@@ -144,7 +144,7 @@ export function QuestionsPage() {
         <section className="vsec"><h2>For you{" "}<span className="n">{yours.length || ""}</span></h2>{yours.length ? <ul className="qlist">{yours.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm"><Icon name="check-circle" size="sm" />Nobody waits for your answer.</p>}</section>
         {closed.length ? <Fold title="Answered in the last two weeks" side={closed.length} open={closed.some((a) => a.id === target)}><ul className="qlist">{closed.map((a) => <li key={a.id} id={`q-${a.id}`} tabIndex={-1}><Face login={a.from} /><div><p>{a.text}</p><p className="quiet">{a.by && a.state !== "withdrawn" ? `${who(a.by)}: ` : ""}<b>{[SAID[a.state], a.reply && named(a.reply)].filter(Boolean).join(". ") || "Done"}</b></p></div><time>{ago(a.answeredAt ?? a.at, Date.now())}</time></li>)}</ul></Fold> : null}
         {target && !all.concat(closed).some((a) => a.id === target) ? <p className="hint" role="status">That question was settled more than two weeks ago, or was not for you.</p> : null}</div>
-        <section className="vsec"><h2>You asked{" "}<span className="n">{wait.length || ""}</span></h2>{wait.length ? <ul className="qlist">{wait.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm">You wait for nobody.</p>}</section></div>}
+        <section className="vsec"><h2>You asked{" "}<span className="n">{wait.length || ""}</span></h2>{wait.length ? <ul className="qlist">{wait.map((a) => <Question key={a.id} a={a} />)}</ul> : <p className="calm">Nobody owes you an answer.</p>}</section></div>}
     </main>
   );
 }

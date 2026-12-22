@@ -775,7 +775,7 @@ export const WORK: Op[] = [
     name: "request.answer", title: "Answer a request", core: true, typed: ["request", "answer", "note"], args: { request: str("Request id", 40), answer: pick("Did you do it?", ["done", "cannot"]), note: opt(str("What you did, or why you cannot", 280)) },
     run: async (ctx, c, a) => {
       const r = await ctx.db.query("coord_requests").withIndex("by_requestId", (q) => q.eq("tenant", c.tenant).eq("requestId", a.request)).first();
-      if (!r) return fail(404, "not_found", `There is no request ${a.request}.`);
+      if (!r) return fail(404, "not_found", `There is no request ${a.request}.${(await ctx.db.query("asks").withIndex("by_askId", (q) => q.eq("askId", a.request)).first())?.tenant === c.tenant ? ` It is a question: lattice ask answer ${a.request} "…"` : ""}`);
       if (r.toLogin !== c.login) return fail(403, "not_recipient", `This was asked of ${r.toLogin}. Only they, or their agents, can answer.`);
       if (r.state !== "open") return { ok: true, request: r.requestId, state: r.state, say: `Already ${r.state === "done" ? "confirmed" : r.state === "cannot" ? "answered: cannot" : "withdrawn"}.` };
       if (a.answer === "cannot" && !a.note) return fail(400, "note_needed", "Say why, so the other side can choose something else.");

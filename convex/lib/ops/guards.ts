@@ -272,7 +272,7 @@ export const GUARDS: Op[] = [
       await ctx.db.patch(e._id, { state, decidedBy: c.login, decidedAt: c.now });
       await notify(ctx, c, e.by.split("/")[0], { kind: "exception", link: `/safeguards/${e.guardId}`, text: `${c.login} ${state} to the exception for ${e.path}.` });
       await record(ctx, c, "guard.decide", { guardId: e.guardId, path: e.path, state });
-      return { ok: true, state, say: state === "agreed" ? `Agreed until ${new Date(e.until).toISOString().slice(0, 10)}. It ends by itself.` : "Refused. The safeguard still applies.", undo: { op: "guard.decide", args: { exception: e.exceptionId, answer: "reopen" } } };
+      return { ok: true, state, say: state === "agreed" ? `Agreed until ${new Date(e.until).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" })}. It ends by itself.` : "Refused. The safeguard still applies.", undo: { op: "guard.decide", args: { exception: e.exceptionId, answer: "reopen" } } };
     },
   }),
   read({

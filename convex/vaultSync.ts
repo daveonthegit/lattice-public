@@ -76,7 +76,7 @@ export const finish = internalMutation({
     const changed = await restateArticles(ctx, a.tenant);
     await ctx.db.patch(s._id, { state: "ready", headSha: a.headSha, syncedAt: now, error: undefined, pages: own.filter((p) => p.path).length, held: own.reduce((n, p) => n + p.held, 0), areas: a.areas });
     if (a.required !== undefined) await setRequired(ctx, a.tenant, a.repo, a.required, now);
-    if (!s.syncedAt) await notify(ctx, { tenant: a.tenant, login: "lattice", actor: "lattice/auto", now }, s.connectedBy, { kind: "source", link: "/knowledge", text: `${a.repo} is read: ${own.length} pages.` });
+    if (!s.syncedAt) await notify(ctx, { tenant: a.tenant, login: "lattice", actor: "lattice/auto", now }, s.connectedBy, { kind: "source", link: "/knowledge", text: `Read ${own.length} pages from ${a.repo}.` });
     return { ok: true as const, pages: own.length, changed };
   },
 });
