@@ -136,9 +136,11 @@ function inCopy(top, ref, use) {
   }
 }
 
+/** File names come from the change, so they are never read as shell. */
+export const quoted = (files) => files.map((f) => `'${f.replace(/'/g, "'\\''")}'`).join(" ");
 function testCommand(top, files, given) {
-  if (given) return given.includes("{files}") ? given.replace("{files}", files.map((f) => `'${f}'`).join(" ")) : given;
-  const pkg = JSON.parse(readHere(top, "package.json") ?? "{}"), deps = { ...pkg.dependencies, ...pkg.devDependencies }, list = files.map((f) => `'${f}'`).join(" ");
+  if (given) return given.includes("{files}") ? given.replace("{files}", () => quoted(files)) : given;
+  const pkg = JSON.parse(readHere(top, "package.json") ?? "{}"), deps = { ...pkg.dependencies, ...pkg.devDependencies }, list = quoted(files);
   return deps.vitest ? `npx --no-install vitest run ${list}` : deps.jest ? `npx --no-install jest ${list}` : /node --test/.test(pkg.scripts?.test ?? "") ? `node --test ${list}` : files.every((f) => f.endsWith(".py")) ? `python3 -m pytest -q ${list}` : null;
 }
 
@@ -267,6 +269,7 @@ function doProve(o) {
   if (g.rule) t = trial(top, g, files);
   else {
     // A type or a test proves itself: it must fail with the old mistake back in place.
+    console.log(`Runs ${g.command}, proposed by ${g.by ?? "an agent"}.`);
     const old = o.broken ?? stop("Say which revision still has the mistake: --broken <commit>.");
     const failed = !inCopy(top, old, (copy) => shell(g.command, copy)).ok, runs = inCopy(top, sha, (copy) => [0, 1, 2].filter(() => shell(g.command, copy).ok).length);
     t = { caughtPast: failed ? 1 : 0, totalPast: 1, passedFixed: runs ? 1 : 0, totalFixed: 1, known: [], scanned: files.length, newStopped: failed, brokeOnce: failed, cleanRuns: runs };

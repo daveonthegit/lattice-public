@@ -98,6 +98,15 @@ describe("new tests must fail without the change", () => {
 });
 
 describe("proving and fixing", () => {
+  it("never reads a file name as a command, and says what a proposed command is before it runs", () => {
+    const name = "tests/a';touch pwned;'.test.js";
+    commit({ "src/list.js": FIXED, [name]: TESTS });
+    const r = check({}, []);
+    expect(existsSync(path.join(repo, "pwned"))).toBe(false);
+    expect(r.row("clean_runs")).toMatchObject({ state: "ok" });
+    const asked = run(["prove", "g1", "--broken", "main", "--rules", rules({ guards: [{ id: "g1", title: "Adds", remedy: "Add.", by: "sam-demo/gemini", command: "grep -q 'a + b' src/list.js", known: [], exceptions: [], past: [] }] })]);
+    expect(asked).toMatchObject({ code: 0, out: expect.stringMatching(/^Runs grep -q 'a \+ b' src\/list\.js, proposed by sam-demo\/gemini\./) });
+  });
   it("shows that a safeguard finds its own past mistake", () => {
     expect(run(["prove", "g1", "--rules", rules()])).toMatchObject({ code: 0, out: expect.stringContaining("Finds 1 of 1 past mistakes.\nAccepts 1 of 1 corrected examples.\n1 old places left alone") });
     expect(run(["prove", "g1", "--rules", rules({ guards: [{ ...GUARD, rule: { ...GUARD.rule, pattern: "toISOString" } }] })]).code).toBe(1);

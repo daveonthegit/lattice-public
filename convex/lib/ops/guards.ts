@@ -325,7 +325,7 @@ export const GUARDS: Op[] = [
       return {
         ok: true, repo, checks: Object.fromEntries(BUILTINS.map((b) => [b.id, p?.levels.find((l) => l.id === b.id)?.level ?? org?.levels.find((l) => l.id === b.id)?.level ?? "observe"])),
         commands: p?.commands ?? [], bounds: p?.bounds ?? [], risk: p?.risk ?? [],
-        guards: await Promise.all(mine.map(async (g) => ({ id: g.guardId, title: g.title, level: g.level, rule: g.rule, command: g.command, remedy: g.remedy, known: (await knownOf(ctx, c, g.guardId)).filter((k) => k.repo === repo).map((k) => ({ path: k.path, print: k.print })), exceptions: exceptions.filter((e) => e.guardId === g.guardId && e.repo === repo && e.state === "agreed" && e.until > c.now).map((e) => ({ path: e.path, until: e.until })), past: corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo) && (r.bad || r.good)).map((r) => ({ path: r.path, bad: r.bad, good: r.good })) }))),
+        guards: await Promise.all(mine.map(async (g) => ({ id: g.guardId, title: g.title, level: g.level, rule: g.rule, command: g.command, by: g.proposedBy, remedy: g.remedy, known: (await knownOf(ctx, c, g.guardId)).filter((k) => k.repo === repo).map((k) => ({ path: k.path, print: k.print })), exceptions: exceptions.filter((e) => e.guardId === g.guardId && e.repo === repo && e.state === "agreed" && e.until > c.now).map((e) => ({ path: e.path, until: e.until })), past: corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo) && (r.bad || r.good)).map((r) => ({ path: r.path, bad: r.bad, good: r.good })) }))),
       };
     },
   }),
