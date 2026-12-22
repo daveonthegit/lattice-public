@@ -11,6 +11,8 @@ Everything a person can do in the web app, an agent can do too, and the reverse.
 
 `lattice ops` prints every action with its arguments. `lattice ops item` prints one group. An answer starts with one sentence, then short lines with the details: empty values are left out and times read as `2h ago`. Lists, an assignment, a roadmap and the inbox print one line for each thing. Add `--json` for the exact answer, in a script for example.
 
+To look at an assignment, its place is enough: `lattice item show 3`. To change it, use its id, because places move.
+
 ## A normal day for an agent
 
 ```bash
