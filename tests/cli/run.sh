@@ -648,6 +648,10 @@ out="$("$LATTICE" item move w7k2p 1 --fast 2>&1)"; rc=$?
 check "an unknown flag is refused" "$([ $rc = 1 ] && [[ "$out" == *"has no --fast"* ]] && echo 0 || echo 1)" "$out"
 out="$("$LATTICE" do item.fly 2>&1)"; rc=$?
 check "an unknown action is refused" "$([ $rc = 1 ] && [[ "$out" == *"no action item.fly"* ]] && echo 0 || echo 1)" "$out"
+"$LATTICE" know search nowhere >/dev/null
+check "know search looks in connected repositories when the folder has nothing" "$(jqlast '.path=="/api/read" and .body.op=="know.search" and .body.args.q=="nowhere"' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" know show reader-app:docs/a.md >/dev/null
+check "know show opens a page of a connected repository" "$(jqlast '.path=="/api/read" and .body.op=="know.read" and .body.args.page=="reader-app:docs/a.md"' && echo 0 || echo 1)" "$(last)"
 reset; touch "$MOCK/flaky"
 "$LATTICE" item move w7k2p 2 >/dev/null
 check "a retry repeats the same key" "$([ "$(reqs | jq -r 'select(.path=="/api/act")|.body.key' | wc -l | tr -d " ")" = 2 ] && [ "$(reqs | jq -r 'select(.path=="/api/act")|.body.key' | sort -u | wc -l | tr -d " ")" = 1 ] && echo 0 || echo 1)" "$(reqs)"

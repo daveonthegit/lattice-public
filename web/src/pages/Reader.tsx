@@ -34,7 +34,7 @@ function Reader({ id }: { id: string }) {
   const body = useRef<HTMLDivElement>(null), [panel, setPanel] = useState<Panel>(null), [wrong, setWrong] = useState(false);
   const text = r?.ok ? r.text.replace(/^\s*#\s+.*\n+/, "") : "", ready = !!r?.ok;
   useTitle(r?.ok ? r.page.title : undefined);
-  const { at: section, resume, dismiss, read } = useProgress(id, body, ready ? r.me : undefined, text, act);
+  const { at: section, resume, dismiss, read } = useProgress(id, body, ready ? r.me : undefined, text, act, () => ready && r.depth === depth && setDepth("technical"));
   useMarks(body, ready ? r.notes : [], text);
   const pick = useSelection(body, !!panel);
   const go = useCallback((path: string) => (r?.ok && r.page.repo ? pageUrl(`${r.page.repo}:${path}`) : null), [r]);
@@ -94,16 +94,16 @@ function SelectBar({ at, title, onPick, onDone }: { at: Picked; title: string; o
 }
 
 function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: string; onClose: () => void }) {
-  const act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [done, setDone] = useState<{ q: string; found: Parameters<typeof Answer>[0]["found"] } | null>(null), box = useRef<HTMLDivElement>(null);
+  const act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [done, setDone] = useState<Parameters<typeof Answer>[0] | null>(null), box = useRef<HTMLDivElement>(null);
   const { quote, section } = panel.at;
   useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, [done]);
-  const ask = (text: string) => run(async () => { const r = await act("know.ask", { text, page, quote: quote || undefined }, { quiet: true }); if (r.ok) setDone({ q: text, found: r.found }); });
+  const ask = (text: string) => run(async () => { const r = await act("know.ask", { text, page, quote: quote || undefined }, { quiet: true }); if (r.ok) setDone({ q: text, found: r.found, files: r.files }); });
   return (
     <div ref={box} className="spanel" role="region" aria-label={panel.kind === "ask" ? "Ask" : "New note"} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } }}>
       <div className="yhead"><h2>{panel.kind === "ask" ? "Ask" : "New note"}</h2><button className="btn ghost icon" aria-label="Close" onClick={onClose}><Icon name="close" size="sm" /></button></div>
       {quote ? <blockquote className="picked">{quote.length > 160 ? `${quote.slice(0, 157)}…` : quote}</blockquote> : null}
       {panel.kind === "note" ? <Form op="know.note" args={{ page, quote, section: section || undefined }} fields={[{ name: "text", label: "Note", kind: "text", max: 1000 }, { name: "shared", label: "Teammates can see it", kind: "check", value: "yes" }]} submit="Save note" onDone={onClose} onCancel={onClose} />
-        : done ? <><p className="qwas">{done.q}</p><Answer found={done.found} q={quote ? `${done.q} (“${quote.slice(0, 120)}”)` : done.q} /><button className="btn ghost" onClick={() => setDone(null)}>Ask something else</button></>
+        : done ? <><p className="qwas">{done.q}</p><Answer found={done.found} files={done.files} q={quote ? `${done.q} (“${quote.slice(0, 120)}”)` : done.q} /><button className="btn ghost" onClick={() => setDone(null)}>Ask something else</button></>
           : <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) void ask(q.trim()); }}><label htmlFor="aq">Your question</label><textarea id="aq" className="field" rows={2} autoFocus maxLength={400} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (q.trim()) void ask(q.trim()); } }} />
             {quote ? <div className="chips">{["Why?", "What does this mean?", "Where is this in the code?"].map((s) => <button key={s} type="button" onClick={() => void ask(s)}>{s}</button>)}</div> : null}
             <div className="btnrow"><button className="btn primary" aria-disabled={busy || !q.trim()}>Ask</button></div></form>}
@@ -120,7 +120,7 @@ function NoteRow({ n }: { n: Note }) {
 
 const heads = (el: HTMLElement | null) => [...(el?.querySelectorAll<HTMLElement>("h2[id],h3[id]") ?? [])];
 
-function useProgress(id: string, body: RefObject<HTMLDivElement>, me: Page["me"] | undefined, text: string, act: ReturnType<typeof useAct>) {
+function useProgress(id: string, body: RefObject<HTMLDivElement>, me: Page["me"] | undefined, text: string, act: ReturnType<typeof useAct>, deeper: () => void) {
   const [at, setAt] = useState<string>(), [offer, setOffer] = useState<number | null>(null), [read, setRead] = useState(false), asked = useRef(false), best = useRef(0), { hash } = useLocation();
   useLayoutEffect(() => {
     if (!me || asked.current) return;
@@ -128,7 +128,12 @@ function useProgress(id: string, body: RefObject<HTMLDivElement>, me: Page["me"]
     if (!hash && !me.finished && me.progress > 0.12 && me.progress < 0.95) setOffer(me.progress);
   }, [me, hash]);
   // A link to a section works even though the page arrives after the address.
-  useEffect(() => { if (text && hash) document.getElementById(decodeURIComponent(hash.slice(1)))?.scrollIntoView(); }, [text, hash]);
+  // When the section is only in the longer version, that version opens.
+  useEffect(() => {
+    if (!text || !hash) return;
+    const el = document.getElementById(decodeURIComponent(hash.slice(1)));
+    if (el) el.scrollIntoView(); else deeper();
+  }, [text, hash]);
   useEffect(() => {
     if (!text) return;
     let timer: number | undefined, moved = false;

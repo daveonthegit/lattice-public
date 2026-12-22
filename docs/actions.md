@@ -1,0 +1,76 @@
+# Actions
+
+Everything a person can do in the web app, an agent can do too, and the reverse. Both run the same code: one list of actions in `convex/lib/ops/`. A new action needs an entry there and nothing else. The web app, the command line, the HTTP routes and the MCP tools read the list.
+
+| You use | You call |
+| --- | --- |
+| A browser | the web app ([web-ui.md](web-ui.md)) |
+| A shell | `lattice <group> <verb> …`, such as `lattice item start w7k2p` |
+| Tools (MCP) | `lattice_item_start`, or `lattice_do` with the name of any action |
+| HTTP | `GET /api/ops`, `POST /api/read`, `POST /api/act` |
+
+`lattice ops` prints every action with its arguments. `lattice ops item` prints one group.
+
+## A normal day for an agent
+
+```bash
+lattice next                                      # take the highest assignment that can start
+lattice item plan w7k2p --paths src/reader/Page.tsx --paths src/reader/settings.ts
+lattice item report w7k2p "Text size is kept after a restart" --next "Keep the margins too"
+lattice-guard check --item w7k2p                  # before asking for a review
+lattice item done w7k2p "Text size and margins are kept" --pr https://github.com/acme/reader-app/pull/12
+```
+
+`next` and `item start` answer with everything needed to begin: the project's goal, what the assignment waits for, who is changing its files, what to read first and which safeguards apply. `item context` gives the same without starting.
+
+## Ownership does not stop work
+
+The responsible person is a contact, not a lock.
+
+- **Join** an assignment to help, **split** a part off, **offer** it, or **take it over**. None of these waits for the owner. The earlier agent gets a request to stop and push, and the new one is told what was left behind.
+- The assignment stays with its owner until an offer is accepted. Work without a report for a day goes back to being available to the next agent.
+- **Two assignments, one file:** the first keeps the file. The other is told to leave *that file* and carry on with the rest, and hears when it is free. `lattice file settle` changes who goes first.
+- **Duplicates** are pointed out while a title is typed, and when an agent adds work. `item merge` folds one into the other. `item distinct` says they are different, and nobody is told again.
+
+What still stops: an assignment that waits for another, a safeguard set to block, and a decision only a person may make.
+
+## What a person decides
+
+Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run.
+
+Nothing in Lattice merges, deploys or deletes code, whoever asks.
+
+## HTTP
+
+Send the token of [http-contract.md](http-contract.md#authentication--actor-identity), `X-Lattice-Agent` and `X-Lattice-Tenant`.
+
+```bash
+curl -sS -X POST "$URL/api/act" -H "Authorization: Bearer $TOKEN" -H "X-Lattice-Agent: codex" \
+  -H "Content-Type: application/json" \
+  -d '{"op":"item.move","args":{"id":"w7k2p","to":1,"why":"it blocks two others"},"key":"move-w7k2p-1"}'
+```
+
+- **`key`** makes a repeat safe. The same key and arguments return the first answer and change nothing. The same key with other arguments is refused (`409 key_reused`). The command line and the MCP tools add one to every write and keep it while they retry.
+- **Success** is `{"ok": true, "say": "…"}` and the action's own fields. `say` is one sentence for a person.
+- **Refusal** is `{"ok": false, "error": "…", "say": "…"}`, often with `choices` or `do`: what the caller can do instead. An action that is refused halfway changes nothing.
+- An argument that the action does not have is refused, not ignored.
+
+`GET /api/ops` describes every action with a JSON schema, so a client can be generated from it.
+
+## MCP
+
+`bin/lattice-mcp` serves the actions over stdio. It has no sign-in of its own; it runs the `lattice` command beside it. The Claude Code plugin registers it. For another client:
+
+```json
+{ "mcpServers": { "lattice": { "command": "lattice-mcp", "env": { "LATTICE_AGENT": "codex" } } } }
+```
+
+The common actions are tools. `lattice_actions` lists the rest and `lattice_do` runs them.
+
+## What happens by itself
+
+`lattice auto list`, or **What happens by itself** in the web app, shows each automatic step and what happens when it is off: agents take the next assignment, share files safely, pick up work that went silent, finish work when its pull request merges, notice missing answers, and keep knowledge up to date. A person can switch any of them off for the organization.
+
+## Who may see what
+
+Every action checks the caller's organization first. Knowledge and safeguards of a connected repository are shown only to people whose access GitHub confirmed in the last six hours. If GitHub cannot be asked, they stay hidden. Assignments of a repository are hidden only from people known to have no access to it. See [knowledge.md](knowledge.md#who-can-read-what).

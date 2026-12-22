@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "lattice": {
+      "command": "sh",
+      "args": ["-c", "command -v lattice-mcp >/dev/null 2>&1 || { echo 'lattice-mcp is not on PATH; see the Lattice README' >&2; exit 1; }; exec lattice-mcp"],
+      "env": { "LATTICE_AGENT": "claude" }
+    }
+  }
+}

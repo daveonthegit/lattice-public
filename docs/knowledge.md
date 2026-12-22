@@ -1,5 +1,40 @@
 # Knowledge
 
+Knowledge has two sources that people and agents read in one place:
+
+- **Connected repositories.** The written pages of every repository someone connects, with where each came from and whether it still holds.
+- **The organization's own folder**, described from [Configuration](#configuration-convex-environment) on.
+
+## Connected repositories
+
+`lattice know connect` adds every repository that both the GitHub App and you can open. `lattice know connect reader-app` adds one. The web app has the same under **Knowledge → Sources**. Nothing is read before someone connects it.
+
+**What is read:** READMEs, contributing and architecture notes, `docs/`, decisions, runbooks, handbooks, lessons, `CODEOWNERS`, and the commands in `package.json`. Not code, build output, or files whose name suggests a secret. A line that looks like a password, key or token is replaced before anything is stored, and the page says that a line was held back.
+
+**Kept fresh:** a push reads only the files that changed. An hourly run catches anything missed. A slow run that was overtaken cannot publish over a newer one.
+
+**How far to trust a page:**
+
+| Status | Meaning |
+| --- | --- |
+| Verified | It stands like this on the repository's default branch, or a person confirmed it |
+| Worked out | Lattice derived it, for example from `package.json` |
+| Not checked | Written by an agent or teammate; nobody has confirmed it |
+| May be out of date | The code or a source it describes changed afterwards, or someone flagged it |
+| Replaced | A newer decision or page took its place |
+
+Two pages that say different things about one fact, such as the Node version, show the conflict on both.
+
+**Articles** (`lattice know write`) explain something across repositories in three lengths and must cite their pages. When a cited page changes, the article is marked. `know check` (a person decides) confirms a page.
+
+**Questions** (`lattice know ask "…"`, or select words on a page) are answered with quotes and their pages. If no page answers, Lattice says so. An agent can then write an answer with `know answer`, which needs citations.
+
+### Who can read what
+
+GitHub decides. Lattice asks it who can open each connected repository, keeps the answer for at most six hours, and drops it when GitHub reports a change of access. With no fresh answer the page is hidden. Search, answers, article summaries, maps, counts and suggested reading use the same filter. An article needs access to **every** repository it cites.
+
+## The organization's own folder
+
 Org knowledge is Markdown in the instance repo's `knowledge/` folder (example: `acme-kb`). Git holds the text, history and review. Lattice keeps a **search index** of it in Convex (table `knowledge`, search index `search_text`), so `lattice know` answers fast without cloning anything.
 
 ## Configuration (Convex environment)
@@ -24,6 +59,8 @@ Limits: at most 2000 pages and 3 MB of Markdown in total, and 12 MB of stored ro
 A failed or superseded sync (GitHub error, a newer sync, no credentials) publishes nothing, so the index stays exactly as it was and never fails the webhook. To rebuild by hand: `npx convex run knowledge:syncInstance '{}'`.
 
 Page title: front matter `title:`, else the first `# heading`, else the file name. Kind: front matter `kind:`, else by folder (`decisions/` decision, `runbooks/` and `howtos/` howto, `projects/` project, `people.md` person, `repos.md` repo, anything else fact). `from: [ref, ...]` in front matter records the intent, landing or PR a page came from.
+
+`lattice know search` looks here first, and in connected repositories when this folder has no result. `lattice know show repo:path` opens a page of a connected repository.
 
 ## Search
 

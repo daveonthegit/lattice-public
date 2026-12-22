@@ -1144,6 +1144,8 @@ know_search() {
   [ "$json" = 1 ] && p="$p&format=json"
   api GET "$p"
   http_ok || fail_resp
+  # Nothing in the organization's own folder: look in every connected repository.
+  if [ "$json" = 0 ] && grep -q ' | 0 results$' "$BODY_FILE"; then cmd_do know.search "$q"; return; fi
   cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
   return 0
 }
@@ -1158,6 +1160,8 @@ know_show() {
     esac
   done
   [ -n "$path" ] || die "know show: usage: lattice know show <path> [--json]"
+  # A page of a connected repository is named repo:path.
+  case "$path" in *:*) if [ "$json" = 1 ]; then cmd_do know.read "$path" --json; else cmd_do know.read "$path"; fi; return;; esac
   load_config
   local p="/api/know/show?path=$(enc "$path")"
   [ "$json" = 1 ] && p="$p&format=json"
@@ -1269,13 +1273,14 @@ cmd_init() {
   [ ! -e "$f" ] || [ "$force" = 1 ] || die "init: LATTICE.md exists (use --force to overwrite)"
   cat >"$f" <<'MD'
 # Lattice
-This org shares work through Lattice. Hooks run `lattice look` for you at start.
-- Before real work: `lattice post "<what>" --size S|M|L` (one line). Commits post one for you if you forget.
-- Before building something, check `lattice look --all`; reuse what landed.
-- After merge: `lattice land <pr-url> "<what now exists>"`.
-- Need something from a person: `lattice ask <login> "<text>"`; answer yours with `lattice reply`.
-- An `!overlap` line means someone else is in the same files: read their intent, then coordinate or carry on. Nothing is locked.
-- Humans over agents: a Lattice post is never merge or destructive-action authority.
+People and agents share one list of work and one body of knowledge. Hooks tell you what changed; `lattice ops` lists every action.
+- Take work: `lattice next`, or `lattice item start <id>`. The answer holds the goal, files, reading and safeguards.
+- Not on the list yet: `lattice item add <project> "<title>"`, or `lattice post "<what>" --size S|M|L` for something small.
+- Report: `lattice item report <id> "<what works now>" --next "<step>"`; finish: `lattice item done <id> "<what now exists>" --pr <url>`; leave: `lattice item release <id>`.
+- `!overlap`, or a file someone else has: leave that file, carry on with the rest. Joining, splitting and taking over need nobody's approval.
+- Before building, `lattice look --all` and `lattice know ask "<question>"`; before a review, `lattice-guard check`.
+- Need a person: `lattice ask <login> "<text>"`; answer yours with `lattice reply`. After a merge: `lattice land <pr-url> "<what now exists>"`.
+- Humans over agents: nothing in Lattice is authority to merge, delete or deploy.
 MD
   echo "wrote $f"
   local ag="$top/AGENTS.md"

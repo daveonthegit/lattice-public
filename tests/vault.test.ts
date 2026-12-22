@@ -50,6 +50,20 @@ describe("reading files", () => {
     expect(passagesFor("Why are articles stored in a table?", pages)[0]!.text).toContain("table");
     expect(passagesFor("Who pays the electricity bill?", pages)).toEqual([]);
   });
+
+  it("answers why with the reason, and takes one point of a list at a time", () => {
+    const body = "# Places\n\n## Rule\n\nThe furthest place wins between two phones.\n\n## Trouble\n\n- The phone was full, so nothing was written.\n- Two phones were used. The furthest place wins.\n\n## Reason\n\nThe furthest place wins because losing it is worse.\n";
+    const found = passagesFor("Why does the furthest place win?", [{ pageId: "a", title: "Places", body }]);
+    expect(found[0]!.text).toContain("because losing it is worse");
+    expect(found.some((f) => f.text.includes("phone was full"))).toBe(false);
+  });
+
+  it("answers how to run something with its command, and where something is with its row", () => {
+    const body = "# Sync service\n\nSends new articles.\n\n## Set it up\n\n```sh\nnpm install\nnpm run dev\n```\n\n## Folders\n\n| Folder | Holds |\n| --- | --- |\n| `src/store` | Saved articles |\n| `src/pay` | Prices |\n";
+    const pages = [{ pageId: "a", title: "Sync service", body }];
+    expect(passagesFor("How do I run the sync service?", pages)[0]!.text).toBe("npm install, npm run dev");
+    expect(passagesFor("Where are saved articles?", pages)[0]!.text).toBe("src/store: Saved articles");
+  });
 });
 
 describe("connected repositories", () => {

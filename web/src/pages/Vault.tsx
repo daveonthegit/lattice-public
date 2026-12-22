@@ -64,11 +64,11 @@ const QUESTION = /\?$|^(how|why|what|where|when|who|which|can|does|do|is|are|sho
 interface Found { page: PageRef; section: string; title: string; text: string }
 function Results({ q }: { q: string }) {
   const late = useDeferredValue(q), r = useSteady(useRead<{ results: Array<PageRef & { snippet: string }> }>("know.search", { q: late })), act = useAct(), [busy, run] = useBusy();
-  const [answer, setAnswer] = useState<{ q: string; found: Found[] } | null>(null), [kind, setKind] = useState("");
+  const [answer, setAnswer] = useState<{ q: string; found: Found[]; files?: string[] } | null>(null), [kind, setKind] = useState("");
   const list = r?.ok ? r.results : [], kinds = useMemo(() => [...new Set(list.map((p) => p.kind))], [list]);
   return (
     <div className="results">
-      {answer?.q === q ? <Answer found={answer.found} q={q} /> : QUESTION.test(q) ? <button className="askline" aria-disabled={busy} onClick={() => void run(async () => { const a = await act("know.ask", { text: q }, { quiet: true }); if (a.ok) setAnswer({ q, found: a.found }); })}><Icon name="chat-round-line" /><span><b>Answer this from the pages</b><span className="quiet">Quoted, with the page it comes from</span></span><Icon name="alt-arrow-right" size="sm" /></button> : null}
+      {answer?.q === q ? <Answer found={answer.found} files={answer.files} q={q} /> : QUESTION.test(q) ? <button className="askline" aria-disabled={busy} onClick={() => void run(async () => { const a = await act("know.ask", { text: q }, { quiet: true }); if (a.ok) setAnswer({ q, found: a.found, files: a.files }); })}><Icon name="chat-round-line" /><span><b>Answer this from the pages</b><span className="quiet">Quoted, with the page it comes from</span></span><Icon name="alt-arrow-right" size="sm" /></button> : null}
       {!r ? <Waiting rows={4} label="Searching" /> : list.length ? <>
         <div className="reshead"><h2>{count(list.length, "page")}</h2>{kinds.length > 1 ? <div className="chips"><button aria-pressed={!kind} onClick={() => setKind("")}>All</button>{kinds.map((k) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{kindName(k)}</button>)}</div> : null}</div>
         {list.filter((p) => !kind || p.kind === kind).map((p) => <div key={p.id} className="hit"><PageRow p={p} /><p className="snip">{p.snippet.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*#|]/g, "")}</p></div>)}</> : <NoAnswer q={q} />}
@@ -77,9 +77,9 @@ function Results({ q }: { q: string }) {
 }
 
 /** Words cut from pages, never rewritten, each with a way back to where it stands. */
-export function Answer({ found, q }: { found: Found[]; q: string }) {
-  if (!found.length) return <NoAnswer q={q} />;
-  return <section className="answerbox" aria-label="Answer"><p className="quiet small">From the pages you can open</p>{found.map((f, n) => <blockquote key={n}><p>{f.text}</p><footer><Link className="lnk" to={`${pageUrl(f.page.id)}#${f.section}`}>{f.page.title}{f.title && f.title !== f.page.title ? `, “${f.title}”` : ""}</Link>{f.page.status === "stale" ? <span className="trust t-stale">May be out of date</span> : null}</footer></blockquote>)}</section>;
+export function Answer({ found, q, files = [] }: { found: Found[]; q: string; files?: string[] }) {
+  if (!found.length && !files.length) return <NoAnswer q={q} />;
+  return <section className="answerbox" aria-label="Answer">{files.length ? <><p className="quiet small">Files this page describes</p><ul className="qfiles">{files.map((f) => <li key={f} className="mono">{f}</li>)}</ul></> : null}{found.length ? <p className="quiet small">From the pages you can open</p> : null}{found.map((f, n) => <blockquote key={n}><p>{f.text}</p><footer><Link className="lnk" to={`${pageUrl(f.page.id)}#${f.section}`}>{f.page.title}{f.title && f.title !== f.page.title ? `, “${f.title}”` : ""}</Link>{f.page.status === "stale" ? <span className="trust t-stale">May be out of date</span> : null}</footer></blockquote>)}</section>;
 }
 function NoAnswer({ q }: { q: string }) {
   return <Empty title="No page you can open answers this"><p>An agent can look in the code and answer from there, or you can ask a teammate.</p><Link className="btn" to={`/asks?new=1&text=${encodeURIComponent(q)}`}>Ask a teammate</Link></Empty>;

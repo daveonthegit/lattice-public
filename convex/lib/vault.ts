@@ -297,28 +297,40 @@ export function restate(p: { status: Status; why?: string; base?: { status: Stat
 
 export interface Passage { pageId: string; section: string; title: string; text: string; score: number }
 
+const REASON = /\b(because|so that|on purpose|instead of|the reason|we chose|we decided|otherwise)\b/i;
 /** The passages that best cover a question's words. Quoted, never rephrased. */
 export function passagesFor(question: string, pages: Array<{ pageId: string; title: string; body: string }>, near?: string): Passage[] {
-  const want = words(question);
+  const want = words(question), why = /\bwhy\b/i.test(question);
   for (const w of ["what", "why", "how", "who", "doe", "can", "should", "we", "you", "me", "my", "our", "there"]) want.delete(w);
   if (!want.size) return [];
   const out: Passage[] = [];
   for (const p of pages) {
     const titleWords = words(p.title);
     for (const s of sectionsOf(p.body)) {
-      const paras = s.text.split(/\n\s*\n/).filter((x) => x.trim() && !/^\s*(```|~~~)/.test(x));
+      // Each point of a list stands by itself: run together they would answer nothing.
+      // A short command belongs to the words above it.
+      const joined = s.text.replace(/(?:^|\n\s*\n)```(?:sh|bash|shell|console)\n((?:.+\n){1,3})```/g, (_all, code: string) => ` ${code.trim().split("\n").join(", ")}`);
+      const rows = joined.replace(/^\|.*\n\|[\s:|-]+\n((?:\|.*(?:\n|$))+)/gm, (_all, body: string) => body.trim().split("\n").map((r) => `\n${r.split("|").map((x) => x.trim()).filter(Boolean).join(": ")}\n`).join("\n"));
+      const paras = rows.split(/\n\s*\n|\n(?=\s*(?:[-*+]|\d+[.)])\s)/).filter((x) => x.trim() && !/^\s*(```|~~~)/.test(x));
       for (const para of paras) {
         const text = plain(para);
         if (text.length < 20 || text.includes(HELD_LINE)) continue;
-        const own = words(`${text} ${s.title}`);
-        const hit = coverage(want, own);
+        const own = words(s.title === p.title ? text : `${text} ${s.title}`);
+        let hit = coverage(want, own);
         if (hit === 0) continue;
-        const score = hit + coverage(want, titleWords) * 0.25 + coverage(want, words(s.title)) * 0.25 + (p.pageId === near ? 0.15 : 0);
+        // “Run the sync service”: the page is about the service, this part is about running it.
+        const beyond = new Set([...want].filter((w) => !titleWords.has(w)));
+        if (beyond.size && coverage(beyond, own) > 0) hit = Math.max(hit, coverage(want, new Set([...own, ...titleWords])));
+        const score = hit + coverage(want, titleWords) * 0.25 + coverage(want, words(s.title)) * 0.25 + (p.pageId === near ? 0.15 : 0) + (why && REASON.test(text) ? 0.4 : 0);
         if (hit >= 0.4 || (p.pageId === near && hit >= 0.25)) out.push({ pageId: p.pageId, section: s.id, title: s.title || p.title, text: sanitizeOneLine(text, 420), score });
       }
     }
   }
-  const best = new Map<string, Passage>();
-  for (const x of out.sort((a, b) => b.score - a.score)) { const k = `${x.pageId}#${x.section}`; if (!best.has(k)) best.set(k, x); }
-  return [...best.values()].slice(0, 4);
+  const seen = new Set<string>(), best: Passage[] = [];
+  for (const x of out.sort((a, b) => b.score - a.score)) {
+    const keys = [`${x.pageId}#${x.section}`, x.text];
+    if (!keys.some((k) => seen.has(k))) best.push(x);
+    for (const k of keys) seen.add(k);
+  }
+  return best.slice(0, 4);
 }

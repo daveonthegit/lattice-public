@@ -107,6 +107,9 @@ export async function searchPages(ctx: QueryCtx, c: Caller, q: string, kind?: st
   }).sort((a, b) => b.score - a.score).slice(0, limit);
 }
 
+/** An article is kept in two lengths, read apart so that a quote keeps its own heading. */
+const lengths = (page: Page, t: { body: string; detail?: string } | null) => (t ? [t.detail, t.body] : []).flatMap((body) => (body ? [{ pageId: page.pageId, title: page.title, body }] : []));
+
 async function changesFor(ctx: QueryCtx, c: Caller, since: number, pages: Page[]) {
   const reads = await readsOf(ctx, c);
   return pages.filter((p) => p.changedAt > since || (p.checkedAt ?? 0) > since).sort((a, b) => Math.max(b.changedAt, b.checkedAt ?? 0) - Math.max(a.changedAt, a.checkedAt ?? 0)).slice(0, 30)
@@ -189,15 +192,17 @@ export const KNOW: Op[] = [
       // A question like "why?" only means something with the words it points at.
       const asked = a.quote && words(a.text).size < 4 ? `${a.text} ${a.quote}` : a.text;
       const hits = await searchPages(ctx, c, asked, undefined, 14);
-      const bodies = hits.filter((h) => h.page.status !== "superseded").map((h) => ({ pageId: h.page.pageId, title: h.page.title, body: h.text.body }));
-      if (near && !bodies.some((b) => b.pageId === near.pageId)) bodies.push({ pageId: near.pageId, title: near.title, body: (await textOf(ctx, c.tenant, near.pageId))?.body ?? "" });
+      const bodies = hits.filter((h) => h.page.status !== "superseded").flatMap((h) => lengths(h.page, h.text));
+      if (near && !bodies.some((b) => b.pageId === near.pageId)) bodies.push(...lengths(near, await textOf(ctx, c.tenant, near.pageId)));
       const found = passagesFor(asked, bodies, near?.pageId).filter((x) => !a.quote || !a.quote.includes(x.text)).slice(0, 3);
-      const questionId = newId("q", 6);
-      await ctx.db.insert("vault_questions", { tenant: c.tenant, questionId, login: c.login, pageId: near?.pageId, quote: a.quote, text: sanitizeOneLine(a.text, 400), found: found.map((f) => ({ pageId: f.pageId, section: f.section, text: f.text })), answerCites: [], at: c.now });
       const byId = new Map(hits.map((h) => [h.page.pageId, h.page]));
       if (near) byId.set(near.pageId, near);
-      return { ok: true, id: questionId, found: found.map((f) => ({ page: pageRef(byId.get(f.pageId)!), section: f.section, title: f.title, text: f.text })),
-        say: found.length ? `Found in ${[...new Set(found.map((f) => byId.get(f.pageId)!.title))].join(" and ")}.` : "No page you can open answers this. An agent can answer it, or ask a teammate." };
+      // “Where is this?” is answered with files, when the page names any.
+      const files = /\b(where|which files?|code)\b/i.test(a.text) ? [...new Set([near, byId.get(found[0]?.pageId ?? "")].flatMap((p) => p?.codePaths.map((x) => x.path) ?? []))].slice(0, 6) : [];
+      const questionId = newId("q", 6);
+      await ctx.db.insert("vault_questions", { tenant: c.tenant, questionId, login: c.login, pageId: near?.pageId, quote: a.quote, text: sanitizeOneLine(a.text, 400), found: found.map((f) => ({ pageId: f.pageId, section: f.section, text: f.text })), answerCites: [], at: c.now });
+      return { ok: true, id: questionId, files, found: found.map((f) => ({ page: pageRef(byId.get(f.pageId)!), section: f.section, title: f.title, text: f.text })),
+        say: files.length ? `In ${files.join(", ")}.` : found.length ? `Found in ${[...new Set(found.map((f) => byId.get(f.pageId)!.title))].join(" and ")}.` : "No page you can open answers this. An agent can answer it, or ask a teammate." };
     },
   }),
   read({

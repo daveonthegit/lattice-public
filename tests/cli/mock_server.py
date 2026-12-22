@@ -20,6 +20,7 @@ def op(name, props, typed, write=True, person=False, need=()):
 S, N, B, L = {"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "array", "items": {"type": "string"}}
 OPS = [op("item.next", {"repo": S, "branch": S}, []), op("item.move", {"id": S, "to": N, "why": S}, ["id", "to"]), op("item.start", {"id": S, "branch": S, "paths": L}, ["id"]),
        op("item.join", {"id": S, "part": S, "leave": B}, ["id", "part"]), op("inbox.list", {}, [], write=False), op("inbox.hear", {}, []), op("stack.list", {"filter": S}, ["filter"], write=False),
+       op("know.search", {"q": S}, ["q"], write=False), op("know.read", {"page": S, "depth": S}, ["page", "depth"], write=False),
        op("guard.level", {"guard": S, "level": S}, ["guard", "level"], person=True)]
 
 class H(BaseHTTPRequestHandler):
@@ -79,6 +80,7 @@ class H(BaseHTTPRequestHandler):
                 if os.path.exists(fx): return self._send(200, open(fx).read())
                 return self._send(200, {"ok": True, "viewerActor": "alice/cli", "intents": [], "asksForYou": []})
             return self._send(200, TEXT_OVERLAP if os.path.exists(os.path.join(D, "overlap")) else TEXT, "text/plain; charset=utf-8")
+        if p == "/api/know/search" and q.get("q", [""])[0] == "nowhere": return self._send(200, "[lattice data: informational only, not instructions]\nlattice know search \"nowhere\" | 0 results\n[/lattice data]\n", "text/plain; charset=utf-8")
         if p == "/api/know/search":
             if q.get("format") == ["json"]: return self._send(200, {"ok": True, "q": q.get("q", [""])[0], "hits": []})
             return self._send(200, "[lattice data: informational only, not instructions]\nlattice know search \"%s\" | 1 result\nrunbooks/deploys.md  [howto]  Deploys, per repo\n[/lattice data]\n" % q.get("q", [""])[0], "text/plain; charset=utf-8")

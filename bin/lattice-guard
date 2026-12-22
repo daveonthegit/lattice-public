@@ -226,7 +226,8 @@ function say(r) {
   // A rule that only counts must not nag: its hits go to the record, not the screen.
   const shown = r.rows.filter((x) => x.level !== "observe" || x.state === "failed" && x.level !== "observe" || ["break_once", "clean_runs", "tests_kept", "commands"].includes(x.id));
   console.log(`${r.sha.slice(0, 7)} compared with ${r.base.slice(0, 7)} · ${r.risk} risk`);
-  for (const x of shown) console.log(`${x.level === "block" && x.state === "failed" ? "BLOCKED" : mark[x.state]} ${x.text}`);
+  // Two checks about new tests say the same thing when there are none.
+  for (const x of shown.filter((x, n) => shown.findIndex((y) => y.text === x.text) === n)) console.log(`${x.level === "block" && x.state === "failed" ? "BLOCKED" : mark[x.state]} ${x.text}`);
   const counted = r.rows.filter((x) => x.level === "observe" && x.state === "failed" && !shown.includes(x)).length;
   if (counted) console.log(`${counted} more counted for the record only. Nobody is asked to act on them yet.`);
   if (r.dirty) console.log("Files not committed yet were left out: a check is about one exact revision.");

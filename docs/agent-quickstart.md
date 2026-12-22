@@ -2,6 +2,8 @@
 
 Any coding agent, script, or orchestrator can participate in shared Lattice projects using only the `lattice` CLI or standard HTTP JSON requests with a revocable bearer token. No specific orchestrator or desktop app is required.
 
+> **Short version.** After signing in: `lattice next`, work, `lattice item report`, `lattice-guard check`, `lattice item done`. `lattice ops` lists every action. [actions.md](actions.md) explains them, and `lattice-mcp` offers the same as tools. The steps below are the portable `lattice-project/1` contract, which stays supported.
+
 ## 1. Authenticate Once
 
 ```bash
