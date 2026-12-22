@@ -32,18 +32,25 @@ export function brief(say: string, max = innerWidth <= 760 ? 70 : 110): string {
   return out.trim();
 }
 
+/** Undo goes away when it was pressed. The keyboard goes back to where the action began, also when that row moves. */
+function giveBack(to: HTMLElement | null) {
+  const back = () => { if (to?.isConnected && (document.activeElement ?? document.body) === document.body) to.focus({ preventScroll: true }); };
+  back(); setTimeout(back, 120); setTimeout(back, 500);
+}
+
 /** Runs an action and says what happened. A refusal comes back as a reply, never as an exception. */
 export function useAct() {
   const { session, toast } = useApp(), named = useNamed();
   const send = useMutation(api.ops.act);
   return useCallback(async (op: string, args: Args = {}, how: { quiet?: boolean; undo?: { op: string; args: Args } } = {}): Promise<Reply> => {
     let r: Reply;
+    const from = document.activeElement as HTMLElement | null;
     try { r = (await send({ session, op, args: clean(args), key: newKey() })) as Reply; } catch (e) {
       r = e instanceof ConvexError ? ((typeof e.data === "string" ? JSON.parse(e.data) : e.data) as Reply) : { ok: false, error: "offline", say: "Lattice did not answer. Look again before you retry." };
     }
     if (!r.ok) toast(named(r.say ?? "That did not work."));
     const undo = how.undo ?? (r.undo as { op: string; args: Args } | undefined);
-    if (r.ok && !how.quiet && r.say) toast(brief(named(r.say)), undo && { label: "Undo", run: () => void send({ session, ...undo!, key: newKey() }).then((x) => toast(brief(named((x as Reply).say ?? "Undone"))), () => toast("Could not undo that.")) });
+    if (r.ok && !how.quiet && r.say) toast(brief(named(r.say)), undo && { label: "Undo", run: () => void send({ session, ...undo!, key: newKey() }).then((x) => { toast(brief(named((x as Reply).say ?? "Undone"))); giveBack(from); }, () => toast("Could not undo that.")) });
     return r;
   }, [send, session, toast, named]);
 }

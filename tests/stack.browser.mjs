@@ -125,6 +125,9 @@ try {
     const before = await titles(read); await grip.focus(); await page.keyboard.press("ArrowUp");
     await until(async () => (await titles(read))[2] === before[3], "one place up");
     await until(async () => (await page.evaluate(() => document.activeElement.getAttribute("aria-label"))).startsWith(before[3]), "focus on the moved row");
+    const title = await page.locator(".srow .what").nth(2).textContent(); await button(page, "Undo").click();
+    await until(async () => (await titles(read)).join() === before.join(), "the old order"); await page.waitForTimeout(700);
+    assert.equal(await page.evaluate(() => document.activeElement?.closest(".srow")?.querySelector(".what")?.textContent), title, "undo gives the focus back to the row");
   });
   await check("opening and closing an assignment leaves the list where it was", "desktop", "/", async ({ page }) => {
     const row = page.locator(".srow .sbody").nth(9); await row.waitFor(); await page.evaluate(() => scrollTo(0, 400));
@@ -216,6 +219,12 @@ try {
     await check("a missing page has a heading and the right way back", size, "/safeguards/nope", async ({ page }) => {
       await page.getByRole("heading", { level: 1, name: "This safeguard cannot be shown" }).waitFor(); await page.getByRole("link", { name: "Back to Safeguards" }).click(); await page.waitForURL("**/safeguards");
     });
+    await check("a project does not count unproved work as finished without saying so", size, "/projects", async ({ page }) => {
+      await page.locator(".pcard", { hasText: "Offline" }).getByText("both awaiting proof").waitFor();
+    });
+    await check("the first assignment says what already works", size, "/", async ({ page }) => {
+      await page.locator(".srow .did").first().waitFor(); assert.equal(await page.locator(".srow .did").nth(1).isVisible(), size === "desktop");
+    });
     await check("a milestone that was only said to be reached does not look proved", size, "/projects/offline-reader", async ({ page }) => {
       const first = page.locator(".stone").first(); await first.getByText("Reported reached, awaiting proof").waitFor();
       assert.deepEqual(await first.locator(".pbar i").evaluateAll((all) => all.map((i) => i.style.width)), ["0%", "100%"]);
@@ -269,10 +278,10 @@ try {
     });
     await check("a person decides what an agent asked, with its reason in view", size, "/", async ({ page, read }) => {
       const you = page.locator(size === "phone" ? ".phone-you" : ".panelside"), card = you.locator(".cwrap", { hasText: "start counting" }); await card.waitFor();
-      if (!(await card.getByRole("button", { name: "Agree", exact: true }).isVisible())) await card.locator(".cover").click();
+      if (!(await card.getByRole("button", { name: "Start counting", exact: true }).isVisible())) await card.locator(".cover").click();
       await card.getByText("The sync client is easy to find by name").waitFor();
       const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
-      assert.equal(await level(), "proposed"); await card.getByRole("button", { name: "Agree", exact: true }).click();
+      assert.equal(await level(), "proposed"); await card.getByRole("button", { name: "Start counting", exact: true }).click();
       await until(async () => (await level()) === "observe", "the safeguard counts");
     });
 

@@ -30,12 +30,15 @@ async function findAsk(ctx: { db: QueryCtx["db"] }, c: Caller, id: string) {
   return a && a.tenant === c.tenant ? a : null;
 }
 
+/** Agreeing says what it does, in the same words as the safeguard's own page. */
+const LEVEL_WORD: Record<string, string> = { observe: "Start counting", advise: "Let it advise", fix: "Let it fix", block: "Let it block", retired: "Switch it off" };
+
 /** What a request says, and whether this person may even know about it. */
 async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">) {
   const args = JSON.parse(a.argsJson) as Record<string, any>;
   if (typeof args.page === "string" && !(await openPage(ctx, c, args.page))) return null;
   if (typeof args.repo === "string" && args.repo && (await shutRepos(ctx, c)).has(args.repo)) return null;
-  return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note };
+  return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || "Agree" };
 }
 
 export async function needsYou(ctx: QueryCtx, c: Caller) {

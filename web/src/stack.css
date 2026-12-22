@@ -443,6 +443,8 @@ button.picked { border: 0; background: none; padding: 4px 0; text-align: left; f
 @media (max-width: 760px) {
   .lhead h1 { font-size: 26px; } .sbody .did { display: none; } .sbody { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
   .sbody .what, .sbody .next, .sbody .notes { flex: 1 1 100%; } .sbody .c3 { display: flex; order: 1; gap: 12px; } .sbody .where { order: 1; } .sbody .where .mono { display: none; } .unowned .next.k-free { display: none; } .unowned .sbody .c3 .ag { display: none; }
+  /* The top of the list also says what already works. */
+  .srow:first-child:not(.unowned) .sbody .did { display: flex; flex: 1 1 100%; } .srow:first-child .sbody .did .cut { -webkit-line-clamp: 1; }
 }
 .palette-scroll { padding-bottom: 28px; -webkit-mask: linear-gradient(#000 calc(100% - 28px), transparent); mask: linear-gradient(#000 calc(100% - 28px), transparent); }
 @media (max-width: 980px) { .spanel { box-shadow: 0 -12px 40px rgba(0,0,0,.55), 0 0 0 100vmax rgba(8,8,10,.6); } }

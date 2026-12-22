@@ -14,7 +14,7 @@ interface Inbox {
   asks: Array<{ id: string; from: string; to: string; text: string; reply?: string; state: string; can: string; at: number; about: About }>;
   requests: Array<{ id: string; kind: string; text: string; about: About; from: string; late: boolean; at: number }>;
   offers: Array<{ id: string; title: string; note?: string; from: string; at: number }>;
-  approvals: Array<{ id: string; text: string; why?: string; link?: string; byActor: string; mine: boolean; at: number }>;
+  approvals: Array<{ id: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number }>;
   exceptions: Array<{ id: string; guard: string; title: string; repo: string; path: string; why: string; by: string; until: number }>;
   notices: Array<{ id: string; kind: string; text: string; itemId?: string; link?: string; at: number; read: boolean; by: string }>;
 }
@@ -95,7 +95,7 @@ const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => (
 );
 export const Decide = ({ a, now }: { a: Inbox["approvals"][number]; now: number }) => (
   <article className="ycard"><Head by={a.byActor} verb="asks you to decide" at={a.at} now={now} /><p className="ctext">{a.text}</p>{a.why ? <p className="cwhy">{a.why}</p> : null}
-    <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">Agree</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div></article>
+    <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">{a.yes}</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div></article>
 );
 const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {
   const who = useWho();

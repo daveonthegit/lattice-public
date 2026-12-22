@@ -72,6 +72,7 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
   // Where a row was dropped, shown at once and kept until the server agrees.
   const [order, setOrder] = useState<string[] | null>(null), [moved, setMoved] = useState<string | null>(null), listed = !!openId && stack.items.some((i) => i.id === openId);
   useEffect(() => { if (!moved) return; const t = setTimeout(() => setMoved(null), 1600); return () => clearTimeout(t); }, [moved]);
+  useEffect(() => setMoved(null), [openId]);
   // The open assignment is in sight in the list as well, also right after it was added.
   useEffect(() => { if (listed) document.getElementById(`i-${openId}`)?.scrollIntoView({ block: "nearest" }); }, [listed, openId]);
   const items = useMemo(() => {
