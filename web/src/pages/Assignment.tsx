@@ -34,7 +34,7 @@ export function Assignment({ id, onClose, total, items }: { id: string; onClose:
   const ready = !!data;
   useEffect(() => { if (ready) head.current?.focus({ preventScroll: true }); }, [ready]);
   if (!data) return <div className="detail"><Waiting rows={6} label="Loading the assignment" /></div>;
-  if (!data.ok) return <div className="detail"><Empty title="This assignment cannot be shown"><p>{data.say}</p><button className="btn" onClick={onClose}>Back to the list</button></Empty></div>;
+  if (!data.ok) return <div className="detail"><div className="blank"><Title>This assignment cannot be shown</Title><p>{data.say}</p><button className="btn" onClick={onClose}>Back to the list</button></div></div>;
   const i = data.item;
   return (
     <article className="detail">
@@ -100,7 +100,7 @@ function Closed({ i, now, onReopen }: { i: ItemView; now: number; onReopen: () =
 
 /** Cards for the few situations where the plan changed. Each says what happens if nobody acts. */
 function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
-  const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, mine = i.owner === viewer;
+  const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, mine = i.owner === viewer, changed = d.files.filter((f) => f.editedAt && f.state === "holding");
   if (i.state === "done" || i.state === "dropped") return null;
   // The card about the earlier agent already says this one.
   const stop = i.earlier ? d.requests.find((r) => r.kind === "stop" && r.state === "open") : undefined;
@@ -109,7 +109,7 @@ function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
       {i.offer ? <div className="note-card"><p className="nt"><Icon name="users-group-rounded" />{who(i.offer.by, "You")} offered this to {who(i.offer.to, "you")}</p>{i.offer.note ? <p>{i.offer.note}</p> : null}<p className="quiet">It stays with {who(i.owner, "you")} until then. After a day without an answer the offer ends.</p><div className="btnrow">{i.offer.to === viewer ? <><Do op="item.accept" args={{ id: i.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: i.id, pass: true }}>Pass</Do></> : <Do op="item.unoffer" args={{ id: i.id }}>Take the offer back</Do>}</div></div> : null}
       {i.note ? <div className="note-card"><p className="nt"><Icon name="document-text" />Note from {who(i.note.by, "you")}</p><p>{i.note.text}</p></div> : null}
       {i.presence === "silent" ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take it over</button>}</div></div> : null}
-      {i.earlier ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed. Its files are left alone until then.</p>{stop?.late && !mine ? <div className="btnrow"><Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do></div> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : mine ? <div className="btnrow">{stop?.late ? <Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do> : null}<Do op="item.return" args={{ id: i.id }}>Give it back</Do></div> : null}</div> : null}
+      {i.earlier ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed.{mine ? changed.length ? <> You can start now. Only leave <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> until it has stopped, so that no change is lost.</> : " You can start now: it has not changed a file yet." : " The files it changed are left alone until then."}</p>{stop?.late && !mine ? <div className="btnrow"><Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do></div> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : mine ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{stop?.late ? <Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do> : null}<Do op="item.return" args={{ id: i.id }}>Give it back</Do></div> : null}</div> : null}
       {mine && i.presence === "none" ? <><PickUp d={d} /><StartAgent i={i} /></> : null}
       {i.shared.map((s) => <SharedCard key={s.path} s={s} i={i} />)}
       {i.closeTo.length ? <CloseCard i={i} /> : null}

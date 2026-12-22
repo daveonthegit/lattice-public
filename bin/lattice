@@ -1395,7 +1395,7 @@ readable() { # $1=file
       | if type=="object" then "\($k|text):", (lines|"  "+.)
         elif type=="array" then "\($k|text):", (.[] | select(bare|not) | if type=="object" then ([lines] | to_entries[] | (if .key==0 then "- " else "  " end)+.value) else "- "+text end)
         else "\($k|text): \(value($k))" end;
-    del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end' "$1"
+    if (.brief|type)=="array" then (.brief[]|text) else del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end end' "$1"
 }
 
 cmd_do() {
@@ -1426,6 +1426,8 @@ cmd_do() {
     [ -n "$key" ] || key="cli-$(date +%s)-$$-$RANDOM$RANDOM"
   fi
   local body; body="$(jq -cn --arg op "$op" --argjson a "$args" --arg k "$key" '{op:$op,args:$a} + (if $k=="" then {} else {key:$k} end)')"
+  # A person or an agent at a prompt gets one line for each thing; --json gets the record.
+  if [ "$writes" != true ] && [ "$json" = 0 ]; then body="$(jq -c '.brief=true' <<<"$body")"; fi
   mktmp
   while :; do
     ( api POST "$path" "$body"; printf '%s' "$HTTP_CODE" >"$TMP/code"; trap - EXIT ) >/dev/null 2>&1
@@ -1447,6 +1449,7 @@ cmd_do() {
   jq -r '.say // empty' "$BODY_FILE"
   local rest; rest="$(readable "$BODY_FILE")"
   [ -z "$rest" ] || printf '%s\n%s\n%s\n' "$FENCE_OPEN" "$rest" "$FENCE_CLOSE"
+  if jq -e '.brief|type=="array"' "$BODY_FILE" >/dev/null 2>&1; then echo "Add --json for the full record."; fi
 }
 cmd_group() { # $1=group $2=verb ...
   local g="$1" v="${2:-}"
@@ -1645,5 +1648,10 @@ case "$cmd" in
   next) detect_repo; case " $* " in *" --repo "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
   inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
   stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
-  *) usage >&2; exit 2;;
+  *)
+    # Say what was wrong and the nearest command, not the whole manual.
+    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait ops do next inbox stack request file guard change milestone start auto branch overlap approval people repo log |
+      awk -v w="$cmd" 'function min(a,b){return a<b?a:b} {n=length(w);m=length($0);for(j=0;j<=m;j++)d[0,j]=j;for(i=1;i<=n;i++){d[i,0]=i;for(j=1;j<=m;j++)d[i,j]=min(min(d[i-1,j]+1,d[i,j-1]+1),d[i-1,j-1]+(substr(w,i,1)!=substr($0,j,1)))} if(best==""||d[n,m]<low){low=d[n,m];best=$0}} END{if(low<=2&&low<length(w))print best}')"
+    printf 'lattice: there is no command %s.%s\n  every command: lattice help\n  every action:  lattice ops\n' "$(printf '%q' "$cmd")" "${near:+ Did you mean: lattice $near?}" >&2
+    exit 2;;
 esac

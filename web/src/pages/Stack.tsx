@@ -119,8 +119,8 @@ function Row({ i, now, open, viewer, place, total, onGrab, onMove }: { i: ItemVi
           <Notes i={i} now={now} />
         </span>
         <span className="c2">
-          <span className="did">{i.progress ? <><span className="cut">{i.progress.text}</span></> : <span className="quiet">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
           <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you ? <span className="youtag">You</span> : null}</span>
+          <span className="did">{i.progress ? <><span className="cut">{i.progress.text}</span></> : <span className="quiet">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
         </span>
         <span className="c3">
           <span className="owner"><Face login={i.owner} /><span>{i.owner ? who(i.owner) : "Free"}</span></span>

@@ -50,6 +50,9 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
   ]);
   const see = new Map(items.filter((i) => !i.repo || !shut.has(i.repo)).map((i) => [i.itemId, i]));
   const about = (id?: string) => { const i = id ? see.get(id) : undefined; return i && { id: i.itemId, title: i.title }; };
+  // News that asked for a decision is over once that decision was made.
+  const begun = new Set((await ctx.db.query("guards").withIndex("by_guardId", (q) => q.eq("tenant", c.tenant)).collect()).filter((g) => g.level !== "proposed").map((g) => `/safeguards/${g.guardId}`));
+  const over = (n: Doc<"notices">) => n.kind === "guard" && n.needsYou && !!n.link && begun.has(n.link);
   const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a)))).filter((a) => a !== null);
   return {
     exceptions: await exceptionsFor(ctx, c),
@@ -58,7 +61,7 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
       .map((r) => ({ id: r.requestId, kind: r.kind, text: r.text, path: r.path, about: about(r.itemId), from: r.fromLogin, late: r.lateAt !== undefined, at: r.createdAt })),
     offers: [...see.values()].filter((i) => i.offer?.to === c.login && !isClosedState(i.state)).map((i) => ({ id: i.itemId, title: i.title, note: i.offer!.note, from: i.offer!.by, at: i.offer!.at })),
     approvals,
-    notices: notices.filter((n) => !n.itemId || see.has(n.itemId)).map((n) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined, by: n.actor })),
+    notices: notices.filter((n) => (!n.itemId || see.has(n.itemId)) && !over(n)).map((n) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined, by: n.actor })),
   };
 }
 

@@ -29,11 +29,11 @@ export function Progress({ t, label = true }: { t: Tally; label?: boolean }) {
 export function ProjectsRoad() {
   const r = useSteady<any>(useRead("project.list", { all: true })), [adding, setAdding] = useState(false), who = useWho();
   useTitle("Projects");
-  if (!r) return <main className="wide"><Waiting /></main>;
+  if (!r) return <main className="wide even"><Waiting /></main>;
   type P = { id: string; name: string; goal?: string; status: string; target?: string; progress: Tally; milestone?: { id: string; title: string }; milestones: number; reached: number; blockers: number; people: string[]; next?: { id: string; title: string; text: string } };
   const all = (r.ok ? r.projects : []) as P[], open = all.filter((p) => p.status === "active" || p.status === "paused"), old = all.filter((p) => !open.includes(p));
   return (
-    <main className="wide">
+    <main className="wide even">
       <div className="phead row-h"><div><h1>Projects</h1><p>What the team wants to be true, and how far it is.</p></div>{adding ? null : <button className="btn" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New project</button>}</div>
       {adding ? <div className="modeform"><h3>New project</h3><Form op="project.add" fields={[{ name: "name", label: "Name", max: 120 }, { name: "goal", label: "What is true when it is finished", kind: "text", max: 400 }, { name: "repos", label: "Repositories, one on each line", kind: "lines", optional: true }, { name: "target", label: "Target date", kind: "date", optional: true }]} map={(v) => ({ ...v, id: projectId(String(v.name)) })} submit="Start the project" onDone={() => setAdding(false)} onCancel={() => setAdding(false)} /></div> : null}
       {!open.length && !adding ? <Empty title="No projects yet"><p>A project gives assignments a goal and an order.</p></Empty> : null}
@@ -65,7 +65,7 @@ export function RoadmapPage() {
       <header className="roadhead">
         <div><h1>{p.name}</h1>{p.goal ? <p className="goal">{p.goal}</p> : <p className="goal quiet">No goal yet. Say what is true when this is finished.</p>}
           <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <a href="#finished" title="Marked done, with no merged pull request yet">{unproved(r.progress)}</a> : null}{r.blockers.length ? <a className="warnish" href="#held-up">{r.blockers.length} held up</a> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
-        <div className="btnrow"><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
+        <div className="btnrow quietrow"><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
       </header>
       {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
       {p.outcomes.length || p.notGoals.length ? <Fold title="What people can then do" side={p.outcomes.length || undefined}><div className="outcomes"><ul>{p.outcomes.map((o) => <li key={o}>{o}</li>)}</ul>{p.notGoals.length ? <p className="quiet">Not part of this: {p.notGoals.map((x) => x[0]!.toLowerCase() + x.slice(1)).join("; ")}.</p> : null}</div></Fold> : null}

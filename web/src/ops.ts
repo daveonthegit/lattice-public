@@ -25,7 +25,7 @@ const newKey = () => (typeof globalThis.crypto?.randomUUID === "function" ? cryp
 const clean = (a: Args) => Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined && v !== ""));
 
 /** The first sentences that fit on a line or two. The page itself shows the rest. */
-export function brief(say: string, max = 110): string {
+export function brief(say: string, max = innerWidth <= 760 ? 70 : 110): string {
   const parts = say.match(/[^.!?]*(?:“[^”]*”[^.!?“]*)*[.!?]+\s*|.+$/g) ?? [say];
   let out = parts[0]!;
   for (const p of parts.slice(1)) { if ((out + p).trim().length > max) break; out += p; }

@@ -9,7 +9,7 @@ Everything a person can do in the web app, an agent can do too, and the reverse.
 | Tools (MCP) | `lattice_item_start`, or `lattice_do` with the name of any action |
 | HTTP | `GET /api/ops`, `POST /api/read`, `POST /api/act` |
 
-`lattice ops` prints every action with its arguments. `lattice ops item` prints one group. An answer starts with one sentence, then short lines with the details: empty values are left out and times read as `2h ago`. Add `--json` for the exact answer, in a script for example.
+`lattice ops` prints every action with its arguments. `lattice ops item` prints one group. An answer starts with one sentence, then short lines with the details: empty values are left out and times read as `2h ago`. Lists, an assignment, a roadmap and the inbox print one line for each thing. Add `--json` for the exact answer, in a script for example.
 
 ## A normal day for an agent
 

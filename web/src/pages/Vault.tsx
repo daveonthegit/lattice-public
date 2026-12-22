@@ -124,7 +124,7 @@ export function VaultChanges() {
   const quiet = days === undefined && none(asked), week = useRead<Changes>("know.changes", { days: 7 }, quiet), r = quiet && week && !none(week) ? week : asked;
   useTitle("Changes");
   return (
-    <main className="wide vault"><VaultNav />
+    <main className="wide even vault"><VaultNav />
       <div className="phead row-h"><div><h1>What changed</h1><p>{!r?.ok ? " " : r === week && quiet ? "Nothing new since your last visit. This is the last week." : `Since ${day(r.since)}. Finished work first, then the pages behind it.`}</p></div><div className="filters" role="group" aria-label="How far back">{([[undefined, "Last visit"], [7, "7 days"], [30, "30 days"]] as const).map(([d, name]) => <button key={name} aria-pressed={days === d} onClick={() => setDays(d)}>{name}</button>)}</div></div>
       {!r ? <Waiting /> : !r.ok ? null : !r.pages.length && !r.work.length ? <Empty title="You are up to date"><p>Nothing new {days ? `in ${days} days` : "since your last visit"}.</p>{days === 30 ? null : <button className="btn" onClick={() => setDays(30)}>Show the last 30 days</button>}</Empty> : <div className="briefing">
         {r.work.length ? <section className="vsec"><h2>Finished</h2><ul className="held">{r.work.map((w) => <li key={w.id}><Link to={`/a/${w.id}`}><b>{w.summary ?? w.title}</b><span>{who(w.by)} · {ago(w.at, Date.now())} · {w.proof === "merged" ? "merged" : "no proof yet"}</span></Link></li>)}</ul></section> : null}
@@ -138,7 +138,7 @@ export function VaultYours() {
   useTitle("Your reading");
   const pages = r?.ok ? r.pages : [], kept = pages.filter((p) => p.bookmarked), read = pages.filter((p) => p.finished || p.progress > 0), questions = qs?.ok ? qs.questions : [];
   return (
-    <main className="wide vault"><VaultNav /><div className="phead"><h1>Your reading</h1><p>Only you see this.</p></div>
+    <main className="wide even vault"><VaultNav /><div className="phead"><h1>Your reading</h1><p>Only you see this.</p></div>
       {!r ? <Waiting /> : <div className="vcols even"><div>
         <section className="vsec"><h2>Kept for later</h2>{kept.length ? kept.map((p) => <PageRow key={p.id} p={p} done={p.finished} />) : <p className="calm">Press Keep on a page to find it here.</p>}</section>
         <section className="vsec"><h2>Read before</h2>{read.length ? read.map((p) => <PageRow key={p.id} p={p} done={p.finished} because={p.finished ? ago(p.at, Date.now()) : `${Math.round(p.progress * 100)}% · ${ago(p.at, Date.now())}`} />) : <p className="calm">Nothing yet.</p>}</section></div>
@@ -153,7 +153,7 @@ export function VaultSources() {
   useTitle("Sources");
   const rows = (r?.ok ? r.sources : []).filter((s) => s.state !== "disconnected");
   return (
-    <main className="wide vault"><VaultNav />
+    <main className="wide even vault"><VaultNav />
       <div className="phead row-h"><div><h1>Where this knowledge comes from</h1><p>Documents, decisions, owners and commands in your repositories. Read again whenever they change.</p></div><div className="btnrow">{r && !rows.length && mode !== "add" ? <button className="btn primary" onClick={() => setMode("add")}>Connect a repository</button> : mode === "add" ? null : <button className="btn" onClick={() => setMode("add")}>Connect another</button>}<Do op="know.connect">Connect every repository</Do></div></div>
       {mode === "add" ? <div className="modeform"><h3>Connect a repository</h3><Form op="know.connect" fields={[{ name: "repo", label: "Repository" }, { name: "dir", label: "Read only this folder", optional: true, hint: "For a repository that holds only notes." }]} submit="Connect it" onDone={() => setMode(null)} onCancel={() => setMode(null)} /></div> : null}
       <div className="note-card slim"><p className="nt"><Icon name="lock-keyhole-minimalistic" />GitHub decides who sees what</p><p>A page is shown only to people GitHub lets open its repository, checked every few hours. Files that usually hold secrets are never read, and lines that look like one are held back.</p></div>

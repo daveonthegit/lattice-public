@@ -42,6 +42,13 @@ describe("a person's second thoughts", () => {
     const back = await level(); expect(back.level).toBe("proposed"); expect(back.startedAt).toBeUndefined();
   });
 
+  it("stops telling that a safeguard waits to be started once it was", async () => {
+    const h = await setup(), id = await proposed(h), waits = async () => (await h.alex.read("inbox.list")).notices.filter((n: any) => /until you start it/.test(n.text)).length;
+    expect(await waits()).toBe(1);
+    await h.alexAgent.act("guard.prove", { guard: id, ...TRIAL }); await h.alex.act("guard.level", { guard: id, level: "observe" });
+    expect(await waits()).toBe(0);
+  });
+
   it("offers no way back that would skip the proof", async () => {
     const h = await setup(), id = await proposed(h);
     await h.alexAgent.act("guard.trial", { guard: id, ...TRIAL });

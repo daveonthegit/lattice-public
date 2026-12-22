@@ -50,7 +50,7 @@ export function LoosePage() {
   const r = useSteady(useRead<{ branches: Branch[] }>("branch.list")), now = Date.now();
   useTitle("Unlinked branches");
   return (
-    <main className="wide">
+    <main className="wide even">
       <div className="phead"><h1>Unlinked branches</h1><p>GitHub saw these pushes, but no assignment explains them. Link one, and its progress shows on the list.</p></div>
       {!r ? <Waiting rows={3} /> : !r.ok ? null : r.branches.length ? <BranchRows rows={r.branches} now={now} /> : <Empty title="Every branch is explained"><p>New ones appear here 15 minutes after their first push.</p></Empty>}
       <p className="lfoot">Hide takes a branch away for everyone until its next push. Work that was never pushed, or in a repository GitHub does not report, cannot appear here.</p>
@@ -108,7 +108,7 @@ export function LogPage() {
     if (last && last.by === e.by && last.item.id === e.item.id) last.also.push(e.text); else g.rows.push({ ...e, also: [] });
   }
   return (
-    <main className="wide">
+    <main className="wide even">
       <div className="phead row-h"><div><h1>Activity</h1><p>What people, agents and GitHub reported, newest first.</p></div>
         <div className="btnrow"><select className="field" aria-label="Whose" value={login} onChange={(e) => setParams(e.target.value ? { by: e.target.value } : {}, { replace: true })}><option value="">Everyone</option>{Object.keys(names).map((l) => <option key={l} value={l}>{who(l)}</option>)}</select>
           <div className="filters" role="group" aria-label="How far back">{[1, 7, 30].map((d) => <button key={d} aria-pressed={days === d} onClick={() => setDays(d)}>{d === 1 ? "1 day" : `${d} days`}</button>)}</div></div></div>
@@ -135,7 +135,7 @@ export function QuestionsPage() {
   const end = () => { setWriting(false); setParams({}, { replace: true }); };
   const everyone = people?.ok ? people.people.map((p) => p.login).filter((l) => l !== viewer) : [];
   return (
-    <main className="wide">
+    <main className="wide even">
       <div className="phead row-h"><div><h1>Questions</h1><p>Ask a teammate, or their agent. The answer comes back here and to your agent.</p></div>{writing ? null : <button className="btn" onClick={() => setWriting(true)}><Icon name="chat-round-line" size="sm" />Ask a question</button>}</div>
       {writing && people ? <div className="modeform"><h2>Ask a question</h2><Form op="ask.send" fields={[
         { name: "to", label: "Who", kind: "pick", value: params.get("to") ?? "", options: [["", "Choose a person"], ...everyone.map((l): [string, string] => [l, who(l, false)]), ["@all", "Everyone: the first answer counts"]] },

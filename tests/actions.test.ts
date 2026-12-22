@@ -26,6 +26,18 @@ describe("one action list for people and agents", () => {
     const added = await post("/api/act", { op: "item.add", args: { project: "reader", title: "Show saved articles" } });
     expect(added.status).toBe(200);
     expect((await (await post("/api/read", { op: "stack.list" })).json()).items).toHaveLength(1);
+    // A command line asks for the short answer; nothing of the record is lost or renamed.
+    const { id } = await (await post("/api/read", { op: "stack.list" })).json().then((r: any) => r.items[0]);
+    const short = async (op: string, args = {}) => (await post("/api/read", { op, args, brief: true })).json();
+    const listed = await short("stack.list");
+    expect(listed).toMatchObject({ say: "1 assignment, most important first. 1 free, 0 need a person.", brief: [`#1 ${id} · Show saved articles · [ready, free] · Any agent can take it`] });
+    expect(listed.items).toHaveLength(1);
+    expect((await short("item.show", { id })).say).toBe("#1 “Show saved articles” is ready, and free to take.");
+    expect(await short("project.roadmap", { project: "reader" })).toMatchObject({ say: "“Reader”: 0 of 1 done, 0 proved by a merge, 0 held up.", brief: [expect.stringContaining("Show saved articles")] });
+    expect((await short("project.list")).brief).toEqual(["reader · Reader · 0 of 1 done"]);
+    expect((await short("inbox.list")).say).toMatch(/^Nothing waits for your answer/);
+    expect((await (await post("/api/read", { op: "stack.list" })).json()).brief).toBeUndefined();
+    expect((await short("item.show", { id: "nope" })).error).toBe("not_found");
     const refused = await post("/api/act", { op: "item.add", args: { project: "nope", title: "x y" } });
     expect([refused.status, (await refused.json()).error]).toEqual([404, "project_not_found"]);
     expect((await post("/api/act", { op: "item.fly" })).status).toBe(404);

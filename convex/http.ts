@@ -4,6 +4,7 @@ import { httpAction, type ActionCtx } from "./_generated/server";
 import { ConvexError } from "convex/values";
 import { generateToken, sha256Hex } from "./lib/ids";
 import { catalog } from "./lib/ops";
+import { briefly } from "./lib/ops/brief";
 import type { Outcome } from "./lib/ops/types";
 import {
   buildAppManifest,
@@ -186,10 +187,13 @@ for (const kind of ["read", "act"] as const) {
       }
       const who = { tenant: auth.tenant, login: auth.login, actor: auth.actor, op, args: body.args };
       try {
+        if (kind === "read") {
+          const full = await ctx.runQuery(internal.ops.readAs, who);
+          const short = body.brief === true ? briefly(op, full) : undefined;
+          return outcomeResponse(short ? { ...full, say: short.say, brief: short.lines } as Outcome : full);
+        }
         return outcomeResponse(
-          kind === "read"
-            ? await ctx.runQuery(internal.ops.readAs, who)
-            : await ctx.runMutation(internal.ops.actAs, { ...who, key: asOptionalString(body.key) }),
+          await ctx.runMutation(internal.ops.actAs, { ...who, key: asOptionalString(body.key) }),
         );
       } catch (e) {
         if (e instanceof ConvexError) {

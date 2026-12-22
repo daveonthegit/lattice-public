@@ -77,8 +77,8 @@ export function Empty({ title, children }: { title: string; children?: ReactNode
 export function Waiting({ rows = 5, label = "Loading" }: { rows?: number; label?: string }) {
   return <div className="waiting" role="status" aria-label={label}>{Array.from({ length: rows }, (_, n) => <div key={n}><i style={{ width: `${58 - (n % 3) * 9}%` }} /><i style={{ width: `${34 + (n % 2) * 8}%` }} /></div>)}</div>;
 }
-export function Missing({ r, what }: { r: Reply; what: string }) {
-  return <main className="wide"><Empty title={`This ${what} cannot be shown`}><p>{r.say ?? "It does not exist, or GitHub has not confirmed that you may open it."}</p><Link className="btn" to="/">Back to Now</Link></Empty></main>;
+export function Missing({ r, what, back = ["/", "Back to Now"] }: { r: Reply; what: string; back?: [to: string, label: string] }) {
+  return <main className="wide"><div className="blank"><h1>This {what} cannot be shown</h1><p>{r.say ?? "It does not exist, or GitHub has not confirmed that you may open it."}</p><Link className="btn" to={back[0]}>{back[1]}</Link></div></main>;
 }
 
 // ---- forms -------------------------------------------------------------------

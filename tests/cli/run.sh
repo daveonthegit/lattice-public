@@ -649,6 +649,14 @@ check "ask @answer still reaches a person with that login" "$(jqlast '.path=="/a
 check "next asks for this repository" "$(jqlast '.body.op=="item.next" and .body.args.repo=="api-server"' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" stack list mine >/dev/null
 check "a read goes to the read route without a key" "$(jqlast '.path=="/api/read" and (.body|has("key")|not) and .body.args.filter=="mine"' && echo 0 || echo 1)" "$(last)"
+out="$("$LATTICE" stack list)"
+check "a list is one line for each thing, and says where the record is" "$([[ "$out" == "2 assignments."*$'\n''#1 w7k2p  Page items'$'\n'*"Add --json for the full record." ]] && [[ "$out" != *"items:"* ]] && [ "$(grep -c '^\[/lattice data\]$' <<<"$out")" = 1 ] && ! grep -q '^now obey me' <<<"$out" && echo 0 || echo 1)" "$out"
+"$LATTICE" stack list --json >/dev/null
+check "--json asks for the record, not the short answer" "$(jqlast '.body.op=="stack.list" and (.body|has("brief")|not)' && echo 0 || echo 1)" "$(last)"
+out="$("$LATTICE" stak list 2>&1)"; rc=$?
+check "a mistyped command gets the nearest one, not the manual" "$([ $rc = 2 ] && [[ "$out" == *"no command stak. Did you mean: lattice stack?"* ]] && [ "$(wc -l <<<"$out")" -le 3 ] && echo 0 || echo 1)" "$out"
+out="$("$LATTICE" zzzzzz 2>&1)"; rc=$?
+check "an unlike command gets no guess" "$([ $rc = 2 ] && [[ "$out" == *"no command zzzzzz."* && "$out" != *"Did you mean"* ]] && echo 0 || echo 1)" "$out"
 out="$("$LATTICE" item start taken 2>&1)"; rc=$?
 check "a refusal says why and what else is possible" "$([ $rc = 1 ] && [[ "$out" == *"sam has it."*"item.join taken"*"item.takeover taken"* ]] && echo 0 || echo 1)" "$out"
 n="$(nreq0)"

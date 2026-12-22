@@ -180,6 +180,28 @@ try {
       await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
       await until(async () => (await item()).owner === "sam-demo", "the earlier owner"); assert.equal((await item()).branch, "work/flash"); assert.equal((await item()).agent, "gemini");
     });
+    await check("the new owner can say that the earlier agent stopped, and is told what can start", size, (ids) => `/a/${ids.flash}`, async ({ page, read, seed }) => {
+      await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click();
+      await page.getByText("You can start now.").waitFor(); await button(page, "It has stopped").click();
+      await until(async () => !(await read("item.show", { id: seed.ids.flash })).item.earlier, "the earlier agent is gone");
+      await page.getByText("may still be working on this").waitFor({ state: "detached" });
+      // An open menu is never under a message.
+      await button(page, "More actions").click(); assert.equal(await page.locator(".toasts").evaluate((e) => getComputedStyle(e).visibility), "hidden");
+      await page.getByRole("menuitem", { name: "Drop it" }).click(); await page.locator(".modeform").getByText("Drop it").first().waitFor();
+    });
+    await check("search puts the closest name first, by kind", size, "/", async ({ page }) => {
+      await (size === "phone" ? button(page, "Search or jump to") : page.getByText("Search or jump to").first()).click();
+      const box = page.getByRole("dialog").getByRole("textbox"), first = async (q) => { await box.fill(q); await page.locator(".found").waitFor(); await until(async () => (await page.locator(".found").count()) && !(await page.locator(".palette .sk").count()), "results"); await page.waitForTimeout(400); return [await page.locator(".found h3").first().innerText(), await page.locator(".found .kitem .t").first().innerText()]; };
+      assert.deepEqual(await first("sam"), ["Go to", "Sam"]); assert.deepEqual(await first("offline reader"), ["Go to", "Offline reader"]);
+      assert.deepEqual(await first("showDate"), ["Safeguards", "Dates are shown with showDate"]); assert.deepEqual(await first("automatic"), ["Go to", "What happens by itself"]);
+      assert.deepEqual(await first("your place"), ["Work", "Keep your place on two phones"]);
+      await box.fill("offline"); await page.waitForTimeout(700); const groups = await page.locator(".found h3").allInnerTexts();
+      assert.ok(groups.indexOf("Knowledge") < groups.indexOf("Related work"), groups.join()); await box.fill("offline reader"); await page.waitForTimeout(700); await page.keyboard.press("Enter");
+      await page.waitForURL("**/projects/offline-reader");
+    });
+    await check("a missing page has a heading and the right way back", size, "/safeguards/nope", async ({ page }) => {
+      await page.getByRole("heading", { level: 1, name: "This safeguard cannot be shown" }).waitFor(); await page.getByRole("link", { name: "Back to Safeguards" }).click(); await page.waitForURL("**/safeguards");
+    });
     await check("a milestone that was only said to be reached does not look proved", size, "/projects/offline-reader", async ({ page }) => {
       const first = page.locator(".stone").first(); await first.getByText("Reported reached, awaiting proof").waitFor();
       assert.deepEqual(await first.locator(".pbar i").evaluateAll((all) => all.map((i) => i.style.width)), ["0%", "100%"]);

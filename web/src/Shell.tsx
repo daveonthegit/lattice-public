@@ -2,8 +2,8 @@ import { useMutation, useQuery } from "convex/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
-import { AllResults, Guard } from "./Search";
-import { Ctx } from "./ctx";
+import { AllResults, Guard, type Place } from "./Search";
+import { Ctx, useWho } from "./ctx";
 import { NewAssignment, type NewDefaults } from "./NewAssignment";
 import { avClass, initial } from "./format";
 import { ignoreShortcut } from "./keyboard";
@@ -258,7 +258,7 @@ function Palette({
   }) | null;
   onNew: () => void;
 }) {
-  const nav = useNavigate();
+  const nav = useNavigate(), who = useWho();
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const term = q.trim();
@@ -266,28 +266,24 @@ function Palette({
     const timer = setTimeout(() => setQuery(term), 180);
     return () => clearTimeout(timer);
   }, [term]);
-  const items = useMemo(() => {
-    const base: Array<{ label: string; icon: string; go: () => void }> = [
-      { label: "Now", icon: "widget-4", go: () => nav("/") },
-      { label: "New assignment", icon: "add-circle", go: onNew },
-      { label: "Projects and roadmaps", icon: "checklist-minimalistic", go: () => nav("/projects") },
-      { label: "Knowledge", icon: "notebook", go: () => nav("/knowledge") },
-      { label: "Questions", icon: "chat-round-line", go: () => nav("/asks") },
-      { label: "Ask a question", icon: "chat-round-dots", go: () => nav("/asks?new=1") },
-      { label: "Safeguards", icon: "shield-check", go: () => nav("/safeguards") },
-      { label: "First steps", icon: "flag", go: () => nav("/start") },
-      { label: "Unlinked branches", icon: "git-branch", go: () => nav("/unannounced") },
-      { label: "What happens by itself", icon: "settings-minimalistic", go: () => nav("/automations") },
-      { label: "Activity", icon: "history", go: () => nav("/activity") },
-      { label: "What an agent reads", icon: "code-square", go: () => nav("/text") },
-      ...(shell?.projects?.map((p) => ({ label: `Project: ${p.name}`, icon: "checklist-minimalistic", go: () => nav(`/projects/${p.projectId}`) })) ?? []),
-      ...(shell?.people.map((p) => ({ label: `Person: ${p.name}`, icon: "chat-round-line", go: () => nav(`/people/${p.login}`) })) ?? []),
-      ...(shell?.repos.map((r) => ({ label: `Repository: ${r.name}`, icon: "folder-code", go: () => nav(`/repos/${r.name}`) })) ?? []),
-    ];
-    const t = q.trim().toLowerCase();
-    const hits = t ? base.filter((b) => b.label.toLowerCase().includes(t)) : base;
-    return hits.slice(0, 12);
-  }, [q, shell, nav, onNew]);
+  const places = useMemo((): Place[] => [
+    { name: "Now", kind: "Page", icon: "widget-4", to: "/", also: "home list work" },
+    { name: "New assignment", kind: "Action", icon: "add-circle", go: onNew, also: "add create task" },
+    { name: "Projects and roadmaps", kind: "Page", icon: "checklist-minimalistic", to: "/projects", also: "milestones" },
+    { name: "Knowledge", kind: "Page", icon: "notebook", to: "/knowledge", also: "guides docs wiki" },
+    { name: "Questions", kind: "Page", icon: "chat-round-line", to: "/asks" },
+    { name: "Ask a question", kind: "Action", icon: "chat-round-dots", to: "/asks?new=1" },
+    { name: "Safeguards", kind: "Page", icon: "shield-check", to: "/safeguards", also: "rules mistakes checks" },
+    { name: "First steps", kind: "Page", icon: "flag", to: "/start", also: "setup install command line connect onboarding" },
+    { name: "Unlinked branches", kind: "Page", icon: "git-branch", to: "/unannounced" },
+    { name: "What happens by itself", kind: "Settings", icon: "settings-minimalistic", to: "/automations", also: "automatic automation automations settings" },
+    { name: "Your sign-ins", kind: "Settings", icon: "login-3", to: "/signins", also: "settings account tokens machines" },
+    { name: "Activity", kind: "Page", icon: "history", to: "/activity", also: "history" },
+    { name: "What an agent reads", kind: "Page", icon: "code-square", to: "/text", also: "text" },
+    ...(shell?.projects?.map((p) => ({ name: p.name, kind: "Project", icon: "checklist-minimalistic", to: `/projects/${p.projectId}`, also: p.projectId })) ?? []),
+    ...(shell?.people.map((p) => ({ name: who(p.login, false), kind: "Person", icon: "chat-round-line", to: `/people/${p.login}`, also: `${p.login} ${p.name}` })) ?? []),
+    ...(shell?.repos.map((r) => ({ name: r.name, kind: "Repository", icon: "folder-code", to: `/repos/${r.name}` })) ?? []),
+  ], [shell, onNew, who]);
   const searching = term.length >= 2;
   return (
     <Dialog label="Search or jump to" onClose={onClose}>
@@ -303,24 +299,24 @@ function Palette({
           if (!searching || (term === query && !e.currentTarget.querySelector(".sk"))) controls[1]?.click();
         }
       }}>
-        <input name="workspace-search" data-initial placeholder="Search work, guides and people" value={q} aria-label="Search or jump to"
+        <input name="workspace-search" data-initial placeholder="Search work, guides, safeguards and people" value={q} aria-label="Search or jump to"
           onChange={e => setQ(e.target.value)} />
         <div className="palette-scroll" key={term} onClick={e => {
           if ((e.target as Element).closest("a[href]")) onClose();
         }}>
           {searching && (term === query
-            ? <Guard label="search results"><AllResults q={query} /></Guard>
+            ? <Guard label="search results"><AllResults q={query} places={places} /></Guard>
             : <p role="status" className="note">Searching…</p>)}
-          {items.length > 0 && (
+          {!term && (
             <ul aria-label="Jump to">
-              {items.map(it => (
-                <li key={it.label}><button onClick={() => { onClose(); it.go(); }}>
-                  <Icon name={it.icon} size="sm" />{it.label}
+              {places.slice(0, 13).map((p) => (
+                <li key={p.name}><button onClick={() => { onClose(); if (p.to) nav(p.to); else p.go?.(); }}>
+                  <Icon name={p.icon} size="sm" />{p.name}
                 </button></li>
               ))}
             </ul>
           )}
-          {!searching && term && <p className="note">Type at least two letters to search work and guides.</p>}
+          {!searching && term && <p className="note">Type at least two letters to search.</p>}
         </div>
       </div>
     </Dialog>

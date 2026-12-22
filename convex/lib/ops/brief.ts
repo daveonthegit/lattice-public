@@ -1,0 +1,74 @@
+// The short answer a command line prints first: one sentence, then one line for
+// each thing. It only shortens what the action already returned.
+import type { ItemView } from "./views";
+import type { Outcome } from "./types";
+
+const ago = (at: number, now: number) => { const m = Math.max(1, Math.round((now - at) / 60_000)); return m < 90 ? `${m}m ago` : m < 36 * 60 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`; };
+const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const cut = (s: string, max = 160) => { const one = s.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
+const STATE: Record<string, string> = { ready: "ready", in_progress: "in progress", in_review: "in review", blocked: "blocked", done: "done", dropped: "dropped" };
+const state = (s: string) => STATE[s] ?? s.replace(/_/g, " ");
+
+const row = (v: ItemView, now: number) => cut(`${v.n ? `#${v.n} ` : ""}${v.id} · ${v.title} · [${state(v.state)}, ${v.owner ? `${v.owner}${v.agent ? `/${v.agent}` : ""}` : "free"}${v.heardAt ? `, ${ago(v.heardAt, now)}` : ""}] · ${v.next.text}`, 260);
+
+function item(r: any): Short {
+  const v: ItemView = r.item, now: number = r.at, lines: string[] = [];
+  const put = (name: string, value?: string | null | false) => { if (value) lines.push(cut(`${name}: ${value}`, 400)); };
+  put("project", `${v.project}${v.repo ? `, ${v.repo}` : ""}`);
+  put("done means", v.brief);
+  put("last report", v.progress && `${v.progress.text} (${v.progress.by}, ${ago(v.progress.at, now)})`);
+  put("next", v.next.text);
+  put("branch", v.branch);
+  put("earlier agent", v.earlier && `${v.earlier.actor} was asked to stop and has not confirmed${v.earlier.branch ? `; its branch is ${v.earlier.branch}` : ""}`);
+  put("note", v.note && `${v.note.text} (${v.note.by})`);
+  put("waits for", v.waitsOn.map((x) => `${x.id} ${x.title}`).join("; "));
+  put("holds up", v.holdingUp.map((x) => `${x.id} ${x.title}`).join("; "));
+  for (const s of v.shared) put("shared file", `${s.path} with ${s.other.id} ${s.other.title}`);
+  put("may be the same as", v.closeTo.map((x) => `${x.id} ${x.title}`).join("; "));
+  put("pull requests", (r.prs as Array<{ ref: string; state: string }>).map((p) => `${p.ref} ${p.state}`).join(", "));
+  put("files", r.files.length > 0 && some(r.files.length, "file"));
+  put("read first", (r.reading as Array<{ id: string; title: string }>).map((p) => `${p.title} (lattice know show ${p.id})`).join("; "));
+  return { say: `${v.n ? `#${v.n} ` : ""}“${v.title}” is ${state(v.state)}, ${v.owner ? `with ${v.owner}${v.agent ? `/${v.agent}` : ""}` : "and free to take"}.`, lines };
+}
+
+export interface Short { say: string; lines: string[] }
+const SHORT: Record<string, (r: any) => Short> = {
+  "stack.list": (r) => ({
+    say: r.items.length ? `${some(r.items.length, "assignment")}, most important first. ${r.counts.free} free, ${r.counts.person} ${r.counts.person === 1 ? "needs" : "need"} a person.` : "Nothing on this list.",
+    lines: r.items.map((v: ItemView) => row(v, r.at)),
+  }),
+  "item.show": item,
+  "project.list": (r) => ({
+    say: r.projects.length ? `${some(r.projects.length, "project")}.` : "No project yet.",
+    lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.milestone ? `, now: ${p.milestone.title}` : ""}`, 260)),
+  }),
+  "project.roadmap": (r) => ({
+    say: `“${r.project.name}”: ${r.progress.done} of ${r.progress.total} done, ${r.progress.proved} proved by a merge, ${r.blockers.length} held up.`,
+    lines: [
+      ...(r.project.goal ? [cut(`goal: ${r.project.goal}`, 400)] : []),
+      ...r.milestones.map((m: any) => cut(`milestone ${m.id} · ${m.title} · [${m.stage}${m.late ? ", late" : ""}] · ${m.progress.done} of ${m.progress.total} done${m.waitsFor.length ? `, after ${m.waitsFor.map((x: any) => x.title).join(", ")}` : ""}`, 260)),
+      ...r.blockers.map((b: any) => cut(`held up: ${b.id} ${b.title} · ${b.why}`, 260)),
+      ...r.next.map((v: ItemView) => `next: ${row(v, r.at)}`),
+    ],
+  }),
+  "inbox.list": (r) => {
+    const news = r.notices.filter((n: any) => !n.read);
+    return {
+      say: r.say ?? (r.count ? `${some(r.count, "thing")} for you.` : "Nothing waits for you."),
+      lines: [
+        ...r.asks.map((a: any) => cut(`question ${a.askId ?? a.id} from ${a.fromLogin ?? a.from}: ${a.text}`, 320)),
+        ...r.requests.map((q: any) => cut(`request ${q.id} from ${q.from}: ${q.text}`, 320)),
+        ...r.offers.map((o: any) => cut(`offer ${o.id} from ${o.from}: ${o.title}`, 320)),
+        ...r.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text ?? a.title ?? a.op}`, 320)),
+        ...r.exceptions.map((e: any) => cut(`for a person ${e.id}: an exception for ${e.path}. ${e.why}`, 320)),
+        ...news.slice(0, 12).map((n: any) => cut(`news: ${n.text} (${ago(n.at, r.at)})`, 320)),
+        ...(news.length > 12 ? [`and ${news.length - 12} more news`] : []),
+      ],
+    };
+  },
+};
+
+/** Undefined where the full answer is already the short one. */
+export function briefly(op: string, r: Outcome): Short | undefined {
+  return r.ok ? SHORT[op]?.(r) : undefined;
+}
