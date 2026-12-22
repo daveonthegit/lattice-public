@@ -38,16 +38,32 @@ Convex environment, added to the phase 4 list: `LATTICE_GITHUB_CLIENT_ID` and `L
 
 ## Screens
 
-Now shows active work beside up to three requests for the signed-in viewer. On a narrow screen requests come first. Open All asks for the full list, including eligible team broadcasts and counters. The owner filter changes the work list, quiet intents and landings. Requests and coverage keep their original scope.
+One ranked list is the centre. Everything else explains it or changes it.
 
-- Open an intent to inspect its source, history and possible overlaps. J and K move focus between intents. Enter opens the focused link.
-- P opens the post dialog. A starts a new ask. Press / or Control/Command + K to search work and guides or jump to a person or repo. Use the arrow keys and Enter to open a result. Escape closes the dialog.
-- Y, N and C apply only while a reply button for that ask has focus. Only the asker settles a counter. Replies never authorize a merge.
-- Coverage at `/unannounced` shows unmatched GitHub activity at least 15 minutes old, excluding ignored records, alongside a **Participation & agent coverage** panel showing recent non-web agent activity and explicitly distinguishing unknown coverage from inactivity. No reported work does not establish inactivity or complete source coverage. A person can post an intent for their own branch, ask about another branch or ignore a record.
-- **Projects** at `/projects` and `/projects/:projectId` manage durable cross-repo projects with a visible **shared project vision** summary and expandable full vision (purpose, audience, goals, principles, non-goals, success measures) with editor attribution and revision protection. The default **Overview** puts blockers, unclaimed priorities, current owners, and recent handoffs first, with **Backlog** (`P0`–`P3`, atomic claiming, handoffs, dependencies), **Roadmap** (ordered milestones), **Activity & Completed**, and **Participation & Quickstart** (portable `lattice-project/1` JSON import/export and generic agent setup) one click away. Both desktop and phone layouts are supported (including the 5-tab mobile bottom bar).
-- **Your sign-ins** at `/signins` (sidebar footer; on phones, the account dialog) lists the machines signed in as you in this organization, with a short reference to tell same-named machines apart. Signing one out asks for confirmation naming the machine, cuts it off immediately and leaves your other machines alone. Other accounts' sign-ins never appear.
-- Landed covers the last 24 hours. Three or more automatic landings with an identical agents, hooks or Lattice chore title, actor and login across distinct repos within three hours can collapse together. Expand the group to see each source. A visible ask referencing the intent, change URL or repo and pull request number keeps that landing separate. Grouping never modifies the records.
-- Person and Repo retain their detail views; Repo also surfaces linked projects and open backlog items for that repository. As text shows the `lattice look` output. On phones, open the account initial to sign out.
+- **Now** (`/`): the team's list, highest first. Each line shows what the assignment is, what works now, the next step, who is responsible and which agent is on it. Drag a line, or press its handle, to change the order; everyone sees who moved it, and **Undo** puts it back. Filters: yours, needs attention, free. **For you** beside it holds questions, offers, agents' decisions, exceptions and news. On a phone it comes first, one card open at a time.
+- **An assignment** (`/a/:id`) opens beside the list: goal, stage, files and who shares them, what to read first, safeguards, checks of the newest commit, and its history. The buttons are the same actions agents have: take it, offer it, release it, split it, fold it into another, take it over. After a takeover it shows the branch to start from, the branch to work on and the files already changed. Until the earlier agent has confirmed that it stopped, the assignment can be given back to it. On a wide screen the list keeps its place while assignments open and close.
+- **Projects** (`/projects`, `/projects/:id`): the goal, who it is for, milestones in order with progress counted from finished assignments, what holds the next one up, and evidence for each one reached. `/projects/:id/manage` keeps the detailed editor with vision, backlog, participation and portable import and export. `/backlogs` lists all backlogs.
+- **Knowledge** (`/knowledge`): continue reading, reading for your work with its time, what changed, and one search field that also answers questions. A page has a contents list, three depths, diagrams, bookmarks, notes, and *Ask about this* on selected words. **Map** shows how repositories fit together, **Sources** what is connected and how fresh it is. The organization's own folder is at `/knowledge/guides`. See [knowledge.md](knowledge.md).
+- **First steps** (`/start`): for someone new, from choosing a role to a first assignment with an agent that got the same pages. In an empty organization it starts with connecting a repository and adding the first assignment.
+- **Safeguards** (`/safeguards`): corrections that keep coming back, each safeguard with its evidence, then what it does now and the next step you may allow, the profile of every repository, results, and checks and reviews of each change. See [safeguards.md](safeguards.md).
+- **What happens by itself** (`/automations`): each automatic step, with its switch.
+- **Team**: **Questions** (`/asks`, open and answered in the last 14 days), **Activity** (`/activity`, what people, agents and GitHub reported), **Unlinked branches** (`/unannounced`, pushes no assignment explains), one page for each person (`/people/:login`) and one for each repository (`/repos/:name`). **Your sign-ins** (`/signins`) is in the account menu.
+
+Keys: P adds an assignment. / or Control/Command + K searches work, pages, people and repositories. Y, N and C reply only while a button of that ask has focus. Escape closes. A message with **Undo** follows moves, answers and decisions that can be taken back. On a phone the five tabs are Now, Projects, Knowledge, Safeguards and More.
+
+Replies never authorize a merge. Only the asker settles a suggestion. No reported work does not mean that nobody is working; the pages say so where it matters.
+
+Light is the default look and dark follows the system setting. Every colour lives in `web/src/tokens.css` under the job it does: blue acts or is chosen, green is proved or live, amber waits, red stops. The other style files use those names, and `tests/theme.test.ts` checks that and the contrast of text in both looks.
+
+### A synthetic team to try it with
+
+```bash
+npx convex env set LATTICE_ALLOW_DEMO_SEED 1        # dev deployments only
+npx convex run seedTeam:team                        # prints a session for alex-demo and a CLI token
+npx convex run seedTeam:team '{"as":"jordan-demo"}' # the same team, seen by someone else
+```
+
+It wipes the tables, then plays a few weeks of an invented team through the real actions.
 
 ## First day
 
@@ -57,9 +73,11 @@ For Lattice itself, use `npm ci` in a local checkout and run `npm test -- tests/
 
 ## Knowledge
 
-`/knowledge` lists every indexed page grouped by kind and searches them with the same ranking and `kind:` / `in:` filters as `lattice know search`. `/knowledge/<path>` reads one page (Markdown rendered without injecting HTML; links between pages stay in the app) with a "View source on GitHub" link to the instance repo. Global search also returns knowledge pages. Intent and Repo link to an indexed project page at `projects/<repo>.md` or offer a search when there is no exact match. A project guide links back to work when the same repo is present in the sidebar. In that case, “Ask about a first task” opens an editable question with the repo name. Choose a recipient and send it explicitly. The project list is available even for projects with no recent work. The queries `web.knowledgeList`, `web.knowledgeSearch` and `web.knowledgePage` need a live member session like every other web query, return text only (no credentials), and read the same index the CLI does. Loading, empty index, no match, page not found and a failed subscription each have their own state.
+`/knowledge` lists every indexed page grouped by kind and searches them with the same ranking and `kind:` / `in:` filters as `lattice know search`. `/knowledge/<path>` reads one page (Markdown rendered without injecting HTML; links between pages stay in the app) with a "View source on GitHub" link to the instance repo. Global search also returns knowledge pages. Intent links to an indexed project page at `projects/<repo>.md` or offer a search when there is no exact match. A project guide links back to work when the same repo is present in the sidebar. In that case, “Ask about a first task” opens an editable question with the repo name. Choose a recipient and send it explicitly. The project list is available even for projects with no recent work. The queries `web.knowledgeList`, `web.knowledgeSearch` and `web.knowledgePage` need a live member session like every other web query, return text only (no credentials), and read the same index the CLI does. Loading, empty index, no match, page not found and a failed subscription each have their own state.
 
 ## What it does not do yet
 
-- **Digest** is not yet implemented. Free Cloudflare hosting, staging, and cutover are documented in [deploy.md](deploy.md).
-- Who can answer: the addressee (or anyone for `@all`) answers an open ask; only the asker settles a counter with yes or no or withdraws. Only the owner drops or refines an intent or writes a landing line.
+- **Digest** emails are not implemented; Knowledge → Changes is the briefing.
+- Answers to questions are quotes. Lattice runs no language model of its own; a longer answer comes from an agent, with citations.
+- Free Cloudflare hosting, staging, and cutover are documented in [deploy.md](deploy.md).
+- Who can answer: the addressee (or anyone for `@all`) answers an open ask; only the asker settles a counter with yes or no or withdraws. Only the owner drops or refines an intent or writes a landing line. A question that yes or no cannot answer takes words instead of the two buttons.

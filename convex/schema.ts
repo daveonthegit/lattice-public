@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { coordTables } from "./coordSchema";
 
 export const eventTypeValidator = v.union(
   v.literal("intent.posted"),
@@ -23,6 +24,7 @@ export const eventTypeValidator = v.union(
   v.literal("project.item.released"),
   v.literal("project.item.handoff"),
   v.literal("project.synced"),
+  v.literal("coord"), // an action from the shared list; payload.op names it
 );
 
 export const intentSizeValidator = v.union(
@@ -97,6 +99,8 @@ export const projectVisionValidator = v.object({
 });
 
 export default defineSchema({
+  ...coordTables,
+
   // Append-only event log. Never edited or deleted.
   events: defineTable({
     at: v.number(),
@@ -344,6 +348,8 @@ export default defineSchema({
     summary: v.optional(v.string()),
     status: milestoneStatusValidator,
     order: v.number(),
+    /** Milestones that must be done first, by id. */
+    after: v.optional(v.array(v.string())),
     targetDate: v.optional(v.string()),
     createdBy: v.string(),
     updatedBy: v.string(),
@@ -387,6 +393,35 @@ export default defineSchema({
     handoffBy: v.optional(v.string()),
     handoffTo: v.optional(v.string()),
     handoffAt: v.optional(v.number()),
+    // One order for the whole team, across projects. Absent until first ranked.
+    stackRank: v.optional(v.number()),
+    movedBy: v.optional(v.string()),
+    movedAt: v.optional(v.number()),
+    movedFrom: v.optional(v.number()),
+    /** What the list said before the last move, so that taking the move back restores it. */
+    movedBefore: v.optional(v.object({ by: v.string(), at: v.number(), from: v.number() })),
+    nextStep: v.optional(v.string()),
+    progress: v.optional(
+      v.object({ text: v.string(), by: v.string(), at: v.number() }),
+    ),
+    branch: v.optional(v.string()),
+    helpers: v.optional(
+      v.array(v.object({ actor: v.string(), part: v.string(), at: v.number() })),
+    ),
+    offer: v.optional(
+      v.object({ to: v.string(), by: v.string(), note: v.string(), at: v.number() }),
+    ),
+    vouched: v.optional(v.object({ by: v.string(), at: v.number() })),
+    distinctFrom: v.optional(v.array(v.string())),
+    splitFrom: v.optional(v.string()),
+    mergedInto: v.optional(v.string()),
+    /** The agent before this one, until it confirms that it stopped. */
+    earlier: v.optional(
+      v.object({ actor: v.string(), branch: v.optional(v.string()), /** Where the work was, when that branch had nothing of its own yet. */ from: v.optional(v.string()), at: v.number(), stopped: v.boolean() }),
+    ),
+    proof: v.optional(
+      v.object({ kind: v.union(v.literal("merged"), v.literal("said")), ref: v.optional(v.string()), at: v.number() }),
+    ),
     createdBy: v.string(),
     updatedBy: v.string(),
     createdAt: v.number(),
@@ -397,5 +432,6 @@ export default defineSchema({
     .index("by_tenant_project_state", ["tenant", "projectId", "state"])
     .index("by_tenant_project_externalKey", ["tenant", "projectId", "externalKey"])
     .index("by_tenant_owner", ["tenant", "ownerLogin"])
+    .index("by_offer_at", ["offer.at"])
     .index("by_tenant_repo", ["tenant", "repo"]),
 });

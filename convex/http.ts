@@ -1,12 +1,17 @@
 import { httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
+import { ConvexError } from "convex/values";
 import { generateToken, sha256Hex } from "./lib/ids";
+import { catalog } from "./lib/ops";
+import { briefly } from "./lib/ops/brief";
+import type { Outcome } from "./lib/ops/types";
 import {
   buildAppManifest,
   checkSetupState,
   makeSetupState,
   parseGithubEvent,
+  parseGithubSignal,
   verifyWebhookSignature,
 } from "./lib/github";
 import { renderLookText } from "./lib/lookRenderer";
@@ -146,6 +151,59 @@ function isTruthyParam(value: string | null): boolean {
   if (!value) return false;
   const lower = value.toLowerCase();
   return lower === "1" || lower === "true" || lower === "yes";
+}
+
+// ---------------------------------------------------------------------------
+// The shared action list: the same actions the web page uses. See docs/actions.md
+// ---------------------------------------------------------------------------
+
+function outcomeResponse(outcome: Outcome): Response {
+  return jsonResponse(outcome, outcome.ok ? 200 : outcome.status);
+}
+
+// GET /api/ops — every action, its arguments and how to type it. No data in it.
+http.route({
+  path: "/api/ops",
+  method: "GET",
+  handler: httpAction(async (ctx, request) => {
+    const auth = await authenticateProject(ctx, request);
+    if (auth instanceof Response) return auth;
+    return jsonResponse({ ok: true, contract: "lattice-actions/1", ops: catalog() });
+  }),
+});
+
+// POST /api/read {op, args} and POST /api/act {op, args, key?}
+for (const kind of ["read", "act"] as const) {
+  http.route({
+    path: `/api/${kind}`,
+    method: "POST",
+    handler: httpAction(async (ctx, request) => {
+      const auth = await authenticateProject(ctx, request);
+      if (auth instanceof Response) return auth;
+      const body = await parseJsonBody(request);
+      const op = body && asOptionalString(body.op);
+      if (!body || !op) {
+        return jsonResponse({ ok: false, error: "op_required", say: "Send {\"op\": \"item.next\", \"args\": {}}." }, 400);
+      }
+      const who = { tenant: auth.tenant, login: auth.login, actor: auth.actor, op, args: body.args };
+      try {
+        if (kind === "read") {
+          const full = await ctx.runQuery(internal.ops.readAs, who);
+          const short = body.brief === true ? briefly(op, full) : undefined;
+          return outcomeResponse(short ? { ...full, say: short.say, brief: short.lines } as Outcome : full);
+        }
+        return outcomeResponse(
+          await ctx.runMutation(internal.ops.actAs, { ...who, key: asOptionalString(body.key) }),
+        );
+      } catch (e) {
+        if (e instanceof ConvexError) {
+          const data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
+          return outcomeResponse(data as Outcome);
+        }
+        throw e;
+      }
+    }),
+  });
 }
 
 // GET /api/health
@@ -375,7 +433,11 @@ http.route({
       workItemId: asOptionalString(body.workItemId),
       source,
       intentId: asOptionalString(body.intentId),
+    }).catch((e: unknown) => {
+      if (e instanceof ConvexError && (typeof e.data === "string" ? JSON.parse(e.data) : e.data)?.error === "intent_not_found") return null;
+      throw e;
     });
+    if (!result) return jsonResponse({ ok: false, error: "intent_not_found" }, 404);
 
     const overlapLines = result.overlaps.map(
       (o) => `!overlap ${o.otherIntentId}: ${o.detail} (${o.reason})`,
@@ -761,6 +823,9 @@ http.route({
     if (!ask) {
       return jsonResponse({ ok: false, error: "ask_not_found" }, 404);
     }
+    if ("refused" in ask) {
+      return jsonResponse({ ok: false, error: ask.refused }, 403);
+    }
 
     return jsonResponse({
       ok: true,
@@ -997,6 +1062,7 @@ http.route({
 
     const data = await ctx.runQuery(internal.projects.listProjects, {
       tenant: auth.tenant,
+      viewerLogin: auth.login,
       status,
       repo: repo || undefined,
     });
@@ -1495,6 +1561,7 @@ http.route({
       return jsonResponse({ ok: false, error: "project_required" }, 400);
     }
     const exported = await ctx.runQuery(internal.projects.exportProject, {
+      viewerLogin: auth.login,
       tenant: auth.tenant,
       projectId: project,
     });
@@ -1517,6 +1584,7 @@ http.route({
     const format = (url.searchParams.get("format") ?? "json").toLowerCase();
 
     const data = await ctx.runQuery(internal.projects.getParticipation, {
+      viewerLogin: auth.login,
       tenant: auth.tenant,
       projectId: project,
     });
@@ -1614,6 +1682,11 @@ http.route({
       return jsonResponse({ ok: false, error: "invalid_json" }, 400);
     }
 
+    const signal = parseGithubSignal(eventName, payload);
+    if (signal) {
+      return jsonResponse({ ok: true, ...(await ctx.runMutation(internal.github.recordSignal, { signal })) });
+    }
+
     const event = parseGithubEvent(eventName, payload);
     if (!event) {
       return jsonResponse({ ok: true, handled: "ignored" }, 202);
@@ -1635,6 +1708,10 @@ http.route({
       } catch {
         knowledge = { ok: false, reason: "error" };
       }
+      await ctx.runMutation(internal.vaultSync.onPush, {
+        tenant: event.owner.trim().toLowerCase(),
+        repo: event.repo.trim().toLowerCase(),
+      });
     }
     const result = await ctx.runMutation(internal.github.processEvent, {
       event,
@@ -1667,6 +1744,7 @@ http.route({
       baseUrl: base,
       webUrl: process.env.LATTICE_WEB_URL?.trim() || undefined,
       appName: process.env.LATTICE_APP_NAME?.trim() || undefined,
+      full: process.env.LATTICE_APP_FULL_EVENTS === "1",
     });
     const state = await makeSetupState(setupToken, Date.now());
     const org = process.env.LATTICE_GITHUB_ORG?.trim();

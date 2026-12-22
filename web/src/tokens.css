@@ -1,0 +1,50 @@
+/* Every colour, in one place. The other style files name a role from here, never a colour.
+   Light is the default; dark follows the system. Colour says one thing each: blue acts or is chosen,
+   green is proved or live, amber waits, red stops. */
+:root {
+  color-scheme: light dark;
+  --font: -apple-system, BlinkMacSystemFont, "Public Sans", ui-sans-serif, sans-serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", monospace;
+  --r: 12px; --r-sm: 8px;
+  --bg: #f4f5f9; --panel: #ffffff; --raised: #ffffff; --bar: rgba(250, 250, 253, .8); --side-bg: #ffffff;
+  --hover: #f6f8fc; --sel: #eaf2fe; --line: #e6e6eb; --line-2: #d3d3da; --line-3: #8a8a92;
+  --fg: #1d1d1f; --fg-soft: #37373c; --fg-2: #515157; --fg-3: #67676e; --on-fg: #ffffff;
+  --accent: #0071e3; --accent-btn: #0071e3; --accent-btn-hover: #0062c5; --on-accent: #ffffff; --link: #0062cc; --link-line: #a9cbf3; --focus-ring: rgba(0, 113, 227, .2);
+  --live: #1f9d4d; --good: #18793a; --good-bg: #e0f5e7; --good-fg: #14652f; --good-line: #7cc795;
+  --overlap: #c26a00; --warn: #995000; --warn-bg: #fff3dc; --warn-fg: #7d4300; --warn-line: #e8b257;
+  --bad: #c4271d; --bad-bg: #ffe9e7; --bad-fg: #a71d14; --bad-line: #eb9a94;
+  --info-bg: #e5f0fe; --info-fg: #0055b3;
+  --mine: #f0f6ff; --mine-strong: #dcebfe; --mine-line: #b5d3f8; --mine-fg: #46546a; --mine-btn: #ffffff; --mine-btn-line: #c4d6ee; --mine-btn-hover: #e6f0fd;
+  --btn: #ffffff; --btn-hover: #f3f3f7; --fill: #ededf1; --track: #e7e7ec; --thumb: #ffffff; --well: #f6f6f9; --switch: #8a8a92; --knob: #ffffff; --meter: #8d93a3; --stage-past: #7fb4f0;
+  --pop: #ffffff; --pop-hover: #eef4fd; --note-bg: #ffeeb0; --note-line: #c99400; --select: #0062cc; --key-on: rgba(0, 0, 0, .18);
+  --av-1: #d7f0e2; --av-1-fg: #175c3a; --av-2: #e7defb; --av-2-fg: #54329a; --av-3: #fde4cf; --av-3-fg: #8a3f0a;
+  --mark: #0071e3; --mark-line: #ffffff;
+  --scrim: rgba(20, 22, 30, .34); --fade: rgba(30, 34, 50, .1);
+  --e1: 0 0 0 .5px rgba(20, 24, 40, .08), 0 1px 2px rgba(20, 24, 40, .08); --e2: 0 1px 2px rgba(20, 24, 40, .06), 0 6px 20px -6px rgba(20, 24, 40, .14); --e3: 0 0 0 .5px rgba(20, 24, 40, .1), 0 18px 50px -10px rgba(20, 24, 40, .3);
+  --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4 7.2l2 2 4-4.4' fill='none' stroke='white' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  /* names the older pages use */
+  --surface: var(--raised); --control: var(--line-2); --line-strong: var(--line-2); --ask: var(--accent); --no: var(--fg-2); --primary: var(--accent-btn); --primary-ink: var(--on-accent);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161619; --panel: #1f1f23; --raised: #2a2a2f; --bar: rgba(31, 31, 35, .78); --side-bg: #18181c;
+    --hover: #29292e; --sel: #26364d; --line: #35353b; --line-2: #4a4a52; --line-3: #85858f;
+    --fg: #f5f5f7; --fg-soft: #dcdce1; --fg-2: #c2c2c9; --fg-3: #a5a5ae; --on-fg: #17171a;
+    --accent: #4aa3ff; --accent-btn: #0a6fdc; --accent-btn-hover: #2380e6; --link: #86bfff; --link-line: #3e6695; --focus-ring: rgba(74, 163, 255, .28);
+    --live: #3ddc78; --good: #56d688; --good-bg: #1d4530; --good-fg: #a6efc3; --good-line: #3f8a5e;
+    --overlap: #ffb340; --warn: #ffc163; --warn-bg: #43310f; --warn-fg: #ffdb9f; --warn-line: #b17a1e;
+    --bad: #ff8f85; --bad-bg: #532520; --bad-fg: #ffc5bf; --bad-line: #a6524a;
+    --info-bg: #1f3d63; --info-fg: #bddcff;
+    --mine: #203048; --mine-strong: #28446c; --mine-line: #41689c; --mine-fg: #bdcade; --mine-btn: #2c4263; --mine-btn-line: #4f73a3; --mine-btn-hover: #365077;
+    --btn: #35353b; --btn-hover: #404047; --fill: #36363c; --track: #3d3d44; --thumb: #56565f; --well: #18181b; --switch: #6a6a74; --meter: #858c9e; --stage-past: #3f7fc4;
+    --pop: #323238; --pop-hover: #45454d; --note-bg: #5a4a12; --note-line: #ecc452; --select: #1f5fae; --key-on: rgba(0, 0, 0, .2);
+    --av-1: #1f5a40; --av-1-fg: #c9f4de; --av-2: #4c3a80; --av-2-fg: #e6dcff; --av-3: #74431f; --av-3-fg: #ffe1c9;
+    --mark: #2b8bf2;
+    --scrim: rgba(0, 0, 0, .55); --fade: rgba(0, 0, 0, .3);
+    --e1: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 1px 2px rgba(0, 0, 0, .3); --e2: inset 0 .5px 0 rgba(255, 255, 255, .08), 0 8px 24px -8px rgba(0, 0, 0, .5); --e3: 0 0 0 .5px rgba(255, 255, 255, .12), 0 20px 56px -8px rgba(0, 0, 0, .65);
+    --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4 7.2l2 2 4-4.4' fill='none' stroke='%2317171a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  }
+}
+@media (prefers-contrast: more) { :root { --line: #a9a9b2; --line-2: #6f6f78; --fg-3: #4a4a50; --fg-2: #37373c; --bar: var(--panel); } }
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) { :root { --line: #6a6a75; --line-2: #9a9aa5; --fg-3: #cfcfd6; --fg-2: #e2e2e7; } }
+@media (prefers-reduced-transparency: reduce) { :root { --bar: var(--panel); } }

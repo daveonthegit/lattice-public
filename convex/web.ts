@@ -10,6 +10,7 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
+import { shutRepos } from "./lib/access";
 import { DAY_MS, UNANNOUNCED_GRACE_MS } from "./lib/constants";
 import { appendEvent } from "./lib/dbHelpers";
 import { renderLookText } from "./lib/lookRenderer";
@@ -227,9 +228,17 @@ async function visibleAsks(
 // World loader: active intents and overlaps, shared by several screens
 // ---------------------------------------------------------------------------
 
+/** Whether something about a repository may be shown to this person now. */
+async function openTo(ctx: QueryCtx, tenant: string, login: string) {
+  const shut = await shutRepos(ctx, { tenant, login });
+  return (r: { repo: string }) => !shut.has(r.repo);
+}
+
+/** Work announced in a repository that is closed to the viewer is left out, like its assignments. */
 async function loadActiveIntents(
   ctx: QueryCtx,
   tenant: string,
+  login: string,
 ): Promise<Doc<"intents">[]> {
   const live = await ctx.db
     .query("intents")
@@ -243,7 +252,7 @@ async function loadActiveIntents(
       q.eq("tenant", tenant).eq("state", "quiet"),
     )
     .collect();
-  return [...live, ...quiet];
+  return [...live, ...quiet].filter(await openTo(ctx, tenant, login));
 }
 
 function buildIntentViews(
@@ -299,8 +308,9 @@ function buildIntentViews(
 async function loadIntentViews(
   ctx: QueryCtx,
   tenant: string,
+  login: string,
 ): Promise<IntentView[]> {
-  const intents = await loadActiveIntents(ctx, tenant);
+  const intents = await loadActiveIntents(ctx, tenant, login);
   const overlaps = await ctx.db
     .query("overlaps")
     .withIndex("by_active", (q) => q.eq("active", true))
@@ -325,9 +335,11 @@ async function unannouncedRows(
     .query("gh_activity")
     .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
     .collect();
+  const open = await openTo(ctx, tenant, viewerLogin);
   return rows
     .filter(
       (r) =>
+        open(r) &&
         r.matchedIntentId === undefined &&
         !r.ignored &&
         now - r.firstSeenAt >= UNANNOUNCED_GRACE_MS,
@@ -371,7 +383,7 @@ export const shell = query({
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
     const now = Date.now();
-    const intents = await loadActiveIntents(ctx, tenant);
+    const intents = await loadActiveIntents(ctx, tenant, s.login);
     const live = intents.filter((i) => i.state === "live");
     const asks = await visibleAsks(ctx, tenant, s.login);
     const forYou = asks.filter(
@@ -405,10 +417,10 @@ export const shell = query({
     }
     const repos = new Map<string, number>();
     for (const i of live) repos.set(i.repo, (repos.get(i.repo) ?? 0) + 1);
-    for (const l of landings) if (!repos.has(l.repo)) repos.set(l.repo, 0);
+    for (const l of landings.filter(await openTo(ctx, tenant, s.login))) if (!repos.has(l.repo)) repos.set(l.repo, 0);
     for (const i of intents) if (!repos.has(i.repo)) repos.set(i.repo, 0);
 
-    const projectsData = await listProjectsCore(ctx, { tenant });
+    const projectsData = await listProjectsCore(ctx, { tenant, viewerLogin: s.login });
     for (const p of projectsData.projects) {
       for (const r of p.repos) if (!repos.has(r)) repos.set(r, 0);
     }
@@ -459,8 +471,9 @@ export const now = query({
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
     const at = Date.now();
+    const open = await openTo(ctx, tenant, s.login);
 
-    const intents = await loadIntentViews(ctx, tenant);
+    const intents = await loadIntentViews(ctx, tenant, s.login);
     const landings = (
       await ctx.db
         .query("landings")
@@ -469,7 +482,9 @@ export const now = query({
         )
         .order("desc")
         .collect()
-    ).map(toLandingView);
+    )
+      .filter(open)
+      .map(toLandingView);
     const membership = await loadTenantMembership(ctx, tenant, {
       viewerLogin: s.login,
       now: at,
@@ -496,6 +511,7 @@ export const now = query({
       const hit = recentAll
         .filter(
           (l) =>
+            open(l) &&
             l.repo === i.repo && l.login !== s.login && l.landedAt >= i.createdAt,
         )
         .sort((a, b) => b.landedAt - a.landedAt)[0];
@@ -633,11 +649,12 @@ export const intent = query({
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
       .first();
-    if (!row || row.tenant !== tenant) {
+    const open = await openTo(ctx, tenant, s.login);
+    if (!row || row.tenant !== tenant || !open(row)) {
       return { ok: false as const, error: "not_found" as const };
     }
 
-    const all = await loadActiveIntents(ctx, tenant);
+    const all = await loadActiveIntents(ctx, tenant, s.login);
     const byId = new Map(all.map((i) => [i.intentId, i]));
     byId.set(row.intentId, row);
     const rawOvRows = [
@@ -658,7 +675,7 @@ export const intent = query({
             .query("intents")
             .withIndex("by_intentId", (q) => q.eq("intentId", id))
             .first();
-          if (other && other.tenant === tenant) byId.set(id, other);
+          if (other && other.tenant === tenant && open(other)) byId.set(id, other);
         }
       }
     }
@@ -772,7 +789,7 @@ export const person = query({
     const p = membership.peopleByLogin.get(login);
     if (!p) return { ok: false as const, error: "not_found" as const };
 
-    const intents = (await loadIntentViews(ctx, tenant)).filter(
+    const intents = (await loadIntentViews(ctx, tenant, s.login)).filter(
       (i) => i.login === login,
     );
     const actors = await loadTenantActorsForLogin(ctx, tenant, login);
@@ -785,6 +802,7 @@ export const person = query({
         .order("desc")
         .collect()
     )
+      .filter(await openTo(ctx, tenant, s.login))
       .filter((l) => l.login === login)
       .map(toLandingView);
 
@@ -848,8 +866,11 @@ export const repo = query({
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
     const repo = normalizeRepo(args.repo);
+    if (!(await openTo(ctx, tenant, s.login))({ repo })) {
+      return { ok: false as const, error: "not_found" as const };
+    }
     const at = Date.now();
-    const intents = (await loadIntentViews(ctx, tenant)).filter(
+    const intents = (await loadIntentViews(ctx, tenant, s.login)).filter(
       (i) => i.repo === repo,
     );
     const landings = (
@@ -871,7 +892,7 @@ export const repo = query({
         overlapPairs.add([i.intentId, o.otherIntentId].sort().join("::"));
       }
     }
-    const repoProjects = (await listProjectsCore(ctx, { tenant, repo })).projects;
+    const repoProjects = (await listProjectsCore(ctx, { tenant, viewerLogin: s.login, repo })).projects;
     const repoItems = (
       await listItemsCore(ctx, {
         tenant,
@@ -944,7 +965,7 @@ export const asks = query({
       viewerLogin: s.login,
       now: at,
     });
-    const intents = await loadActiveIntents(ctx, tenant);
+    const intents = await loadActiveIntents(ctx, tenant, s.login);
     return {
       ok: true as const,
       org: orgFor(tenant),
@@ -983,14 +1004,17 @@ export const unannounced = query({
       s.login,
       membership.aliases,
     );
-    const all = await ctx.db
-      .query("gh_activity")
-      .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
-      .collect();
+    const all = (
+      await ctx.db
+        .query("gh_activity")
+        .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
+        .collect()
+    ).filter(await openTo(ctx, tenant, s.login));
     const ignoredThisWeek = all.filter(
       (r) => r.ignored && r.matchedIntentId === undefined && at - r.firstSeenAt < 7 * DAY_MS,
     ).length;
     const participation = await participationCore(ctx, {
+      viewerLogin: s.login,
       tenant,
       now: at,
     });
@@ -1047,10 +1071,11 @@ export const search = query({
         .order("desc")
         .take(400)
     )
+      .filter(await openTo(ctx, tenant, s.login))
       .filter((l) => hit(l.whatExists) || hit(l.repo) || l.files.some(hit))
       .slice(0, 8)
       .map(toLandingView);
-    const intents = (await loadIntentViews(ctx, tenant))
+    const intents = (await loadIntentViews(ctx, tenant, s.login))
       .filter((i) => hit(i.what) || hit(i.repo) || i.areas.some(hit) || i.files.some(hit))
       .slice(0, 8);
     const asks = (await visibleAsks(ctx, tenant, s.login))
@@ -1058,7 +1083,7 @@ export const search = query({
       .slice(0, 6)
       .map((a) => toAskView(a, s.login));
     const kn = await searchCore(ctx, { q, limit: 8 });
-    const projectList = (await listProjectsCore(ctx, { tenant })).projects
+    const projectList = (await listProjectsCore(ctx, { tenant, viewerLogin: s.login })).projects
       .filter(
         (p) =>
           hit(p.name) ||
@@ -1267,7 +1292,7 @@ export const postIntent = mutation({
         .query("intents")
         .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId!))
         .first();
-      if (!own || own.tenant !== me.tenant) return fail("not_found");
+      if (!own || own.tenant !== me.tenant || !(await openTo(ctx, me.tenant, me.login))(own)) return fail("not_found");
       if (own.login !== me.login) return fail("forbidden");
       if (own.state !== "live" && own.state !== "quiet") return fail("not_active");
     }
@@ -1315,7 +1340,7 @@ export const dropIntent = mutation({
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", args.intentId))
       .first();
-    if (!row || row.tenant !== me.tenant) return fail("not_found");
+    if (!row || row.tenant !== me.tenant || !(await openTo(ctx, me.tenant, me.login))(row)) return fail("not_found");
     if (row.login !== me.login) return fail("forbidden");
     await ctx.runMutation(internal.intents.dropIntent, {
       actor: `${me.login}/web`,
@@ -1334,7 +1359,7 @@ export const ignoreActivity = mutation({
     if (!me) return NOT_SIGNED_IN;
     const id = ctx.db.normalizeId("gh_activity", args.id);
     const row = id ? await ctx.db.get(id) : null;
-    if (!row || row.tenant !== me.tenant) return fail("not_found");
+    if (!row || row.tenant !== me.tenant || !(await openTo(ctx, me.tenant, me.login))(row)) return fail("not_found");
     // Hidden until its next push: github.processEvent clears `ignored` then.
     await ctx.db.patch(row._id, { ignored: true });
     return { ok: true as const };
@@ -1351,7 +1376,7 @@ export const ackOverlap = mutation({
       .query("overlaps")
       .withIndex("by_overlapKey", (q) => q.eq("overlapKey", args.overlapKey))
       .first();
-    if (!ov) return fail("not_found");
+    if (!ov || !(await openTo(ctx, me.tenant, me.login))(ov)) return fail("not_found");
     const sides = await Promise.all(
       [ov.a, ov.b].map((id) =>
         ctx.db
@@ -1385,7 +1410,7 @@ export const writeLanding = mutation({
       .query("landings")
       .withIndex("by_landingId", (q) => q.eq("landingId", args.landingId))
       .first();
-    if (!row || row.tenant !== me.tenant) return fail("not_found");
+    if (!row || row.tenant !== me.tenant || !(await openTo(ctx, me.tenant, me.login))(row)) return fail("not_found");
     if (row.login !== me.login) return fail("forbidden");
     const line = sanitizeOneLine(args.whatExists, 120);
     if (!line) return fail("text_required");
@@ -1416,11 +1441,12 @@ export const projectsList = query({
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
     const list = await listProjectsCore(ctx, {
+      viewerLogin: s.login,
       tenant,
       status: args.status,
       repo: args.repo,
     });
-    const participation = await participationCore(ctx, { tenant });
+    const participation = await participationCore(ctx, { tenant, viewerLogin: s.login });
     const onboarding = await onboardingCore(ctx, {
       tenant,
       actor: `${s.login}/web`,
@@ -1463,6 +1489,7 @@ export const projectDetail = query({
       projectId: detail.project.projectId,
     });
     const exported = await exportProjectCore(ctx, {
+      viewerLogin: s.login,
       tenant,
       projectId: detail.project.projectId,
     });

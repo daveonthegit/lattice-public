@@ -51,6 +51,8 @@ import {
   type ProjectVision,
   type WorkItemState,
 } from "./lib/projects";
+import { activeProjects, closeTo, openStack, tenantItems } from "./lib/coord";
+import { shutRepos } from "./lib/access";
 import {
   normalizeLogin,
   normalizeRepo,
@@ -211,9 +213,17 @@ export interface ParticipationView {
   people: ParticipationPersonView[];
 }
 
-function enrichItems(rows: Doc<"work_items">[]): WorkItemView[] {
+/** Without a viewer nobody is allowed in: every repository GitHub decides about is closed. */
+const viewerOf = (a: { viewerLogin?: string }) => normalizeLogin(a.viewerLogin ?? "");
+const inRepo = (shut: Set<string>) => (r: { repo?: string }) => !!r.repo && shut.has(r.repo);
+
+/** What the viewer may see of `rows`. Work in a closed repository still holds other work up, but is not named. */
+function enrichItems(rows: Doc<"work_items">[], shut: Set<string>): WorkItemView[] {
+  const closed = new Set(rows.filter(inRepo(shut)).map((r) => r.itemId));
+  const named = (ids: string[]) => ids.filter((id) => !closed.has(id));
   const stateById = new Map(rows.map((r) => [r.itemId, r.state]));
-  return [...rows]
+  return rows
+    .filter((r) => !closed.has(r.itemId))
     .sort(compareWorkItems)
     .map((r) => {
       const unmetDependencies = r.dependsOn.filter(
@@ -244,8 +254,8 @@ function enrichItems(rows: Doc<"work_items">[]): WorkItemView[] {
         claimLeaseUntil: r.claimLeaseUntil,
         claimVersion: r.claimVersion,
         blockedReason: r.blockedReason,
-        dependsOn: r.dependsOn,
-        unmetDependencies,
+        dependsOn: named(r.dependsOn),
+        unmetDependencies: named(unmetDependencies),
         isBlocked,
         isClaimable,
         linkedIntentIds: r.linkedIntentIds,
@@ -432,7 +442,7 @@ export async function getVisionCore(
 
 export async function listProjectsCore(
   ctx: QueryCtx,
-  args: { tenant: string; status?: string; repo?: string },
+  args: { tenant: string; viewerLogin?: string; status?: string; repo?: string },
 ) {
   const tenant = args.tenant.trim().toLowerCase();
   const statusFilter =
@@ -461,7 +471,7 @@ export async function listProjectsCore(
     .query("work_items")
     .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
     .collect();
-  const enrichedAll = enrichItems(allItems);
+  const enrichedAll = enrichItems(allItems, await shutRepos(ctx, { tenant, login: viewerOf(args) }));
 
   const itemsByProject = new Map<string, WorkItemView[]>();
   for (const it of enrichedAll) {
@@ -514,7 +524,7 @@ export async function listItemsCore(
         .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
         .collect()
     : allTenantItems;
-  const enrichedAll = enrichItems(depRows);
+  const enrichedAll = enrichItems(depRows, await shutRepos(ctx, { tenant, login: viewerLogin }));
   let items = projectSlug
     ? enrichedAll.filter((it) => it.projectId === projectSlug)
     : enrichedAll;
@@ -562,7 +572,7 @@ export async function listItemsCore(
 
 export async function participationCore(
   ctx: QueryCtx,
-  args: { tenant: string; projectId?: string; now?: number },
+  args: { tenant: string; viewerLogin?: string; projectId?: string; now?: number },
 ): Promise<ParticipationView | null> {
   const tenant = args.tenant.trim().toLowerCase();
   const now = args.now ?? Date.now();
@@ -583,9 +593,11 @@ export async function participationCore(
     .query("work_items")
     .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
     .collect();
+  const shut = await shutRepos(ctx, { tenant, login: viewerOf(args), now });
+  const openItems = allTenantItems.filter((it) => !inRepo(shut)(it));
   const tenantItems = project
-    ? allTenantItems.filter((it) => it.projectId === project.projectId)
-    : allTenantItems;
+    ? openItems.filter((it) => it.projectId === project.projectId)
+    : openItems;
 
   const tenantMilestones = await ctx.db
     .query("milestones")
@@ -618,18 +630,22 @@ export async function participationCore(
       q.eq("tenant", tenant).eq("state", "quiet"),
     )
     .collect();
-  const activeIntents = [...liveIntents, ...quietIntents];
+  const activeIntents = [...liveIntents, ...quietIntents].filter((r) => !shut.has(r.repo));
 
-  const landings = await ctx.db
-    .query("landings")
-    .withIndex("by_tenant_landedAt", (q) => q.eq("tenant", tenant))
-    .order("desc")
-    .take(200);
+  const landings = (
+    await ctx.db
+      .query("landings")
+      .withIndex("by_tenant_landedAt", (q) => q.eq("tenant", tenant))
+      .order("desc")
+      .take(200)
+  ).filter((r) => !shut.has(r.repo));
 
-  const ghRows = await ctx.db
-    .query("gh_activity")
-    .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
-    .collect();
+  const ghRows = (
+    await ctx.db
+      .query("gh_activity")
+      .withIndex("by_tenant", (q) => q.eq("tenant", tenant))
+      .collect()
+  ).filter((r) => !shut.has(r.repo));
   const openUnannouncedAll = ghRows.filter(
     (r) =>
       r.matchedIntentId === undefined &&
@@ -922,7 +938,8 @@ export async function showProjectCore(
     .query("work_items")
     .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
     .collect();
-  const enrichedAll = enrichItems(allTenantItems);
+  const shut = await shutRepos(ctx, { tenant, login: viewerLogin, now });
+  const enrichedAll = enrichItems(allTenantItems, shut);
   const items = enrichedAll.filter((it) => it.projectId === project.projectId);
 
   const milestones = toMilestoneViews(milestonesRaw, items);
@@ -953,7 +970,7 @@ export async function showProjectCore(
       .query("intents")
       .withIndex("by_intentId", (q) => q.eq("intentId", id))
       .first();
-    if (row && row.tenant === tenant) {
+    if (row && row.tenant === tenant && !shut.has(row.repo)) {
       linkedIntents.push({
         intentId: row.intentId,
         repo: row.repo,
@@ -1010,7 +1027,7 @@ export async function showProjectCore(
       .query("landings")
       .withIndex("by_landingId", (q) => q.eq("landingId", id))
       .first();
-    if (row && row.tenant === tenant) {
+    if (row && row.tenant === tenant && !shut.has(row.repo)) {
       linkedLandings.push({
         landingId: row.landingId,
         repo: row.repo,
@@ -1025,6 +1042,7 @@ export async function showProjectCore(
   const participation = (await participationCore(ctx, {
     tenant,
     projectId: project.projectId,
+    viewerLogin,
     now,
   }))!;
 
@@ -1066,7 +1084,7 @@ export async function showProjectCore(
 
 export async function exportProjectCore(
   ctx: QueryCtx,
-  args: { tenant: string; projectId: string },
+  args: { tenant: string; projectId: string; viewerLogin?: string },
 ) {
   const tenant = args.tenant.trim().toLowerCase();
   const slug = normalizeSlug(args.projectId) ?? args.projectId.toLowerCase();
@@ -1087,14 +1105,15 @@ export async function exportProjectCore(
       .collect()
   ).sort((a, b) => a.order - b.order || a.createdAt - b.createdAt);
 
-  const items = (
-    await ctx.db
-      .query("work_items")
-      .withIndex("by_tenant_project", (q) =>
-        q.eq("tenant", tenant).eq("projectId", project.projectId),
-      )
-      .collect()
-  ).sort(compareWorkItems);
+  const shut = await shutRepos(ctx, { tenant, login: viewerOf(args) });
+  const all = await ctx.db
+    .query("work_items")
+    .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
+    .collect();
+  const closed = new Set(all.filter(inRepo(shut)).map((it) => it.itemId));
+  const items = all
+    .filter((it) => it.projectId === project.projectId && !closed.has(it.itemId))
+    .sort(compareWorkItems);
 
   const keyByItemId = new Map(
     items.map((it) => [it.itemId, it.externalKey ?? it.itemId]),
@@ -1133,7 +1152,7 @@ export async function exportProjectCore(
       rank: it.rank,
       size: it.size,
       labels: it.labels,
-      dependsOn: it.dependsOn.map((dep) => keyByItemId.get(dep) ?? dep),
+      dependsOn: it.dependsOn.filter((dep) => !closed.has(dep)).map((dep) => keyByItemId.get(dep) ?? dep),
       ownerLogin: it.ownerLogin,
       blockedReason: it.blockedReason,
       completedSummary: it.completedSummary,
@@ -1362,6 +1381,7 @@ export async function upsertProjectCore(
           q.eq("tenant", tenant).eq("projectId", slug),
         )
         .collect(),
+      await shutRepos(ctx, { tenant, login, now }),
     );
     return {
       ok: true as const,
@@ -1604,6 +1624,7 @@ export async function upsertMilestoneCore(
           q.eq("tenant", tenant).eq("projectId", projectSlug),
         )
         .collect(),
+      await shutRepos(ctx, { tenant, login: args.login, now }),
     );
     const [view] = toMilestoneViews([updated], items);
     return {
@@ -1713,6 +1734,10 @@ export async function createItemCore(
     return { ok: false as const, status: 404, error: "project_not_found" };
   }
 
+  const shut = await shutRepos(ctx, { tenant, login, now });
+  if (args.repo && shut.has(normalizeRepo(args.repo))) {
+    return { ok: false as const, status: 404, error: "repo_not_open" };
+  }
   const externalKey = normalizeExternalKey(args.externalKey);
   if (externalKey) {
     const prior = await ctx.db
@@ -1724,9 +1749,13 @@ export async function createItemCore(
           .eq("externalKey", externalKey),
       )
       .first();
+    // The key is taken, by work the caller may not know about.
+    if (prior && inRepo(shut)(prior)) {
+      return { ok: false as const, status: 409, error: "external_key_in_use" };
+    }
     if (prior) {
       const { all } = await buildDepGraph(ctx, tenant);
-      const view = enrichItems(all).find((x) => x.itemId === prior.itemId)!;
+      const view = enrichItems(all, shut).find((x) => x.itemId === prior.itemId)!;
       return {
         ok: true as const,
         status: 200,
@@ -1771,7 +1800,7 @@ export async function createItemCore(
   const { all, byId } = await buildDepGraph(ctx, tenant);
   const dependsOn = normalizeIdList(args.dependsOn);
   for (const depId of dependsOn) {
-    if (!byId.has(depId)) {
+    if (!byId.has(depId) || inRepo(shut)(byId.get(depId)!)) {
       return {
         ok: false as const,
         status: 400,
@@ -1851,7 +1880,7 @@ export async function createItemCore(
     },
   });
 
-  const view = enrichItems([...all, created]).find((x) => x.itemId === itemId)!;
+  const view = enrichItems([...all, created], shut).find((x) => x.itemId === itemId)!;
   return {
     ok: true as const,
     status: 200,
@@ -1899,7 +1928,8 @@ export async function changeItemCore(
     .query("work_items")
     .withIndex("by_itemId", (q) => q.eq("itemId", args.itemId))
     .first();
-  if (!item || item.tenant !== tenant) {
+  const shut = await shutRepos(ctx, { tenant, login, now });
+  if (!item || item.tenant !== tenant || inRepo(shut)(item)) {
     return { ok: false as const, status: 404, error: "not_found" };
   }
 
@@ -1908,7 +1938,7 @@ export async function changeItemCore(
     item.claimVersion !== args.expectedVersion
   ) {
     const { all } = await buildDepGraph(ctx, tenant);
-    const view = enrichItems(all).find((x) => x.itemId === item.itemId)!;
+    const view = enrichItems(all, shut).find((x) => x.itemId === item.itemId)!;
     return {
       ok: false as const,
       status: 409,
@@ -1938,6 +1968,10 @@ export async function changeItemCore(
       ownerLogin: item.ownerLogin,
       ownerActor: item.ownerActor,
     };
+  }
+
+  if (args.repo && shut.has(normalizeRepo(args.repo))) {
+    return { ok: false as const, status: 404, error: "repo_not_open" };
   }
 
   const nextState = args.state ?? item.state;
@@ -1991,9 +2025,10 @@ export async function changeItemCore(
   const { all, byId, graph } = await buildDepGraph(ctx, tenant);
   let nextDeps = item.dependsOn;
   if (args.dependsOn !== undefined) {
+    const hidden = item.dependsOn.filter((id) => byId.has(id) && inRepo(shut)(byId.get(id)!));
     nextDeps = normalizeIdList(args.dependsOn);
     for (const depId of nextDeps) {
-      if (!byId.has(depId)) {
+      if (!byId.has(depId) || inRepo(shut)(byId.get(depId)!)) {
         return {
           ok: false as const,
           status: 400,
@@ -2002,6 +2037,8 @@ export async function changeItemCore(
         };
       }
     }
+    // The caller was never told of these, so leaving them out does not remove them.
+    nextDeps = [...nextDeps, ...hidden];
     if (hasDependencyCycle(item.itemId, nextDeps, graph)) {
       return { ok: false as const, status: 400, error: "dependency_cycle" };
     }
@@ -2132,7 +2169,7 @@ export async function changeItemCore(
   });
 
   const nextAll = all.map((r) => (r._id === updated._id ? updated : r));
-  const view = enrichItems(nextAll).find((x) => x.itemId === item.itemId)!;
+  const view = enrichItems(nextAll, shut).find((x) => x.itemId === item.itemId)!;
   return {
     ok: true as const,
     status: 200,
@@ -2166,12 +2203,13 @@ export async function claimItemCore(
     .query("work_items")
     .withIndex("by_itemId", (q) => q.eq("itemId", args.itemId))
     .first();
-  if (!item || item.tenant !== tenant) {
+  const shut = await shutRepos(ctx, { tenant, login, now });
+  if (!item || item.tenant !== tenant || inRepo(shut)(item)) {
     return { ok: false as const, status: 404, error: "not_found" };
   }
 
-  const { all } = await buildDepGraph(ctx, tenant);
-  const currentView = enrichItems(all).find((x) => x.itemId === item.itemId)!;
+  const { all, byId } = await buildDepGraph(ctx, tenant);
+  const currentView = enrichItems(all, shut).find((x) => x.itemId === item.itemId)!;
 
   if (isClosedState(item.state)) {
     return {
@@ -2241,7 +2279,8 @@ export async function claimItemCore(
     }
   }
 
-  if (currentView.unmetDependencies.length > 0 && !args.allowBlocked) {
+  // The view leaves out closed work, which holds this up all the same.
+  if (item.dependsOn.some((depId) => byId.get(depId)?.state !== "done") && !args.allowBlocked) {
     return {
       ok: false as const,
       status: 409,
@@ -2353,7 +2392,7 @@ export async function claimItemCore(
   });
 
   const nextAll = all.map((r) => (r._id === updated._id ? updated : r));
-  const view = enrichItems(nextAll).find((x) => x.itemId === item.itemId)!;
+  const view = enrichItems(nextAll, shut).find((x) => x.itemId === item.itemId)!;
   return {
     ok: true as const,
     status: 200,
@@ -2388,12 +2427,13 @@ export async function releaseItemCore(
     .query("work_items")
     .withIndex("by_itemId", (q) => q.eq("itemId", args.itemId))
     .first();
-  if (!item || item.tenant !== tenant) {
+  const shut = await shutRepos(ctx, { tenant, login, now });
+  if (!item || item.tenant !== tenant || inRepo(shut)(item)) {
     return { ok: false as const, status: 404, error: "not_found" };
   }
 
   const { all } = await buildDepGraph(ctx, tenant);
-  const currentView = enrichItems(all).find((x) => x.itemId === item.itemId)!;
+  const currentView = enrichItems(all, shut).find((x) => x.itemId === item.itemId)!;
 
   if (
     args.expectedVersion !== undefined &&
@@ -2472,7 +2512,7 @@ export async function releaseItemCore(
   });
 
   const nextAll = all.map((r) => (r._id === updated._id ? updated : r));
-  const view = enrichItems(nextAll).find((x) => x.itemId === item.itemId)!;
+  const view = enrichItems(nextAll, shut).find((x) => x.itemId === item.itemId)!;
   return {
     ok: true as const,
     status: 200,
@@ -2513,12 +2553,13 @@ export async function handoffItemCore(
     .query("work_items")
     .withIndex("by_itemId", (q) => q.eq("itemId", args.itemId))
     .first();
-  if (!item || item.tenant !== tenant) {
+  const shut = await shutRepos(ctx, { tenant, login, now });
+  if (!item || item.tenant !== tenant || inRepo(shut)(item)) {
     return { ok: false as const, status: 404, error: "not_found" };
   }
 
   const { all } = await buildDepGraph(ctx, tenant);
-  const currentView = enrichItems(all).find((x) => x.itemId === item.itemId)!;
+  const currentView = enrichItems(all, shut).find((x) => x.itemId === item.itemId)!;
 
   if (isClosedState(item.state)) {
     return {
@@ -2631,7 +2672,7 @@ export async function handoffItemCore(
   });
 
   const nextAll = all.map((r) => (r._id === updated._id ? updated : r));
-  const view = enrichItems(nextAll).find((x) => x.itemId === item.itemId)!;
+  const view = enrichItems(nextAll, shut).find((x) => x.itemId === item.itemId)!;
   return {
     ok: true as const,
     status: 200,
@@ -2901,6 +2942,7 @@ export async function syncProjectCore(
     .query("work_items")
     .withIndex("by_tenant_project", (q) => q.eq("tenant", tenant))
     .collect();
+  const shut = await shutRepos(ctx, { tenant, login, now });
   const projectItems = allTenantItems.filter((r) => r.projectId === projectSlug);
   const existingByItemId = new Map(allTenantItems.map((r) => [r.itemId, r]));
   const existingByExternalKey = new Map<string, Doc<"work_items">>();
@@ -2958,6 +3000,12 @@ export async function syncProjectCore(
       (extKey && existingByExternalKey.get(extKey)) ||
       null;
     const key = extKey ?? it.itemId ?? `item-${idx}`;
+    if (it.repo && shut.has(normalizeRepo(it.repo))) {
+      return { ok: false as const, status: 404, error: "repo_not_open", item: key };
+    }
+    if (matched && inRepo(shut)(matched)) {
+      return { ok: false as const, status: 409, error: "external_key_in_use", item: key };
+    }
     const resolvedItemId = matched
       ? matched.itemId
       : dryRun
@@ -2974,7 +3022,7 @@ export async function syncProjectCore(
   for (const r of allTenantItems) mergedGraph.set(r.itemId, r.dependsOn);
   const resolvedDepsByItemId = new Map<string, string[]>();
   const knownItemIds = new Set([
-    ...allTenantItems.map((r) => r.itemId),
+    ...allTenantItems.filter((r) => !inRepo(shut)(r)).map((r) => r.itemId),
     ...plannedEntries.map((e) => e.resolvedItemId),
   ]);
 
@@ -2995,7 +3043,7 @@ export async function syncProjectCore(
     for (const ref of normalizeIdList(rawDeps)) {
       const target =
         itemMap[ref] ??
-        existingByExternalKey.get(ref)?.itemId ??
+        [existingByExternalKey.get(ref)].find((r) => r && !inRepo(shut)(r))?.itemId ??
         (knownItemIds.has(ref) ? ref : null);
       if (!target) {
         return {
@@ -3007,7 +3055,9 @@ export async function syncProjectCore(
       }
       resolved.push(target);
     }
-    const deduped = [...new Set(resolved)];
+    // What it waits for in a closed repository was never shown to the caller, so it stays.
+    const hidden = (entry.existing?.dependsOn ?? []).filter((id) => existingByItemId.has(id) && inRepo(shut)(existingByItemId.get(id)!));
+    const deduped = [...new Set([...resolved, ...hidden])];
     mergedGraph.set(entry.resolvedItemId, deduped);
     resolvedDepsByItemId.set(entry.resolvedItemId, deduped);
   }
@@ -3316,6 +3366,7 @@ export async function syncProjectCore(
         q.eq("tenant", tenant).eq("projectId", projectSlug),
       )
       .collect(),
+    shut,
   );
 
   return {
@@ -3336,6 +3387,8 @@ export async function attachActivityToWorkItem(
   args: {
     workItemId: string;
     tenant?: string;
+    /** Who asked. Left out when GitHub reports it. */
+    login?: string;
     intentId?: string;
     landingId?: string;
     prUrl?: string;
@@ -3349,6 +3402,7 @@ export async function attachActivityToWorkItem(
     .first();
   if (!item) return;
   if (!args.tenant || item.tenant !== args.tenant.trim().toLowerCase()) return;
+  if (args.login !== undefined && inRepo(await shutRepos(ctx, { tenant: item.tenant, login: normalizeLogin(args.login), now: args.now }))(item)) return;
 
   const nextIntents = args.intentId
     ? normalizeIdList([...item.linkedIntentIds, args.intentId])
@@ -3386,6 +3440,7 @@ export const getVision = internalQuery({
 export const listProjects = internalQuery({
   args: {
     tenant: v.string(),
+    viewerLogin: v.optional(v.string()),
     status: v.optional(v.string()),
     repo: v.optional(v.string()),
   },
@@ -3422,6 +3477,7 @@ export const exportProject = internalQuery({
   args: {
     tenant: v.string(),
     projectId: v.string(),
+    viewerLogin: v.optional(v.string()),
   },
   handler: async (ctx, args) => exportProjectCore(ctx, args),
 });
@@ -3430,6 +3486,7 @@ export const getParticipation = internalQuery({
   args: {
     tenant: v.string(),
     projectId: v.optional(v.string()),
+    viewerLogin: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => participationCore(ctx, args),
@@ -3520,7 +3577,16 @@ export const createItem = internalMutation({
     linkedAskIds: v.optional(v.array(v.string())),
     now: v.optional(v.number()),
   },
-  handler: async (ctx, args) => createItemCore(ctx, args),
+  handler: async (ctx, args) => {
+    const r = await createItemCore(ctx, args);
+    if (!r.ok || !r.created) return r;
+    // The same warning a person gets while typing: where it stands, and what it may repeat.
+    const shut = await shutRepos(ctx, args);
+    const stack = openStack(await tenantItems(ctx, args.tenant), await activeProjects(ctx, args.tenant)).filter((i) => !i.repo || !shut.has(i.repo));
+    const at = stack.findIndex((i) => i.itemId === r.item.itemId) + 1, item = stack[at - 1], id = r.item.itemId;
+    const similar = item ? closeTo(item, stack).map((x) => ({ id: x.item.itemId, title: x.item.title, owner: x.item.ownerLogin, n: stack.indexOf(x.item) + 1 })) : [], s = similar[0];
+    return { ...r, similar, message: `${id} created${at ? `, #${at} on the list` : ""}${s ? `\nIt looks like #${s.n} “${s.title}”${s.owner ? `, with ${s.owner}` : ""}.\n  same work:      lattice item merge ${id} ${s.id}\n  different work: lattice item distinct ${id} ${s.id}` : ""}` };
+  },
 });
 
 export const changeItem = internalMutation({

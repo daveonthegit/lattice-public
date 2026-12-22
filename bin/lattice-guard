@@ -1,0 +1,306 @@
+#!/usr/bin/env node
+// Checks one change against the safeguards of its repository. It reads the
+// change itself, so it needs no language server and no dependency. Only new
+// violations count, and only a rule a person set to "block" can fail the run.
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const TEST = /(^|\/)(tests?|__tests__|spec)\/|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb)$|(^|\/)test_[^/]+\.py$/;
+const CODE = /\.([cm]?[jt]sx?|py|rb|go|rs|java|kt|swift|cs|php|vue|svelte)$/;
+const UI = /\.(css|scss|less|tsx|jsx|vue|svelte|html)$/;
+const NONE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"; // git's empty tree
+
+// ---- small parts, exported for the tests -------------------------------------
+
+export function globToRegExp(glob) {
+  let out = "";
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === "*" && glob[i + 1] === "*") { i++; if (glob[i + 1] === "/") { i++; out += "(?:.*/)?"; } else out += ".*"; }
+    else if (c === "*") out += "[^/]*";
+    else if (c === "?") out += "[^/]";
+    else if (c === "{") { const end = glob.indexOf("}", i); if (end < 0) { out += "\\{"; continue; } out += `(?:${glob.slice(i + 1, end).split(",").map((x) => x.replace(/[.+^$()|[\]\\]/g, "\\$&")).join("|")})`; i = end; }
+    else out += c.replace(/[.+^$()|[\]\\]/g, "\\$&");
+  }
+  return new RegExp(`^${out}$`);
+}
+export const inPaths = (file, globs) => globs.some((g) => globToRegExp(g.endsWith("/") ? `${g}**` : g).test(file));
+/** Names a line by what it says, so moving or indenting it is not a new violation. */
+export const print = (line) => createHash("sha256").update(line.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 16);
+
+/** Every line of a text that breaks a rule. Comments that only mention it are skipped. */
+export function breaks(rule, file, text) {
+  if (!inPaths(file, rule.paths)) return [];
+  const re = new RegExp(rule.pattern);
+  return text.split("\n").flatMap((line, n) => (!/^\s*(\/\/|\*|\/\*|#)/.test(line) && re.test(line) ? [{ path: file, line: n + 1, text: line, print: print(line) }] : []));
+}
+
+/** Violations the change adds: not there before it, not known, not excepted. */
+export function newBreaks(guard, file, before, after, now = Date.now()) {
+  if (!guard.rule) return [];
+  const old = new Map();
+  for (const b of [...breaks(guard.rule, file, before ?? ""), ...(guard.known ?? []).filter((k) => k.path === file)]) old.set(b.print, (old.get(b.print) ?? 0) + (b.line ? 1 : 0));
+  for (const k of guard.known ?? []) if (k.path === file && !old.get(k.print)) old.set(k.print, 1);
+  const excepted = (guard.exceptions ?? []).some((e) => e.path === file && e.until > now);
+  return breaks(guard.rule, file, after).filter((b) => { const n = old.get(b.print) ?? 0; if (n > 0) { old.set(b.print, n - 1); return false; } return true; }).map((b) => ({ ...b, excepted }));
+}
+
+/** Applies a rule's one right answer to the new violations only. */
+export function fixText(guard, text, hits) {
+  const lines = text.split("\n"), re = new RegExp(guard.rule.pattern);
+  for (const h of hits) if (!h.excepted) lines[h.line - 1] = lines[h.line - 1].replace(re, guard.rule.fix);
+  const out = lines.join("\n");
+  // A fix that leaves the violation in place is not a fix.
+  return newBreaks({ ...guard, known: [] }, hits[0].path, "", out).some((b) => hits.some((h) => h.line === b.line)) ? null : out;
+}
+
+const count = (text, re) => (text.match(re) ?? []).length;
+const ASSERT = /\b(expect|assert\w*|should|require\.\w+|t\.(Error|Fatal)\w*)\s*[(.]/g, SKIP = /\b(it|test|describe|context)\.(skip|only|todo|fixme)\b|\b(xit|xdescribe|fdescribe|fit)\s*\(|@pytest\.mark\.skip|@unittest\.skip|\bt\.Skip\w*\(|@Ignore\b|@Disabled\b/g;
+const RETRY = /\bretr(y|ies)\s*[:=(]\s*[1-9]|jest\.retryTimes|flaky\s*\(/g, CASES = /\b(it|test)(\.each[^(]*)?\s*[(`]|^\s*(async\s+)?def test_|^func Test/gm;
+/** How a test file lost strength between two versions. */
+export function weakened(file, before, after) {
+  if (!TEST.test(file) || before === null) return [];
+  if (after === null) return [`${file} was deleted`];
+  const out = [], less = (re, what) => { const d = count(before, re) - count(after, re); if (d > 0) out.push(`${file} has ${d} fewer ${what}${d === 1 ? "" : "s"}`); };
+  const more = (re, what) => { if (count(after, re) > count(before, re)) out.push(`${file} ${what}`); };
+  less(CASES, "test"); less(ASSERT, "assertion"); more(SKIP, "skips or narrows tests"); more(RETRY, "retries failing tests");
+  return out;
+}
+
+const SILENCE = /eslint-disable|@ts-ignore|@ts-nocheck|@ts-expect-error|biome-ignore|#\s*noqa|#\s*type:\s*ignore|\/\/\s*nolint|#\[allow\(|@SuppressWarnings|\bas any\b/;
+const DEBT = /\b(TODO|FIXME|HACK|XXX)\b/;
+export const addedLines = (before, after, re) => { const old = new Map(); for (const l of (before ?? "").split("\n")) old.set(l.trim(), (old.get(l.trim()) ?? 0) + 1); return after.split("\n").flatMap((l, n) => { const k = l.trim(), c = old.get(k) ?? 0; if (c) { old.set(k, c - 1); return []; } return re.test(l) ? [n + 1] : []; }); };
+
+export function importsOf(text) {
+  return [...text.matchAll(/\b(?:from|import|require\()\s*\(?\s*["']([^"']+)["']/g)].map((m) => m[1]);
+}
+export function crossed(bounds, file, text) {
+  return importsOf(text).flatMap((spec) => {
+    const to = spec.startsWith(".") ? path.posix.normalize(path.posix.join(path.posix.dirname(file), spec)) : spec.replace(/^[@~]\//, "src/");
+    return bounds.filter((b) => inPaths(file, [b.from]) && inPaths(to, [b.never]) || (inPaths(file, [b.from]) && inPaths(`${to}/x`, [b.never]))).map((b) => ({ spec, bound: b }));
+  });
+}
+/** Length of the longest function-like block, counted by braces. */
+export function longest(text) {
+  let best = 0; const open = [];
+  text.split("\n").forEach((l, n) => { for (const c of l.replace(/(["'`]).*?\1/g, "")) { if (c === "{") open.push({ n, fn: /=>|function|\)\s*(:\s*[^{]+)?\{/.test(l) }); else if (c === "}") { const o = open.pop(); if (o?.fn) best = Math.max(best, n - o.n); } } });
+  return best;
+}
+
+export function riskOf({ files, lines, risky }) {
+  const only = (re) => files.every((f) => re.test(f));
+  if (risky.length) return { risk: "high", why: `It touches ${risky[0].path}: ${risky[0].why}.` };
+  if (files.length > 25 || lines > 800) return { risk: "high", why: `It changes ${files.length} files and ${lines} lines.` };
+  if (only(/\.(md|mdx|txt)$/) || (only(TEST) && lines < 200)) return { risk: "low", why: "It changes only words or tests." };
+  return { risk: "normal", why: "An ordinary change." };
+}
+
+// ---- git and commands ----------------------------------------------------------
+
+const root = () => git(["rev-parse", "--show-toplevel"], process.cwd());
+function git(args, cwd) { return execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 256 << 20, stdio: ["ignore", "pipe", "pipe"] }).trimEnd(); }
+const show = (top, ref, file) => { try { return execFileSync("git", ["show", `${ref}:${file}`], { cwd: top, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "ignore"] }); } catch { return null; } };
+const readHere = (top, file) => { try { return readFileSync(path.join(top, file), "utf8"); } catch { return null; } };
+const shell = (command, cwd, minutes = 20) => { const r = spawnSync("sh", ["-c", command], { cwd, encoding: "utf8", timeout: minutes * 60_000, maxBuffer: 64 << 20, env: { ...process.env, CI: "1" } }); return { ok: r.status === 0, out: `${r.stdout ?? ""}${r.stderr ?? ""}` }; };
+
+function lattice(op, args, key) {
+  const r = spawnSync(process.env.LATTICE_BIN || path.join(HERE, "lattice"), ["do", op, "--json", "--args-json", JSON.stringify(args), ...(key ? ["--key", key] : [])], { encoding: "utf8", maxBuffer: 64 << 20 });
+  try { return JSON.parse(r.stdout.trim().split("\n").pop()); } catch { return { ok: false, say: (r.stderr || "Lattice did not answer.").trim() }; }
+}
+
+function change(top, baseRef) {
+  const base = baseRef ? git(["merge-base", baseRef, "HEAD"], top) : NONE;
+  const sha = git(["rev-parse", "HEAD"], top), dirty = git(["status", "--porcelain"], top) !== "";
+  const raw = git(["diff", "--name-status", "--no-renames", "-z", base, "HEAD"], top).split("\0").filter(Boolean), files = [];
+  for (let i = 0; i < raw.length; i += 2) files.push({ path: raw[i + 1], gone: raw[i] === "D", fresh: raw[i] === "A" });
+  const lines = git(["diff", "--numstat", base, "HEAD"], top).split("\n").filter(Boolean).reduce((n, l) => { const [a, d] = l.split("\t"); return n + (Number(a) || 0) + (Number(d) || 0); }, 0);
+  return { base, sha, dirty, files, lines };
+}
+
+/** Runs something in a clean copy of one revision, so nothing half-saved can help it pass. */
+function inCopy(top, ref, use) {
+  const dir = mkdtempSync(path.join(tmpdir(), "lattice-guard-")), copy = path.join(dir, "copy");
+  try {
+    git(["worktree", "add", "--detach", "--force", copy, ref], top);
+    for (const d of ["node_modules", ".venv", "vendor"]) if (existsSync(path.join(top, d)) && !existsSync(path.join(copy, d))) symlinkSync(path.join(top, d), path.join(copy, d));
+    return use(copy);
+  } finally {
+    try { git(["worktree", "remove", "--force", copy], top); } catch { /* removed below */ }
+    rmSync(dir, { recursive: true, force: true });
+    try { git(["worktree", "prune"], top); } catch { /* nothing to prune */ }
+  }
+}
+
+/** File names come from the change, so they are never read as shell. */
+export const quoted = (files) => files.map((f) => `'${f.replace(/'/g, "'\\''")}'`).join(" ");
+function testCommand(top, files, given) {
+  if (given) return given.includes("{files}") ? given.replace("{files}", () => quoted(files)) : given;
+  const pkg = JSON.parse(readHere(top, "package.json") ?? "{}"), deps = { ...pkg.dependencies, ...pkg.devDependencies }, list = quoted(files);
+  return deps.vitest ? `npx --no-install vitest run ${list}` : deps.jest ? `npx --no-install jest ${list}` : /node --test/.test(pkg.scripts?.test ?? "") ? `node --test ${list}` : files.every((f) => f.endsWith(".py")) ? `python3 -m pytest -q ${list}` : null;
+}
+
+function proveTests(top, c, given) {
+  const files = c.files.filter((f) => !f.gone && TEST.test(f.path) && CODE.test(f.path)).map((f) => f.path);
+  if (!files.length) return { once: { state: "note", text: "No test was added or changed." }, clean: { state: "note", text: "No test was added or changed." } };
+  const run = testCommand(top, files, given);
+  if (!run) return { once: { state: "open", text: "Say how to run one test file with --test." }, clean: { state: "open", text: "Say how to run one test file with --test." } };
+  return inCopy(top, c.sha, (copy) => {
+    const passes = [0, 1, 2].map(() => shell(run, copy).ok), good = passes.filter(Boolean).length;
+    // The old code with the new tests: this is the run that must fail.
+    const support = c.files.filter((f) => TEST.test(f.path) || /(^|\/)fixtures?\//.test(f.path)).map((f) => f.path), code = c.files.filter((f) => !support.includes(f.path));
+    if (!code.length) return { once: { state: "note", text: "Only tests changed, so there is no earlier code to try them on." }, clean: cleanRow(good) };
+    for (const f of code) { if (f.fresh) git(["rm", "-qf", "--", f.path], copy); else git(["checkout", "-q", c.base, "--", f.path], copy); }
+    const failsOnOld = !shell(run, copy).ok;
+    return { once: failsOnOld && good ? { state: "ok", text: `${files.length} test ${files.length === 1 ? "file fails" : "files fail"} on the code before the change.` } : { state: "failed", text: good ? "The new tests also pass on the code before the change, so they prove nothing about it." : "The tests do not pass, so failing earlier says nothing." }, clean: cleanRow(good) };
+  });
+}
+const cleanRow = (good) => ({ state: good === 3 ? "ok" : "failed", text: good === 3 ? "Passed three times in a row, with no retries." : `Passed ${good} of 3 times.` });
+
+// ---- commands --------------------------------------------------------------------
+
+function options(argv) { const o = { _: [] }; for (let i = 0; i < argv.length; i++) { const a = argv[i]; if (!a.startsWith("--")) o._.push(a); else if (argv[i + 1] === undefined || argv[i + 1].startsWith("--") || ["json", "ci", "fast", "no-report"].includes(a.slice(2))) o[a.slice(2)] = true; else o[a.slice(2)] = argv[++i]; } return o; }
+const stop = (say, code = 2) => { console.error(`lattice-guard: ${say}`); process.exit(code); };
+function repoName(top, o) { return (o.repo ?? git(["config", "--get", "remote.origin.url"], top).replace(/\.git$/, "").split(/[/:]/).pop()).toLowerCase(); }
+function rules(top, o) {
+  if (o.rules) return JSON.parse(readFileSync(o.rules, "utf8"));
+  const b = lattice("guard.bundle", { repo: repoName(top, o) });
+  if (!b.ok) stop(b.say ?? "The rules could not be read.", o.ci ? 1 : 0);
+  return b;
+}
+function baseOf(top, o) {
+  if (o.base) return o.base;
+  for (const r of ["origin/HEAD", "origin/main", "origin/master", "main", "master"]) { try { git(["rev-parse", "--verify", "--quiet", `${r}^{commit}`], top); return r; } catch { /* next */ } }
+  return stop("Say what the change is compared with: --base <branch>.");
+}
+
+export function check(top, b, o = {}) {
+  const c = change(top, baseOf(top, o)), rows = [], hits = [];
+  const row = (id, state, text) => rows.push({ id, state, text });
+  const texts = c.files.map((f) => ({ ...f, before: f.fresh ? null : show(top, c.base, f.path), after: f.gone ? null : show(top, c.sha, f.path) }));
+  const code = texts.filter((f) => f.after !== null && CODE.test(f.path));
+  for (const g of b.guards.filter((x) => x.level !== "proposed")) {
+    if (g.rule) {
+      const found = texts.filter((f) => f.after !== null).flatMap((f) => newBreaks(g, f.path, f.before, f.after)), bad = found.filter((h) => !h.excepted);
+      for (const h of found) hits.push({ guard: g.id, path: h.path, line: h.line, print: h.print, ...(h.excepted ? { outcome: "excepted" } : {}) });
+      row(g.id, bad.length ? "failed" : "ok", bad.length ? `${g.title}: ${bad.slice(0, 3).map((h) => `${h.path}:${h.line}`).join(", ")}${bad.length > 3 ? ` and ${bad.length - 3} more` : ""}. ${g.remedy}` : `${g.title}: nothing new.`);
+    } else if (g.command) {
+      if (o.fast) row(g.id, "open", `${g.title}: not run.`);
+      else { const r = inCopy(top, c.sha, (copy) => shell(g.command, copy)); row(g.id, r.ok ? "ok" : "failed", r.ok ? `${g.title}: passed.` : `${g.title}: ${g.command} failed. ${g.remedy}`); }
+    }
+  }
+  const weak = texts.flatMap((f) => weakened(f.path, f.before, f.after));
+  row("tests_kept", weak.length ? "failed" : "ok", weak.length ? `${weak.slice(0, 3).join("; ")}.` : "No test was removed or weakened.");
+  const quiet = code.flatMap((f) => addedLines(f.before, f.after, SILENCE).map((n) => `${f.path}:${n}`));
+  row("silenced", quiet.length ? "failed" : "ok", quiet.length ? `New silenced warnings: ${quiet.slice(0, 4).join(", ")}.` : "No warning was turned off.");
+  const over = code.flatMap((f) => { const old = new Set(importsOf(f.before ?? "")); return crossed(b.bounds ?? [], f.path, f.after).filter((x) => !old.has(x.spec)).map((x) => `${f.path} now uses ${x.spec} (${x.bound.why || `${x.bound.from} stays apart from ${x.bound.never}`})`); });
+  row("bounds", !(b.bounds ?? []).length ? "note" : over.length ? "failed" : "ok", !(b.bounds ?? []).length ? "This repository has declared no boundaries." : over.length ? `${over.slice(0, 3).join("; ")}.` : "No boundary was crossed.");
+  const deps = (t) => { try { const p = JSON.parse(t ?? "{}"); return Object.keys({ ...p.dependencies, ...p.devDependencies, ...p.optionalDependencies, ...p.peerDependencies }); } catch { return []; } };
+  const packs = texts.filter((f) => /(^|\/)package\.json$/.test(f.path)).flatMap((f) => { const old = new Set(deps(f.before)); return deps(f.after).filter((d) => !old.has(d)); });
+  row("packages", packs.length ? "open" : "ok", packs.length ? `Adds ${packs.join(", ")}. Someone should decide about ${packs.length === 1 ? "it" : "each"}.` : "No package was added.");
+  const changed = code.filter((f) => !TEST.test(f.path)).map((f) => f.path), stems = changed.map((f) => path.posix.basename(f).replace(/\.\w+$/, "")).filter((s) => s.length > 2 && s !== "index");
+  let users = 0;
+  if (stems.length && stems.length <= 60) { try { users = git(["grep", "-lE", `(from|import|require).*[/"'](${stems.map((s) => s.replace(/[^\w-]/g, ".")).join("|")})(\\.\\w+)?["']`, c.sha, "--"], top).split("\n").filter((l) => !changed.includes(l.replace(/^[^:]+:/, ""))).length; } catch { users = 0; } }
+  const risky = (b.risk ?? []).filter((r) => c.files.some((f) => inPaths(f.path, [r.path])));
+  const { risk, why } = riskOf({ files: c.files.map((f) => f.path), lines: c.lines, risky });
+  row("blast", "ok", `${c.files.length} ${c.files.length === 1 ? "file" : "files"}, ${c.lines} lines; ${users} other ${users === 1 ? "file uses" : "files use"} what changed. ${why}`);
+  const debt = code.flatMap((f) => addedLines(f.before, f.after, DEBT).map((n) => `${f.path}:${n}`)), grew = code.flatMap((f) => { const [x, y] = [longest(f.before ?? ""), longest(f.after)]; return y > 80 && y > x * 1.25 ? [`${f.path} has a block of ${y} lines`] : []; });
+  row("debt", debt.length || grew.length ? "note" : "ok", debt.length || grew.length ? [debt.length && `Left for later: ${debt.slice(0, 4).join(", ")}`, ...grew.slice(0, 2)].filter(Boolean).join(". ") + "." : "Nothing left for later.");
+  const drawn = texts.some((f) => UI.test(f.path) && !TEST.test(f.path));
+  row("ui_proof", !drawn ? "note" : o.pictures ? "ok" : "open", !drawn ? "Nothing visible changed." : o.pictures ? `Shown at ${o.pictures}.` : "This changes what people see. Show it with --pictures <link>.");
+  if (o.fast) { for (const id of ["break_once", "clean_runs"]) row(id, "open", "Not run."); row("commands", (b.commands ?? []).length ? "open" : "note", (b.commands ?? []).length ? "Not run." : "This repository has named no commands."); }
+  else {
+    const t = proveTests(top, c, o.test);
+    row("break_once", t.once.state, t.once.text); row("clean_runs", t.clean.state, t.clean.text);
+    const failed = (b.commands ?? []).length ? inCopy(top, c.sha, (copy) => b.commands.filter((x) => !shell(x, copy).ok)) : [];
+    row("commands", !(b.commands ?? []).length ? "note" : failed.length ? "failed" : "ok", !(b.commands ?? []).length ? "This repository has named no commands." : failed.length ? `Failed: ${failed.join("; ")}.` : `${b.commands.length} passed.`);
+  }
+  const level = (id) => b.guards.find((g) => g.id === id)?.level ?? b.checks?.[id] ?? "observe";
+  return { sha: c.sha, base: c.base, dirty: c.dirty, risk, rows: rows.map((r) => ({ ...r, level: level(r.id) })), hits, blocked: rows.some((r) => r.state === "failed" && level(r.id) === "block") };
+}
+
+function say(r) {
+  const mark = { ok: "ok     ", open: "open   ", failed: "problem", note: "note   " };
+  // A rule that only counts must not nag: its hits go to the record, not the screen.
+  const shown = r.rows.filter((x) => x.level !== "observe" || x.state === "failed" && x.level !== "observe" || ["break_once", "clean_runs", "tests_kept", "commands"].includes(x.id));
+  console.log(`${r.sha.slice(0, 7)} compared with ${r.base.slice(0, 7)} · ${r.risk} risk`);
+  // Two checks about new tests say the same thing when there are none.
+  for (const x of shown.filter((x, n) => shown.findIndex((y) => y.text === x.text) === n)) console.log(`${x.level === "block" && x.state === "failed" ? "BLOCKED" : mark[x.state]} ${x.text}`);
+  const counted = r.rows.filter((x) => x.level === "observe" && x.state === "failed" && !shown.includes(x)).length;
+  if (counted) console.log(`${counted} more counted for the record only. Nobody is asked to act on them yet.`);
+  if (r.dirty) console.log("Files not committed yet were left out: a check is about one exact revision.");
+}
+
+function doCheck(o) {
+  const top = root(), b = rules(top, o), r = check(top, b, o);
+  if (o.json) console.log(JSON.stringify(r)); else say(r);
+  if (!o["no-report"] && !o.rules) {
+    // The same revision can be reported again for another assignment or base, so the key covers all that is sent.
+    const report = { repo: b.repo, sha: r.sha, base: r.base, risk: r.risk, rows: r.rows.map(({ id, state, text }) => ({ id, state, text })), hits: r.hits, ...(o.item ? { item: o.item } : {}) };
+    const sent = lattice("change.report", report, `guard-${r.sha}-${createHash("sha256").update(JSON.stringify(report)).digest("hex").slice(0, 12)}`);
+    if (!o.json) console.log(sent.say ?? "Not reported.");
+  }
+  process.exit(r.blocked ? 1 : 0);
+}
+
+export function trial(top, g, files) {
+  const past = g.past ?? [], wrong = past.filter((p) => p.bad), right = past.filter((p) => p.good), r = g.rule;
+  // Try each past mistake where it happened, or anywhere the rule reads.
+  const place = (p) => (p.path && inPaths(p.path, r.paths) ? p.path : files.find((f) => inPaths(f, r.paths)) ?? r.paths[0].replace(/\*\*\/?/g, "").replace(/\*/g, "example").replace(/\{([^,}]+)[^}]*\}/g, "$1"));
+  const once = () => ({ caught: wrong.filter((p) => breaks(r, place(p), p.bad).length).length, passed: right.filter((p) => !breaks(r, place(p), p.good).length).length });
+  const runs = [once(), once(), once()], [first] = runs;
+  const read = files.filter((f) => inPaths(f, r.paths)), known = read.flatMap((f) => breaks(r, f, readHere(top, f) ?? "").map((b) => ({ path: b.path, print: b.print })));
+  const sample = wrong.find((p) => breaks(r, place(p), p.bad).length);
+  let newStopped = false;
+  if (sample) {
+    const file = place(sample), here = readHere(top, file) ?? "", bundle = { ...g, known };
+    newStopped = newBreaks(bundle, file, here, here).length === 0 && newBreaks(bundle, file, here, `${here}\n${sample.bad}`).length > 0;
+  }
+  return { caughtPast: first.caught, totalPast: wrong.length, passedFixed: first.passed, totalFixed: right.length, known, scanned: read.length, newStopped, brokeOnce: first.caught > 0, cleanRuns: runs.filter((x) => x.caught === wrong.length && x.passed === right.length).length };
+}
+
+function doProve(o) {
+  const top = root(), b = rules(top, o), g = b.guards.find((x) => x.id === o._[1]);
+  if (!g) stop(`There is no safeguard ${o._[1] ?? ""} for ${b.repo}.`);
+  const files = git(["ls-files"], top).split("\n"), sha = git(["rev-parse", "HEAD"], top);
+  let t;
+  if (g.rule) t = trial(top, g, files);
+  else {
+    // A type or a test proves itself: it must fail with the old mistake back in place.
+    console.log(`Runs ${g.command}, proposed by ${g.by ?? "an agent"}.`);
+    const old = o.broken ?? stop("Say which revision still has the mistake: --broken <commit>.");
+    const failed = !inCopy(top, old, (copy) => shell(g.command, copy)).ok, runs = inCopy(top, sha, (copy) => [0, 1, 2].filter(() => shell(g.command, copy).ok).length);
+    t = { caughtPast: failed ? 1 : 0, totalPast: 1, passedFixed: runs ? 1 : 0, totalFixed: 1, known: [], scanned: files.length, newStopped: failed, brokeOnce: failed, cleanRuns: runs };
+  }
+  console.log([`Finds ${t.caughtPast} of ${t.totalPast} past mistakes.`, `Accepts ${t.passedFixed} of ${t.totalFixed} corrected examples.`, `${t.known.length} old places left alone, in ${t.scanned} files read.`, t.newStopped ? "Stops a new one while leaving old ones alone." : "Was not shown to stop a new one.", `${t.cleanRuns} of 3 clean runs.`].join("\n"));
+  if (!o["no-report"] && !o.rules) console.log(lattice("guard.trial", { guard: g.id, repo: b.repo, sha, ...t }).say);
+  process.exit(t.caughtPast === t.totalPast && t.passedFixed === t.totalFixed && t.newStopped && t.cleanRuns === 3 ? 0 : 1);
+}
+
+function doFix(o) {
+  const top = root(), b = rules(top, o), base = git(["merge-base", baseOf(top, o), "HEAD"], top);
+  const files = [...new Set(`${git(["diff", "--name-only", "--diff-filter=d", base], top)}\n${git(["ls-files", "--others", "--exclude-standard"], top)}`.split("\n").filter(Boolean))];
+  let done = 0;
+  for (const g of b.guards.filter((x) => x.level === "fix" && x.rule?.fix)) for (const f of files) {
+    const text = readHere(top, f); if (text === null) continue;
+    const hits = newBreaks(g, f, show(top, base, f), text).filter((h) => !h.excepted), next = hits.length ? fixText(g, text, hits) : null;
+    if (next && next !== text) { writeFileSync(path.join(top, f), next); done += hits.length; console.log(`fixed ${f}:${hits.map((h) => h.line).join(",")} — ${g.title}`); }
+    else if (hits.length) console.log(`left  ${f}:${hits.map((h) => h.line).join(",")} — ${g.remedy}`);
+  }
+  console.log(done ? `Fixed ${done}. Look at them before you commit.` : "Nothing to fix.");
+}
+
+const HELP = `lattice-guard check [--base BRANCH] [--item ID] [--fast] [--test 'CMD {files}'] [--pictures LINK] [--json] [--no-report]
+lattice-guard prove <safeguard> [--broken COMMIT]   show that a safeguard finds the mistake it was made for
+lattice-guard fix [--base BRANCH]                    apply safe fixes to new lines
+  --rules FILE   use rules from a file instead of the server (nothing is reported)
+Exit 1 only when a check that a person set to block has failed.`;
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href || process.argv[1]?.endsWith("lattice-guard")) {
+  const o = options(process.argv.slice(2));
+  ({ check: doCheck, prove: doProve, fix: doFix })[o._[0]]?.(o) ?? (o._[0] && !["check", "prove", "fix"].includes(o._[0]) ? stop(`There is no command ${o._[0]}.\n${HELP}`) : o._[0] ? undefined : console.log(HELP));
+}

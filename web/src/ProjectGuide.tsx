@@ -14,7 +14,7 @@ function GuideLink({ repo }: { repo: string }) {
   const path = `projects/${repo}.md`;
   const guide = list.pages.find(p => p.path === path && p.kind === "project" && p.path !== "projects/README.md");
   return (
-    <Link to={guide ? `/knowledge/${guide.path}` : `/knowledge?q=${encodeURIComponent(repo)}`}>
+    <Link to={guide ? `/knowledge/${guide.path}` : `/knowledge/guides?q=${encodeURIComponent(repo)}`}>
       <Icon name="notebook" size="sm" />{guide ? `Project guide · ${guide.title}` : `Search guides for ${repo}`}
     </Link>
   );
@@ -24,7 +24,7 @@ export function ProjectGuide({ repo }: { repo: string }) {
   return (
     <nav className="guide-links" aria-label="Project knowledge">
       <Guard label="project guides" key={repo}><GuideLink repo={repo} /></Guard>
-      <Link to="/knowledge"><Icon name="checklist-minimalistic" size="sm" />Start here</Link>
+      <Link to="/knowledge/guides"><Icon name="checklist-minimalistic" size="sm" />Start here</Link>
     </nav>
   );
 }

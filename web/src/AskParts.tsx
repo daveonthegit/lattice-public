@@ -1,29 +1,10 @@
 import { useMutation } from "convex/react";
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
+import { WordsAnswer, yesOrNo } from "./Answer";
 import { useApp } from "./ctx";
 import { ignoreShortcut } from "./keyboard";
-import { agoLong } from "./format";
 import { Icon, Kbd, type AskV } from "./ui";
-
-export function stateLabel(a: AskV) {
-  return a.state === "counter" ? "countered" : a.state === "withdrawn" ? "withdrawn" : a.state;
-}
-
-export function AskRefs({ a }: { a: AskV }) {
-  if (!a.ref) return null;
-  const isIntent = /^i[0-9a-z]{3}$/.test(a.ref);
-  return (
-    <div className="refs">
-      {isIntent ? (
-        <Link className="ref" to={`/i/${a.ref}`}><Icon name="link-round-angle" size="sm" />{a.ref}</Link>
-      ) : (
-        <span className="ref"><Icon name="git-pull-request" size="sm" />{a.ref}</span>
-      )}
-    </div>
-  );
-}
 
 /** Only the focused request owns reply shortcuts. */
 export function AnswerBar({ a }: { a: AskV }) {
@@ -54,6 +35,7 @@ export function AnswerBar({ a }: { a: AskV }) {
   };
   const can = a.viewerCan;
   if (can === "none") return null;
+  if (can === "answer" && a.text && !yesOrNo(a.text)) return <WordsAnswer ask={a.askId} />;
   if (can === "withdraw") {
     return (
       <div className="answer">
@@ -100,11 +82,3 @@ export function AnswerBar({ a }: { a: AskV }) {
     </>
   );
 }
-
-export function whoLine(a: AskV, viewer: string, names: Record<string, string>) {
-  const from = a.fromLogin === viewer ? "you" : `${names[a.fromLogin] ?? a.fromLogin}/${a.fromAgent}`;
-  const to = a.to === "@all" ? "@all" : a.to === viewer ? "you" : names[a.to] ?? a.to;
-  return `${from} to ${to}`;
-}
-
-export { agoLong };

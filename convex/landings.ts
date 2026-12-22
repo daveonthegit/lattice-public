@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
+import { shutRepos } from "./lib/access";
 import { MAX_WHAT_LENGTH } from "./lib/constants";
 import {
   allocateLandingId,
@@ -28,6 +29,8 @@ export const recordLanding = internalMutation({
     mergedSha: v.optional(v.string()),
     files: v.optional(v.array(v.string())),
     auto: v.optional(v.boolean()),
+    /** GitHub reports it, so nobody's access is asked for. */
+    fromGithub: v.optional(v.boolean()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -64,7 +67,8 @@ export const recordLanding = internalMutation({
       if (
         candidate &&
         ((candidate.tenant ?? undefined) === requestedTenant ||
-          (auto && requestedTenant !== undefined && candidate.tenant === undefined))
+          (auto && requestedTenant !== undefined && candidate.tenant === undefined)) &&
+        (args.fromGithub || !requestedTenant || !(await shutRepos(ctx, { tenant: requestedTenant, login, now })).has(candidate.repo))
       ) {
         targetIntent = candidate;
       }
@@ -126,6 +130,7 @@ export const recordLanding = internalMutation({
       await attachActivityToWorkItem(ctx, {
         workItemId,
         tenant,
+        login: args.fromGithub ? undefined : login,
         landingId,
         prUrl,
         actor: args.actor,

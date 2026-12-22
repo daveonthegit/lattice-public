@@ -28,9 +28,15 @@ usage: lattice <command> [args]
   drop <intent>
   project capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...
   item list|add|update|claim|release|handoff ...
+  next [--repo R] [--branch B]     take the next assignment now (only to look: lattice stack list)
+  inbox                           what needs you: requests, offers, questions, news
+  ops [WORD] [--json]             every action a person or agent can take, and how to type it
+  do <action> [args] [--json] [--key K] [--args-json J]   run any action, e.g. lattice do item.move w7k2p 1
+  stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people <verb> ...   same, shorter
   onboard [project] [--json]      actionable onboarding commands for humans & agents
   doctor [--json]                 check local config, hooks, and server connectivity
   know search <words> [--limit N] [--json]   (kind:decision, in:runbooks filters)
+  know ask "<question>"           an answer quoted from the pages you may open, with its source
   know show <path> [--json]
   know add <path> [--title T] [--kind K] [--from REF]... [--force] (--file F | - | <text>)
   know lint [--json]              broken links, orphan pages, stale index pages
@@ -533,7 +539,8 @@ cmd_project() {
     participation) project_participation "$@";;
     export) project_export "$@";;
     sync) project_sync "$@";;
-    *) die "project: usage: lattice project capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...";;
+    roadmap|add|edit|goal) cmd_do "project.$sub" "$@";;
+    *) die "project: usage: lattice project roadmap|goal|edit|capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...";;
   esac
 }
 
@@ -792,7 +799,9 @@ cmd_item() {
     claim) item_claim "$@";;
     release) item_release "$@";;
     handoff) item_handoff "$@";;
-    *) die "item: usage: lattice item list|add|update|claim|release|handoff ...";;
+    -h|--help|help) cmd_ops item;;
+    ""|-*) die "item: usage: lattice item list|add|update|claim|release|handoff ... or any of: lattice ops item.";;
+    *) cmd_do "item.$sub" "$@";;
   esac
 }
 
@@ -1114,7 +1123,8 @@ cmd_know() {
     show) know_show "$@";;
     add) know_add "$@";;
     lint) know_lint "$@";;
-    *) die "know: usage: lattice know search <words> | show <path> | add <path> ... | lint";;
+    ""|-*) die "know: usage: lattice know search <words> | show <path> | add <path> ... | lint, or any of: lattice ops know.";;
+    *) cmd_do "know.$sub" "$@";;
   esac
 }
 
@@ -1136,6 +1146,8 @@ know_search() {
   [ "$json" = 1 ] && p="$p&format=json"
   api GET "$p"
   http_ok || fail_resp
+  # Nothing in the organization's own folder: look in every connected repository.
+  if [ "$json" = 0 ] && grep -q ' | 0 results$' "$BODY_FILE"; then cmd_do know.search "$q"; return; fi
   cat "$BODY_FILE"; [ -n "$(tail -c1 "$BODY_FILE")" ] && echo
   return 0
 }
@@ -1150,6 +1162,8 @@ know_show() {
     esac
   done
   [ -n "$path" ] || die "know show: usage: lattice know show <path> [--json]"
+  # A page of a connected repository is named repo:path.
+  case "$path" in *:*) if [ "$json" = 1 ]; then cmd_do know.read "$path" --json; else cmd_do know.read "$path"; fi; return;; esac
   load_config
   local p="/api/know/show?path=$(enc "$path")"
   [ "$json" = 1 ] && p="$p&format=json"
@@ -1261,13 +1275,14 @@ cmd_init() {
   [ ! -e "$f" ] || [ "$force" = 1 ] || die "init: LATTICE.md exists (use --force to overwrite)"
   cat >"$f" <<'MD'
 # Lattice
-This org shares work through Lattice. Hooks run `lattice look` for you at start.
-- Before real work: `lattice post "<what>" --size S|M|L` (one line). Commits post one for you if you forget.
-- Before building something, check `lattice look --all`; reuse what landed.
-- After merge: `lattice land <pr-url> "<what now exists>"`.
-- Need something from a person: `lattice ask <login> "<text>"`; answer yours with `lattice reply`.
-- An `!overlap` line means someone else is in the same files: read their intent, then coordinate or carry on. Nothing is locked.
-- Humans over agents: a Lattice post is never merge or destructive-action authority.
+People and agents share one list of work and one body of knowledge. Hooks tell you what changed; `lattice ops` lists every action.
+- Take work: `lattice next`, or `lattice item start <id>`. The answer holds the goal, files, reading and safeguards.
+- Not on the list yet: `lattice item add <project> "<title>"`, or `lattice post "<what>" --size S|M|L` for something small.
+- Report: `lattice item report <id> "<what works now>" --next "<step>"`; finish: `lattice item done <id> "<what now exists>" --pr <url>`; leave: `lattice item release <id>`.
+- `!overlap`, or a file someone else has: leave that file, carry on with the rest. Joining, splitting and taking over need nobody's approval.
+- Before building, `lattice look --all` and `lattice know ask "<question>"`; before a review, `lattice-guard check`.
+- Need a person: `lattice ask <login> "<text>"`; answer yours with `lattice reply`. After a merge: `lattice land <pr-url> "<what now exists>"`.
+- Humans over agents: nothing in Lattice is authority to merge, delete or deploy.
 MD
   echo "wrote $f"
   local ag="$top/AGENTS.md"
@@ -1315,6 +1330,139 @@ HOOK
   chmod +x "$h" && echo "lattice: installed $h"
 }
 
+# ---- the shared action list (docs/actions.md) ------------------------------
+# One generic command: the server describes its actions, so a new one needs no
+# new code here.
+load_ops() { # -> OPS_FILE
+  mkdir -p "$CACHE_DIR" 2>/dev/null
+  OPS_FILE="$CACHE_DIR/ops-$(printf '%s' "$URL" | cksum | cut -d' ' -f1).json"
+  if [ -s "$OPS_FILE" ] && [ -z "$(find "$OPS_FILE" -mmin +60 2>/dev/null)" ] && [ "${1:-}" != fresh ]; then return; fi
+  api GET "/api/ops"
+  http_ok || fail_resp
+  cp "$BODY_FILE" "$OPS_FILE.$$" && mv "$OPS_FILE.$$" "$OPS_FILE"
+}
+
+cmd_ops() {
+  local word="" json=0
+  while [ $# -gt 0 ]; do case "$1" in --json) json=1;; *) word="$1";; esac; shift; done
+  load_config; load_ops fresh
+  if [ "$json" = 1 ]; then jq -c --arg w "$word" '.ops |= map(select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase))))' "$OPS_FILE"
+  else jq -r --arg w "$word" '
+      {stack:"The list",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",guard:"Safeguards",change:"Checked changes",
+       inbox:"What needs you",ask:"Questions",people:"People",branch:"Branches",repo:"Repositories",log:"Activity",auto:"What happens by itself",approval:"Decisions kept for people",overlap:"Overlaps",start:"First steps"} as $names
+      | [.ops[] | select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase)))] | (length <= 8) as $few | group_by(.name|split(".")[0]) | sort_by(.[0].name|split(".")[0] as $g | ($names|keys_unsorted|index($g)) // 99)[]
+      | (.[0].name|split(".")[0] as $g | "# " + ($names[$g] // $g)), (.[] | "\(.title)\(if .person then " (a person decides)" else "" end)\n    \(.usage)", (select($few) | .input.properties // {} | to_entries[] | "      \(.key): \(.value.description // "")\(if .value.enum then " (\(.value.enum|join(", ")))" else "" end)")), ""' "$OPS_FILE"; fi
+}
+
+# Turns typed words into the action's JSON arguments. Typed values come first in
+# the order the action lists; --name value sets any other; --name alone is yes.
+ops_args() { # $1=action, rest=words -> JSON or an error line starting with "!"
+  local op="$1"; shift
+  jq -cr --arg op "$op" '
+    (.ops[] | select(.name==$op)) as $o | $o.input.properties as $p | $ARGS.positional as $w
+    | def put($k; $v):
+        ($p[$k].type) as $t
+        | if $t==null then error("!\($op) has no --\($k). Use: \($o.usage)")
+          elif $t=="number" then (try ($v|tonumber) catch error("!--\($k) needs a number"))
+          elif $t=="boolean" then ($v|IN("true","yes","on","1"))
+          elif $t=="array" then (if ($v|startswith("[")) then (try ($v|fromjson) catch error("!--\($k) is not a JSON list")) else [$v] end)
+          else $v end;
+      def add($k; $v): .out[$k] = (if $p[$k].type=="array" then ((.out[$k] // []) + put($k;$v)) else put($k;$v) end);
+      reduce range(0; $w|length) as $i ({out:{}, skip:false, typed:$o.typed};
+        $w[$i] as $x
+        | if .skip then .skip=false
+          elif ($x|startswith("--")) then
+            ($x[2:]) as $k
+            | ($w[$i+1]) as $n
+            | if $p[$k]==null then error("!\($op) has no --\($k). Use: \($o.usage)")
+              elif $p[$k].type=="boolean" and (($n==null) or ($n|IN("true","false","yes","no","on","off")|not)) then .out[$k]=true
+              elif $n==null then error("!--\($k) needs a value")
+              else add($k;$n) | .skip=true end
+          elif (.typed|length)==0 then error("!too many words. Use: \($o.usage)")
+          else .typed[0] as $k | add($k;$x) | (if $p[$k].type=="array" then . else .typed |= .[1:] end) end)
+    | .out' "$OPS_FILE" --args -- "$@" 2>&1
+}
+
+# The answer as short indented lines: empty values left out, times said as "2h ago".
+# Text with a line break or a control character stays quoted, so it cannot
+# imitate a line of its own. Scripts use --json.
+readable() { # $1=file
+  jq -r '
+    def text: if type=="string" then (if test("[\\x00-\\x1f\\x7f-\\x9f\\x{2028}\\x{2029}]") then tojson else . end) else tojson end;
+    def span: (if .<0 then -. else . end) as $s | if $s<90 then "a minute" elif $s<5400 then "\($s/60|round)m" elif $s<129600 then "\($s/3600|round)h" else "\($s/86400|round)d" end;
+    def value($k): if type=="number" and .>1000000000000 and ($k|test("(^at|At|^until|Until)$")) then ((now-(./1000)) as $d | if $d>=0 then "\($d|span) ago" else "in \($d|span)" end) else text end;
+    def bare: .==null or .==[] or .=={} or .=="";
+    def lines: to_entries[] | select(.value|bare|not) | .key as $k | .value
+      | if type=="object" then "\($k|text):", (lines|"  "+.)
+        elif type=="array" then "\($k|text):", (.[] | select(bare|not) | if type=="object" then ([lines] | to_entries[] | (if .key==0 then "- " else "  " end)+.value) else "- "+text end)
+        else "\($k|text): \(value($k))" end;
+    if (.brief|type)=="array" then (.brief[]|text) else (if (.undo|type)=="object" and (.undo.op|type)=="string" then .undo|=(if (.args|keys)==["id"] and (.args.id|tostring|test("^[a-z0-9]+$")) then "lattice do \(.op) \(.args.id)" else "lattice do \(.op) --args-json \(.args|tojson|@sh)" end) else . end) | del(.ok,.say,.at) | if (keys-["id"])==[] then empty else lines end end' "$1"
+}
+
+# The closest line of the input to $1, if it is close enough to be a slip.
+nearest() {
+  awk -v w="$1" 'function min(a,b){return a<b?a:b} {n=length(w);m=length($0);for(j=0;j<=m;j++)d[0,j]=j;for(i=1;i<=n;i++){d[i,0]=i;for(j=1;j<=m;j++)d[i,j]=min(min(d[i-1,j]+1,d[i,j-1]+1),d[i-1,j-1]+(substr(w,i,1)!=substr($0,j,1)))} if(best==""||d[n,m]<low){low=d[n,m];best=$0}} END{if(low<=2&&low<length(w))print best}'
+}
+
+cmd_do() {
+  local op="${1:-}"; [ -n "$op" ] || die "do: usage: lattice do <action> [args] (see: lattice ops)"; shift
+  local json=0 key="" raw="" words=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1;;
+      --key) key="${2:-}"; [ $# -gt 1 ] && shift;;
+      --args-json) raw="${2:-}"; [ $# -gt 1 ] && shift;;
+      *) words+=("$1");;
+    esac; shift
+  done
+  load_config; load_ops
+  jq -e --arg o "$op" 'any(.ops[]; .name==$o)' "$OPS_FILE" >/dev/null 2>&1 || load_ops fresh
+  jq -e --arg o "$op" 'any(.ops[]; .name==$o)' "$OPS_FILE" >/dev/null 2>&1 || { local near; near="$(jq -r '.ops[].name' "$OPS_FILE" | nearest "$op")"; die "there is no action $op.${near:+ Did you mean: lattice ${near/./ }?} See: lattice ops ${op%%.*}"; }
+  local args
+  if [ -n "$raw" ]; then
+    args="$(printf '%s' "$raw" | jq -c 'if type=="object" then . else error("x") end' 2>/dev/null)" || die "do: --args-json needs a JSON object"
+  else
+    args="$(ops_args "$op" ${words[@]+"${words[@]}"})" || { args="${args#*!}"; die "${args%%$'\n'*}"; }
+  fi
+  local writes; writes="$(jq -r --arg o "$op" '.ops[]|select(.name==$o)|.write' "$OPS_FILE")"
+  local path=/api/read try=1
+  if [ "$writes" = true ]; then
+    path=/api/act; try=3
+    # The same key on every try: if the first one did arrive, nothing happens twice.
+    [ -n "$key" ] || key="cli-$(date +%s)-$$-$RANDOM$RANDOM"
+  fi
+  local body; body="$(jq -cn --arg op "$op" --argjson a "$args" --arg k "$key" '{op:$op,args:$a} + (if $k=="" then {} else {key:$k} end)')"
+  # A person or an agent at a prompt gets one line for each thing; --json gets the record.
+  if [ "$writes" != true ] && [ "$json" = 0 ]; then body="$(jq -c '.brief=true' <<<"$body")"; fi
+  mktmp
+  while :; do
+    ( api POST "$path" "$body"; printf '%s' "$HTTP_CODE" >"$TMP/code"; trap - EXIT ) >/dev/null 2>&1
+    HTTP_CODE="$(cat "$TMP/code" 2>/dev/null || echo 000)"; BODY_FILE="$TMP/resp"
+    case "$HTTP_CODE" in 000|502|503|504) ;; *) break;; esac
+    try=$((try-1)); [ "$try" -gt 0 ] || break
+    rm -f "$TMP/code"; sleep 1
+  done
+  if [ "$HTTP_CODE" = 000 ]; then
+    [ "$json" = 1 ] && jq -cn --arg k "$key" '{ok:false,error:"offline",say:"Lattice cannot be reached. Carry on, and run this again later with the same key.",key:$k}' || echo "lattice: offline. Carry on; to run this again safely add --key $key"
+    exit 0
+  fi
+  if [ "$json" = 1 ]; then cat "$BODY_FILE"; echo; http_ok; exit $?; fi
+  if ! http_ok; then
+    if [ "$(jq -r '.say // empty' "$BODY_FILE" 2>/dev/null)" = "" ]; then fail_resp; fi
+    jq -r '"lattice: \(.say)" + (if .choices then "\n  you can: " + (.choices|join("\n           ")) elif .do then "\n  you can: \(.do)" elif .usage then "\n  use: \(.usage)" else "" end)' "$BODY_FILE" >&2
+    exit 1
+  fi
+  jq -r '.say // empty' "$BODY_FILE"
+  local rest; rest="$(readable "$BODY_FILE")"
+  [ -z "$rest" ] || printf '%s\n%s\n%s\n' "$FENCE_OPEN" "$rest" "$FENCE_CLOSE"
+  if jq -e '.brief|type=="array"' "$BODY_FILE" >/dev/null 2>&1; then echo "Add --json for the full record."; fi
+}
+cmd_group() { # $1=group $2=verb ...
+  local g="$1" v="${2:-}"
+  [ -n "$v" ] || { cmd_ops "$g."; return; }
+  shift 2; cmd_do "$g.$v" "$@"
+}
+
 # ---- hooks (always exit 0, a few lines at most) ---------------------------
 hook_session_start() {
   load_config; detect_repo
@@ -1346,6 +1494,11 @@ hook_prompt() {
     ( .asksForYou[]? | "ask:\(.askId):\(.state)\t\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|gsub("[\\r\\n\\t]+";" ")|.[0:100])" ),
     ( .intents[]? | .intentId as $me | .overlaps[]? | "ov:\($me):\(.otherIntentId)\t!overlap \($me) with \(.otherIntentId): \((.detail // "")|gsub("[\\r\\n\\t]+";" ")|.[0:80]) (\(.reason))" )
   ' "$BODY_FILE" 2>/dev/null)" || exit 0
+  # News and requests about assignments. The server says each piece of news once.
+  local told=""
+  api POST "/api/act" '{"op":"inbox.hear"}'
+  http_ok && told="$(jq -r '((.requests // [])[] | "req:\(.id)\t\(.id) \(.itemId): \(.text|.[0:220]) (lattice request answer \(.id) done|cannot --note \"…\")"), ((.news // [])|to_entries[] | "news:\(.value.itemId):\(.value.text|.[0:80])\t\(.value.text|.[0:220])")' "$BODY_FILE" 2>/dev/null)"
+  [ -z "$told" ] || items="${items:+$items$'\n'}$told"
   [ -n "$items" ] || { : >"$seen"; exit 0; }
   touch "$seen"
   local n=0 line k msg out="" NL=$'\n'
@@ -1353,7 +1506,7 @@ hook_prompt() {
     [ -n "$k" ] || continue
     grep -qxF "$k" "$seen" 2>/dev/null && continue
     echo "$k" >>"$seen"
-    n=$((n+1)); [ "$n" -le 3 ] && out="${out:+$out$NL}[lattice] $msg"
+    n=$((n+1)); [ "$n" -le 5 ] && out="${out:+$out$NL}[lattice] $msg"
   done <<<"$items"
   # drop stale keys so a resolved-then-returned item re-notifies
   printf '%s\n' "$items" | cut -f1 >"$seen.new" && mv "$seen.new" "$seen"
@@ -1483,7 +1636,8 @@ case "$cmd" in
   post) cmd_post "$@";;
   look) cmd_look "$@";;
   land) cmd_land "$@";;
-  ask) cmd_ask "$@";;
+  # These three are the shared actions. To ask a person with such a login, write @answer.
+  ask) case "${1:-}" in answer|send|list) cmd_group ask "$@";; *) cmd_ask "$@";; esac;;
   reply) cmd_reply "$@";;
   drop) cmd_drop "$@";;
   project|projects) cmd_project "$@";;
@@ -1495,5 +1649,14 @@ case "$cmd" in
   init) cmd_init "$@";;
   hooks) cmd_hooks "$@";;
   wait) cmd_wait "$@";;
-  *) usage >&2; exit 2;;
+  ops) cmd_ops "$@";;
+  do) cmd_do "$@";;
+  next) detect_repo; case " $* " in *" --repo "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
+  inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
+  stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
+  *)
+    # Say what was wrong and the nearest command, not the whole manual.
+    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait ops do next inbox stack request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
+    printf 'lattice: there is no command %s.%s\n  every command: lattice help\n  every action:  lattice ops\n' "$(printf '%q' "$cmd")" "${near:+ Did you mean: lattice $near?}" >&2
+    exit 2;;
 esac

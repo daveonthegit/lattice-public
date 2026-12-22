@@ -1,0 +1,89 @@
+// The one list of actions. `dispatch` is the only way to run one, for people
+// and agents alike, so permission and retry rules cannot differ between them.
+import type { MutationCtx, QueryCtx } from "../../_generated/server";
+import { notify } from "../coord";
+import { sha256Hex } from "../ids";
+import { GUARDS, sightOf } from "./guards";
+import { KNOW } from "./know";
+import { approvalView, askForApproval, PEOPLE } from "./people";
+import { ROADMAP } from "./roadmap";
+import { checkArgs, fail, inputSchema, opt, pick, str, usage, write, type Caller, type Op, type Outcome } from "./types";
+import { TEAM } from "./team";
+import { WORK } from "./work";
+
+const DECIDE: Op = write({
+  name: "approval.decide", title: "Decide what an agent asked", typed: ["approval", "answer"], args: { approval: str("Request id", 40), answer: pick("Decision", ["agree", "refuse"]), note: opt(str("Reason", 280)) },
+  run: async (ctx, c, a) => {
+    // Unlike other person-only actions, asking for permission to give permission makes no sense.
+    if (!c.person) return fail(403, "person_only", "Only a person can decide this, on the web page.");
+    const row = await ctx.db.query("approvals").withIndex("by_approvalId", (q) => q.eq("tenant", c.tenant).eq("approvalId", a.approval)).first();
+    if (!row || !(await approvalView(ctx, c, row, await sightOf(ctx, c)))) return fail(404, "not_found", "There is no such request.");
+    if (row.state !== "open") return { ok: true, state: row.state, say: `Already ${row.state}.` };
+    let result: Outcome | undefined;
+    if (a.answer === "agree") {
+      const op = OPS.get(row.op);
+      const checked = op && checkArgs(op, JSON.parse(row.argsJson));
+      if (!op || !checked || "ok" in checked) return fail(409, "changed_since", "This action no longer exists in that form. Refuse it and ask the agent to ask again.");
+      result = await op.run(ctx, c, checked.args);
+      if (!result.ok) return result;
+    }
+    const state = a.answer === "agree" ? ("agreed" as const) : ("refused" as const);
+    await ctx.db.patch(row._id, { state, decidedBy: c.login, note: a.note, decidedAt: c.now });
+    await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, link: row.link, text: `${c.login} ${state}: ${row.text}${a.note ? `. ${a.note}` : ""}` });
+    return { ok: true, state, say: result?.say ?? "Refused. Nothing changed.", ...(result?.undo ? { undo: result.undo } : {}) };
+  },
+});
+
+export const ALL: Op[] = [...WORK, ...ROADMAP, ...KNOW, ...GUARDS, ...PEOPLE, ...TEAM, DECIDE];
+export const OPS = new Map(ALL.map((o) => [o.name, o]));
+
+/** Plain descriptions of every action, for command line help and tool lists. */
+export const catalog = () => ALL.map((o) => ({
+  name: o.name, title: o.title, write: o.write, core: !!o.core, person: !!o.person || o.name === "approval.decide", typed: o.typed ?? [], usage: usage(o), input: inputSchema(o),
+}));
+
+const unknown = (name: string) => fail(404, "unknown_action", `There is no action ${name}.`, { near: ALL.filter((o) => o.name.split(".")[0] === name.split(".")[0]).map((o) => o.name) });
+
+export async function runRead(ctx: QueryCtx, c: Caller, name: string, raw: unknown): Promise<Outcome> {
+  const op = OPS.get(name);
+  if (!op) return unknown(name);
+  if (op.write) return fail(405, "is_write", `${name} changes something. Send it as an action.`);
+  const checked = checkArgs(op, raw);
+  return "ok" in checked ? checked : op.run(ctx, c, checked.args);
+}
+
+/** A person did it themselves: the same request from an agent has its answer. */
+async function settleAsked(ctx: MutationCtx, c: Caller, op: Op, args: Record<string, unknown>) {
+  const key = (a: Record<string, unknown>) => JSON.stringify((op.typed ?? Object.keys(op.args)).map((k) => a[k]));
+  const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
+  for (const row of open.filter((r) => r.op === op.name && key(JSON.parse(r.argsJson)) === key(args))) {
+    await ctx.db.patch(row._id, { state: "agreed", decidedBy: c.login, decidedAt: c.now });
+    await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, link: row.link, text: `${c.login} agreed: ${row.text}` });
+  }
+}
+
+/** Thrown to undo a half-done action; its message is the answer the caller gets. */
+export class Refused extends Error {
+  constructor(readonly outcome: Outcome) { super("refused"); }
+}
+
+export async function runWrite(ctx: MutationCtx, c: Caller, name: string, raw: unknown, key?: string): Promise<Outcome> {
+  const op = OPS.get(name);
+  if (!op) return unknown(name);
+  if (!op.write) return fail(405, "is_read", `${name} only reads. Ask for it as a read.`);
+  const checked = checkArgs(op, raw);
+  if ("ok" in checked) return checked;
+  const argsHash = await sha256Hex(JSON.stringify([name, Object.entries(checked.args).sort(([x], [y]) => (x < y ? -1 : 1))]));
+  if (key) {
+    if (key.length > 120) return fail(400, "bad_key", "The retry key is longer than 120 characters.");
+    const prior = await ctx.db.query("op_receipts").withIndex("by_key", (q) => q.eq("tenant", c.tenant).eq("actor", c.actor).eq("key", key)).first();
+    if (prior && prior.argsHash !== argsHash) return fail(409, "key_reused", "That retry key was used for a different action.");
+    if (prior) return { ...(JSON.parse(prior.resultJson) as Outcome), repeated: true } as Outcome;
+  }
+  const result = op.person && !c.person ? await askForApproval(ctx, c, op, checked.args) : await op.run(ctx, c, checked.args);
+  // A refusal can come after a first write. Undo everything, then say why.
+  if (!result.ok) throw new Refused(result);
+  if (op.person && c.person) await settleAsked(ctx, c, op, checked.args);
+  if (key) await ctx.db.insert("op_receipts", { tenant: c.tenant, actor: c.actor, key, op: name, argsHash, resultJson: JSON.stringify(result), at: c.now });
+  return result;
+}

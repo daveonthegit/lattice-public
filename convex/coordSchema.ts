@@ -1,0 +1,493 @@
+// Tables behind the shared action list (convex/lib/ops). Every row is scoped to
+// one organization by `tenant`; nothing here is ever read without it.
+import { defineTable } from "convex/server";
+import { v } from "convex/values";
+
+export const pageStatusValidator = v.union(
+  v.literal("verified"), // the text matches its source at the commit shown, or a person checked it
+  v.literal("inferred"), // worked out by Lattice from files, not written by anyone
+  v.literal("proposed"), // written by an agent, not yet checked by a person
+  v.literal("stale"), // the code or sources it describes have moved on
+  v.literal("superseded"), // replaced by a newer page
+);
+
+export const guardLevelValidator = v.union(
+  v.literal("proposed"),
+  v.literal("observe"),
+  v.literal("advise"),
+  v.literal("fix"),
+  v.literal("block"),
+  v.literal("retired"),
+);
+
+export const requestKindValidator = v.union(
+  v.literal("stop"), // the work moved on without you: stop, push, say what is left
+  v.literal("leave_file"), // leave one file to another assignment
+  v.literal("settle"), // two versions of one file exist: pick how to settle it
+  v.literal("rebase"), // the other version merged: rebase and settle the file
+);
+
+export const coordTables = {
+  // A retry with the same key returns the first answer instead of acting twice.
+  op_receipts: defineTable({
+    tenant: v.string(),
+    actor: v.string(),
+    key: v.string(),
+    op: v.string(),
+    argsHash: v.string(),
+    resultJson: v.string(),
+    at: v.number(),
+  })
+    .index("by_key", ["tenant", "actor", "key"])
+    .index("by_at", ["at"]),
+
+  // Which assignment holds which file. A path ending in "/" covers a folder.
+  item_files: defineTable({
+    tenant: v.string(),
+    repo: v.string(),
+    path: v.string(),
+    itemId: v.string(),
+    // planned: listed before anyone started · holding: may change it ·
+    // waiting: leaves it until `waitsFor` is done · released: finished with it
+    state: v.union(
+      v.literal("planned"),
+      v.literal("holding"),
+      v.literal("waiting"),
+      v.literal("released"),
+    ),
+    waitsFor: v.optional(v.string()),
+    editedAt: v.optional(v.number()),
+    unplanned: v.optional(v.boolean()),
+    /** Assignment ids a person or agent agreed may change this file too. */
+    sharedWith: v.array(v.string()),
+    at: v.number(),
+    by: v.string(),
+  })
+    .index("by_item", ["tenant", "itemId"])
+    .index("by_repo_state", ["tenant", "repo", "state"]),
+
+  // Something one agent or person was asked to do, and whether they confirmed it.
+  coord_requests: defineTable({
+    tenant: v.string(),
+    requestId: v.string(),
+    kind: requestKindValidator,
+    itemId: v.string(),
+    otherItemId: v.optional(v.string()),
+    path: v.optional(v.string()),
+    toLogin: v.string(),
+    toActor: v.optional(v.string()),
+    fromActor: v.string(),
+    fromLogin: v.string(),
+    text: v.string(),
+    state: v.union(
+      v.literal("open"),
+      v.literal("done"),
+      v.literal("cannot"),
+      v.literal("withdrawn"),
+    ),
+    lateAt: v.optional(v.number()),
+    dueAt: v.number(),
+    answer: v.optional(v.string()),
+    answeredBy: v.optional(v.string()),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_requestId", ["tenant", "requestId"])
+    .index("by_to", ["tenant", "toLogin", "state"])
+    .index("by_item", ["tenant", "itemId"])
+    .index("by_state_due", ["state", "dueAt"]),
+
+  // What a person (and their agents) should know. Reading never blocks anyone.
+  notices: defineTable({
+    tenant: v.string(),
+    login: v.string(),
+    kind: v.string(),
+    text: v.string(),
+    itemId: v.optional(v.string()),
+    link: v.optional(v.string()),
+    needsYou: v.boolean(),
+    actor: v.string(),
+    at: v.number(),
+    readAt: v.optional(v.number()),
+    toldAgentAt: v.optional(v.number()),
+  })
+    .index("by_login", ["tenant", "login", "at"])
+    .index("by_unread", ["tenant", "login", "readAt"]),
+
+  // An agent asked for something only a person decides. Approving it runs the
+  // same action as that person, with that person's own permissions.
+  approvals: defineTable({
+    tenant: v.string(),
+    approvalId: v.string(),
+    op: v.string(),
+    argsJson: v.string(),
+    text: v.string(),
+    why: v.optional(v.string()),
+    link: v.optional(v.string()),
+    byActor: v.string(),
+    byLogin: v.string(),
+    state: v.union(v.literal("open"), v.literal("agreed"), v.literal("refused")),
+    decidedBy: v.optional(v.string()),
+    note: v.optional(v.string()),
+    at: v.number(),
+    decidedAt: v.optional(v.number()),
+  })
+    .index("by_approvalId", ["tenant", "approvalId"])
+    .index("by_state", ["tenant", "state", "at"]),
+
+  automations: defineTable({
+    tenant: v.string(),
+    key: v.string(),
+    on: v.boolean(),
+    by: v.string(),
+    at: v.number(),
+  }).index("by_key", ["tenant", "key"]),
+
+  // Who can open which repository, as GitHub last answered. No row, or an old
+  // one, means no: knowledge, safeguards and assignments fail closed.
+  repo_access: defineTable({
+    tenant: v.string(),
+    repo: v.string(),
+    login: v.string(),
+    level: v.union(
+      v.literal("none"),
+      v.literal("read"),
+      v.literal("write"),
+      v.literal("maintain"),
+      v.literal("admin"),
+    ),
+    checkedAt: v.number(),
+  })
+    .index("by_login", ["tenant", "login"])
+    .index("by_repo", ["tenant", "repo"])
+    .index("by_level_checkedAt", ["level", "checkedAt"]),
+
+  // What GitHub says about a pull request, tied to exact revisions.
+  pull_requests: defineTable({
+    tenant: v.string(),
+    repo: v.string(),
+    number: v.number(),
+    url: v.string(),
+    title: v.string(),
+    author: v.string(),
+    branch: v.string(),
+    headSha: v.string(),
+    state: v.union(v.literal("open"), v.literal("merged"), v.literal("closed")),
+    itemId: v.optional(v.string()),
+    reviews: v.array(
+      v.object({ by: v.string(), sha: v.string(), state: v.string(), at: v.number() }),
+    ),
+    checks: v.array(
+      v.object({ name: v.string(), sha: v.string(), conclusion: v.string(), at: v.number() }),
+    ),
+    openedAt: v.number(),
+    updatedAt: v.number(),
+    mergedAt: v.optional(v.number()),
+  })
+    .index("by_url", ["tenant", "url"])
+    .index("by_item", ["tenant", "itemId"])
+    .index("by_repo", ["tenant", "repo", "updatedAt"]),
+
+  // ---- knowledge ----------------------------------------------------------
+  vault_sources: defineTable({
+    tenant: v.string(),
+    repo: v.string(),
+    owner: v.string(),
+    what: v.optional(v.string()),
+    /** Folder to read, for a repository that holds only knowledge. */
+    dir: v.optional(v.string()),
+    state: v.union(
+      v.literal("waiting"),
+      v.literal("reading"),
+      v.literal("ready"),
+      v.literal("failed"),
+      v.literal("disconnected"),
+    ),
+    headSha: v.optional(v.string()),
+    syncedAt: v.optional(v.number()),
+    startedAt: v.optional(v.number()),
+    claim: v.number(),
+    error: v.optional(v.string()),
+    pages: v.number(),
+    held: v.number(),
+    areas: v.array(v.object({ path: v.string(), files: v.number() })),
+    connectedBy: v.string(),
+    connectedAt: v.number(),
+  })
+    .index("by_repo", ["tenant", "repo"])
+    .index("by_state", ["state"]),
+
+  vault_pages: defineTable({
+    tenant: v.string(),
+    pageId: v.string(), // <repo>:<path>, or article:<slug>
+    repo: v.string(), // "" for an article drawn from several repositories
+    path: v.string(),
+    title: v.string(),
+    kind: v.string(), // setup | commands | architecture | conventions | owners | decision | guide | handbook | lesson | article
+    lead: v.string(),
+    sha: v.string(),
+    commit: v.optional(v.string()),
+    changedAt: v.number(),
+    status: pageStatusValidator,
+    why: v.optional(v.string()),
+    /** What the source itself says, before age, flags and changed sources count. */
+    base: v.optional(v.object({ status: pageStatusValidator, why: v.optional(v.string()) })),
+    flagged: v.optional(v.string()),
+    /** Versions and tools the page names, compared with what the code needs. */
+    facts: v.optional(v.array(v.object({ key: v.string(), value: v.string(), sure: v.boolean() }))),
+    /** Names in the text that may be other repositories: how the map finds links. */
+    names: v.optional(v.array(v.string())),
+    conflicts: v.array(v.object({ pageId: v.string(), why: v.string() })),
+    supersededBy: v.optional(v.string()),
+    /** Code the page describes, and what each path looked like when it was written. */
+    codePaths: v.array(v.object({ path: v.string(), sha: v.optional(v.string()), now: v.optional(v.string()) })),
+    /** Everything an article was drawn from. A reader must be able to open all of it. */
+    cites: v.array(v.object({ pageId: v.string(), sha: v.string() })),
+    citeRepos: v.array(v.string()),
+    held: v.number(),
+    minutes: v.number(),
+    roles: v.array(v.string()),
+    projectId: v.optional(v.string()),
+    by: v.optional(v.string()),
+    checkedBy: v.optional(v.string()),
+    checkedAt: v.optional(v.number()),
+  })
+    .index("by_pageId", ["tenant", "pageId"])
+    .index("by_repo", ["tenant", "repo"])
+    .index("by_changedAt", ["tenant", "changedAt"]),
+
+  // The words of a page, apart from its facts, so a list never loads them.
+  vault_texts: defineTable({
+    tenant: v.string(),
+    pageId: v.string(),
+    /** An article's middle depth; a repository page is cut from its own text. */
+    detail: v.optional(v.string()),
+    body: v.string(),
+    searchText: v.string(),
+  })
+    .index("by_pageId", ["tenant", "pageId"])
+    .searchIndex("search_text", { searchField: "searchText", filterFields: ["tenant"] }),
+
+  vault_reads: defineTable({
+    tenant: v.string(),
+    login: v.string(),
+    pageId: v.string(),
+    sha: v.string(),
+    progress: v.number(), // 0..1
+    finishedAt: v.optional(v.number()),
+    bookmarkedAt: v.optional(v.number()),
+    at: v.number(),
+  }).index("by_login", ["tenant", "login", "pageId"]),
+
+  vault_notes: defineTable({
+    tenant: v.string(),
+    login: v.string(),
+    pageId: v.string(),
+    quote: v.string(),
+    section: v.optional(v.string()),
+    text: v.string(),
+    shared: v.boolean(),
+    at: v.number(),
+  }).index("by_page", ["tenant", "pageId"]),
+
+  vault_questions: defineTable({
+    tenant: v.string(),
+    questionId: v.string(),
+    login: v.string(),
+    pageId: v.optional(v.string()),
+    quote: v.optional(v.string()),
+    text: v.string(),
+    /** Passages found at once, each from a page the asker could open then. */
+    found: v.array(v.object({ pageId: v.string(), section: v.string(), text: v.string() })),
+    answer: v.optional(v.string()),
+    answerCites: v.array(v.string()),
+    answeredBy: v.optional(v.string()),
+    answeredAt: v.optional(v.number()),
+    at: v.number(),
+  })
+    .index("by_questionId", ["tenant", "questionId"])
+    .index("by_login", ["tenant", "login", "at"]),
+
+  // How a person uses Lattice: role, first-day progress, last visit.
+  profiles: defineTable({
+    tenant: v.string(),
+    login: v.string(),
+    role: v.optional(v.string()),
+    startedAt: v.number(),
+    lastVisitAt: v.number(),
+    /** Time of the visit before this one: "since you were last here". */
+    prevVisitAt: v.number(),
+    hiddenStart: v.optional(v.boolean()),
+  }).index("by_login", ["tenant", "login"]),
+
+  // ---- safeguards ---------------------------------------------------------
+  corrections: defineTable({
+    tenant: v.string(),
+    correctionId: v.string(),
+    repo: v.string(),
+    ref: v.string(), // the pull request or commit where it was corrected
+    sha: v.optional(v.string()),
+    path: v.optional(v.string()),
+    said: v.string(),
+    bad: v.optional(v.string()),
+    good: v.optional(v.string()),
+    cause: v.string(), // short key; the same mistake has the same key
+    kind: v.union(v.literal("correction"), v.literal("regression")),
+    by: v.string(), // who corrected it
+    madeBy: v.optional(v.string()), // the agent that made the mistake
+    itemId: v.optional(v.string()),
+    at: v.number(),
+    fixedAt: v.optional(v.number()),
+  })
+    .index("by_correctionId", ["tenant", "correctionId"])
+    .index("by_cause", ["tenant", "cause"])
+    .index("by_at", ["tenant", "at"]),
+
+  guards: defineTable({
+    tenant: v.string(),
+    guardId: v.string(),
+    title: v.string(),
+    repos: v.array(v.string()),
+    cause: v.string(),
+    correctionIds: v.array(v.string()),
+    rootCause: v.string(),
+    method: v.string(), // architecture | type | lint | test | formal | doc
+    ladder: v.array(v.object({ method: v.string(), verdict: v.string(), why: v.string() })),
+    /** What the runner looks for. Absent for guards that live as a type or a test. */
+    rule: v.optional(
+      v.object({
+        paths: v.array(v.string()),
+        pattern: v.string(),
+        message: v.string(),
+        fix: v.optional(v.string()), // replacement; only when one answer is right
+      }),
+    ),
+    command: v.optional(v.string()), // a type check or test that must pass
+    remedy: v.string(),
+    pageId: v.optional(v.string()),
+    level: guardLevelValidator,
+    trial: v.optional(
+      v.object({
+        caughtPast: v.number(),
+        totalPast: v.number(),
+        passedFixed: v.number(),
+        totalFixed: v.number(),
+        known: v.number(),
+        falseAlarms: v.number(),
+        scanned: v.number(),
+        newStopped: v.boolean(),
+        brokeOnce: v.boolean(),
+        cleanRuns: v.number(),
+        by: v.string(),
+        sha: v.string(),
+        at: v.number(),
+      }),
+    ),
+    history: v.array(v.object({ by: v.string(), text: v.string(), at: v.number() })),
+    startedAt: v.optional(v.number()),
+    proposedBy: v.string(),
+    at: v.number(),
+  })
+    .index("by_guardId", ["tenant", "guardId"])
+    .index("by_level", ["tenant", "level"]),
+
+  // Places that already broke the rule when it started. The list only shrinks.
+  guard_known: defineTable({
+    tenant: v.string(),
+    guardId: v.string(),
+    repo: v.string(),
+    path: v.string(),
+    print: v.string(), // fingerprint of the line, so moving it is not a new violation
+    at: v.number(),
+    goneAt: v.optional(v.number()),
+  }).index("by_guard", ["tenant", "guardId", "repo"]),
+
+  guard_hits: defineTable({
+    tenant: v.string(),
+    guardId: v.string(),
+    repo: v.string(),
+    sha: v.string(),
+    path: v.string(),
+    line: v.number(),
+    print: v.string(),
+    outcome: v.union(
+      v.literal("counted"),
+      v.literal("advised"),
+      v.literal("fixed"),
+      v.literal("blocked"),
+      v.literal("excepted"),
+    ),
+    wrong: v.optional(v.object({ by: v.string(), why: v.string(), at: v.number() })),
+    actor: v.string(),
+    at: v.number(),
+  })
+    .index("by_guard", ["tenant", "guardId", "at"])
+    .index("by_at", ["tenant", "at"]),
+
+  guard_exceptions: defineTable({
+    tenant: v.string(),
+    exceptionId: v.string(),
+    guardId: v.string(),
+    repo: v.string(),
+    path: v.string(),
+    why: v.string(),
+    until: v.number(),
+    by: v.string(),
+    state: v.union(v.literal("asked"), v.literal("agreed"), v.literal("refused")),
+    decidedBy: v.optional(v.string()),
+    decidedAt: v.optional(v.number()),
+    at: v.number(),
+  })
+    .index("by_exceptionId", ["tenant", "exceptionId"])
+    .index("by_guard", ["tenant", "guardId"]),
+
+  // What a repository expects. `repo` is "" for the organization's own defaults.
+  repo_profiles: defineTable({
+    tenant: v.string(),
+    repo: v.string(),
+    levels: v.array(v.object({ id: v.string(), level: guardLevelValidator })),
+    commands: v.array(v.string()),
+    bounds: v.array(v.object({ from: v.string(), never: v.string(), why: v.string() })),
+    risk: v.array(v.object({ path: v.string(), why: v.string() })),
+    debt: v.array(v.string()),
+    /** Whether GitHub refuses a merge without the Lattice check, as last read. */
+    required: v.optional(v.boolean()),
+    requiredCheckedAt: v.optional(v.number()),
+    updatedBy: v.string(),
+    updatedAt: v.number(),
+  }).index("by_repo", ["tenant", "repo"]),
+
+  // What was checked on one exact revision.
+  change_checks: defineTable({
+    tenant: v.string(),
+    repo: v.string(),
+    sha: v.string(),
+    base: v.string(),
+    itemId: v.optional(v.string()),
+    risk: v.union(v.literal("low"), v.literal("normal"), v.literal("high")),
+    rows: v.array(
+      v.object({
+        id: v.string(),
+        state: v.union(v.literal("ok"), v.literal("open"), v.literal("failed"), v.literal("note")),
+        text: v.string(),
+        level: guardLevelValidator,
+      }),
+    ),
+    blocked: v.boolean(),
+    by: v.string(),
+    at: v.number(),
+    reviews: v.array(
+      v.object({
+        by: v.string(),
+        login: v.string(),
+        person: v.boolean(),
+        verdict: v.union(v.literal("pass"), v.literal("changes")),
+        note: v.string(),
+        at: v.number(),
+      }),
+    ),
+  })
+    .index("by_sha", ["tenant", "repo", "sha"])
+    .index("by_item", ["tenant", "itemId"])
+    .index("by_at", ["tenant", "at"]),
+};

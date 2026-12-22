@@ -17,4 +17,18 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "chase late requests, lapsed offers and expired access",
+  { minutes: 5 },
+  internal.ops.sweep,
+  {},
+);
+
+crons.interval(
+  "refresh repository access and knowledge",
+  { hours: 1 },
+  internal.vaultSync.upkeep,
+  {},
+);
+
 export default crons;

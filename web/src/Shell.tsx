@@ -2,25 +2,32 @@ import { useMutation, useQuery } from "convex/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
-import { AllResults, Guard } from "./Search";
-import { Ctx } from "./ctx";
+import { AllResults, Guard, type Place } from "./Search";
+import { Ctx, useWho } from "./ctx";
+import { NewAssignment, type NewDefaults } from "./NewAssignment";
 import { avClass, initial } from "./format";
 import { ignoreShortcut } from "./keyboard";
 import { Icon, Kbd, Mark } from "./ui";
 
 const TITLES: Array<[RegExp, string]> = [
-  [/^\/$/, "Now"],
-  [/^\/projects\/.+/, "Project"],
-  [/^\/projects/, "Projects"],
-  [/^\/asks/, "Asks"],
-  [/^\/i\//, "Intent"],
-  [/^\/people\//, "Person"],
-  [/^\/repos\//, "Repo"],
-  [/^\/unannounced/, "Coverage"],
+  [/^\/(a\/.+)?$/, "Now"],
+  [/^\/activity/, "Activity"],
+  [/^\/backlogs/, "Projects"],
+    [/^\/projects/, "Projects"],
+  [/^\/asks/, "Questions"],
+  [/^\/i\//, "Reported work"],
+  [/^\/people\//, "People"],
+  [/^\/repos\//, "Repositories"],
+  [/^\/unannounced/, "Unlinked branches"],
   [/^\/knowledge/, "Knowledge"],
+  [/^\/(safeguards|changes)/, "Safeguards"],
+  [/^\/automations/, "Automatic"],
+  [/^\/approvals/, "Decisions"],
+  [/^\/start/, "First steps"],
   [/^\/text/, "As text"],
   [/^\/signins/, "Your sign-ins"],
 ];
+const ROOTS: Record<string, string> = { Projects: "/projects", Knowledge: "/knowledge", Safeguards: "/safeguards" };
 
 export function Shell({
   session,
@@ -39,18 +46,29 @@ export function Shell({
   const signOut = useMutation(api.sessions.signOut);
   const nav = useNavigate();
   const loc = useLocation();
-  const [toastMsg, setToast] = useState<string | null>(null);
-  const [post, setPost] = useState<{ repo?: string; what?: string; branch?: string } | null>(null);
-  const [account, setAccount] = useState(false);
+  const inbox = useQuery(api.ops.read, { session, op: "inbox.list", args: {} }) as { ok: boolean; count?: number; approvals?: Array<{ op: string; mine: boolean }>; exceptions?: unknown[] } | undefined;
+  const [toastMsg, setToast] = useState<{ text: string; at: number; act?: { label: string; run: () => void } } | null>(null);
+  const [fresh, setFresh] = useState<NewDefaults | null>(null);
+  const [more, setMore] = useState(false);
   const [palette, setPalette] = useState(false);
   const toastTimer = useRef<number | undefined>(undefined);
 
-  const toast = useCallback((m: string) => {
-    setToast(m);
+  const hideToast = useCallback((after: number) => {
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), 2200);
+    toastTimer.current = window.setTimeout(() => setToast(null), after);
   }, []);
-  const openPost = useCallback((d?: { repo?: string; what?: string; branch?: string }) => setPost(d ?? {}), []);
+  // Long enough to read, and longer when there is something to press.
+  const toast = useCallback((text: string, act?: { label: string; run: () => void }) => {
+    setToast({ text, at: Date.now(), act });
+    hideToast(act ? 20_000 : Math.max(5000, text.length * 70));
+  }, [hideToast]);
+  // On a phone the message lies over the page; writing needs that room.
+  useEffect(() => {
+    const on = (e: FocusEvent) => { if (matchMedia("(max-width: 760px)").matches && (e.target as Element).matches?.("textarea, input")) setToast(null); };
+    document.addEventListener("focusin", on);
+    return () => document.removeEventListener("focusin", on);
+  }, []);
+  const openNew = useCallback((d?: NewDefaults) => setFresh(d ?? {}), []);
 
   // The server refused the session mid-use: go back to sign-in.
   useEffect(() => {
@@ -66,7 +84,7 @@ export function Shell({
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
-      if (e.key === "p") { e.preventDefault(); setPost({}); }
+      if (e.key === "p") { e.preventDefault(); setFresh({}); }
       else if (e.key === "a") { e.preventDefault(); nav("/asks?new=1"); }
       else if (e.key === "/") { e.preventDefault(); setPalette(true); }
     };
@@ -74,12 +92,35 @@ export function Shell({
     return () => window.removeEventListener("keydown", onKey);
   }, [nav]);
 
+  // The page says its own name; the bar shows it as the end of the path.
+  const [named, setNamed] = useState<{ at: string; title: string }>();
+  const titled = useCallback((title: string) => setNamed({ at: window.location.pathname, title }), []);
+  const own = named?.at === loc.pathname ? named.title : undefined;
+  // An assignment closes to where it was opened.
+  const last = useRef({ path: loc.pathname, to: "", name: "" }), from = useRef<{ to: string; name: string }>();
+  const work = loc.pathname.startsWith("/a/");
+  if (!work) from.current = undefined;
+  else if (last.current.path !== "/" && !last.current.path.startsWith("/a/")) from.current = { to: last.current.to, name: last.current.name };
+  const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1] ?? "Lattice";
+  last.current = { path: loc.pathname, to: loc.pathname + loc.search, name: own ?? title };
+
+  const cameFrom = useRef(loc.pathname);
   useLayoutEffect(() => {
-    window.scrollTo(0, 0);
+    // On a wide screen an assignment opens beside the list, and the list stays where it is.
+    const list = (p: string) => p === "/" || p.startsWith("/a/"), beside = list(cameFrom.current) && list(loc.pathname) && matchMedia("(min-width: 1241px)").matches;
+    cameFrom.current = loc.pathname;
+    if (!beside) window.scrollTo(0, 0);
+    // A message belongs to the page it was about, unless the action itself led here.
+    setToast((t) => (t && Date.now() - t.at > 300 ? null : t));
   }, [loc.pathname]);
 
-  const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1] ?? "Lattice";
   const s = shell && shell.ok ? shell : null;
+
+  const names = useMemo(() => Object.fromEntries((s?.people ?? []).map((p) => [p.login, p.name])), [s?.people]);
+  const waiting = inbox?.ok ? inbox.count ?? 0 : 0;
+  const rules = inbox?.ok ? (inbox.approvals ?? []).filter((a) => a.mine && a.op.startsWith("guard.")).length + (inbox.exceptions?.length ?? 0) : 0;
+
+  const who = (l: string, you = true) => { const n = names[l] ?? l; return `${n.slice(0, 1).toUpperCase()}${n.slice(1)}${you && l === viewer ? " (you)" : ""}`; };
 
   const doSignOut = async () => {
     try { await signOut({ session }); } catch { /* already gone */ }
@@ -87,86 +128,103 @@ export function Shell({
   };
 
   return (
-    <Ctx.Provider value={{ session, org, viewer, toast, openPost }}>
+    <Ctx.Provider value={{ session, org, viewer, toast, openNew, names, titled, from: from.current }}>
+      <a className="skip" href="#content" onClick={(e) => { e.preventDefault(); const m = document.querySelector<HTMLElement>("main"); m?.setAttribute("tabindex", "-1"); m?.focus(); }}>Skip to the page</a>
       <div className="shell">
         <aside className="side" aria-label="Sidebar">
           <Link className="ws" to="/"><Mark />{org}</Link>
           <button className="search" onClick={() => setPalette(true)} aria-label="Search or jump to">
             <Icon name="magnifer" size="sm" />Search or jump to<kbd>⌘</kbd><kbd>K</kbd>
           </button>
-          <NavLink className="it" to="/" end><Icon name="widget-4" />Now<span className="n">{s ? `${s.liveCount} live` : ""}</span></NavLink>
+          <Link className="it" to="/" aria-current={loc.pathname === "/" || loc.pathname.startsWith("/a/") ? "page" : undefined}><Icon name="widget-4" />Now{waiting ? <span className="n hot" aria-label={`${waiting} for you`}>{waiting}</span> : null}</Link>
           <NavLink className="it" to="/projects"><Icon name="checklist-minimalistic" />Projects{s && s.projectCount > 0 ? <span className="n">{s.projectCount}</span> : null}</NavLink>
-          <NavLink className="it" to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="n hot">{s.asksForYou}</span> : null}</NavLink>
-          <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Coverage{s ? <span className="n">{s.unannounced}</span> : null}</NavLink>
           <NavLink className="it" to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
+          <NavLink className="it" to="/safeguards"><Icon name="shield-check" />Safeguards{rules ? <span className="n hot" aria-label={`${rules} to decide`}>{rules}</span> : null}</NavLink>
+          <div className="lbl">Team</div>
+          <NavLink className="it" to="/asks"><Icon name="chat-round-line" />Questions{s && s.asksForYou > 0 ? <span className="n hot" aria-label={`${s.asksForYou} for you`}>{s.asksForYou}</span> : null}</NavLink>
+          <NavLink className="it" to="/activity"><Icon name="history" />Activity</NavLink>
+          {s && s.unannounced ? <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Unlinked branches<span className="n">{s.unannounced}</span></NavLink> : null}
+          {(s?.people ?? []).map((p) => (
+            <NavLink key={p.login} className="it" to={`/people/${p.login}`}>
+              <span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span>{who(p.login)}
+            </NavLink>
+          ))}
           {s && s.projects.length > 0 && (
             <>
               <div className="lbl">Projects</div>
               {s.projects.map((p) => (
                 <NavLink key={p.projectId} className="it" to={`/projects/${p.projectId}`}>
-                  <Icon name="checklist-minimalistic" size="sm" />{p.name}<span className="n">{p.open}</span>
+                  <Icon name="checklist-minimalistic" size="sm" />{p.name}<span className="n">{p.open} open</span>
                 </NavLink>
               ))}
             </>
           )}
-          <div className="lbl">People</div>
-          {s?.people.map((p) => (
-            <NavLink key={p.login} className="it" to={`/people/${p.login}`}>
-              <span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span>{p.name}<span className="n">{p.live}</span>
-            </NavLink>
-          ))}
-          <div className="lbl">Repos</div>
-          {s?.repos.map((r) => (
-            <NavLink key={r.name} className="it" to={`/repos/${r.name}`}><Icon name="folder-code" />{r.name}<span className="n">{r.live}</span></NavLink>
-          ))}
-          <div className="foot-s">
-            <span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span>
-            <span className="who">{viewer}</span>
-            <NavLink to="/signins" aria-label="Your sign-ins" title="Your sign-ins"><Icon name="login-3" size="sm" /></NavLink>
-            <button onClick={doSignOut} aria-label="Sign out" title="Sign out"><Icon name="logout-2" size="sm" /></button>
-          </div>
+          {s && s.repos.length > 0 ? <><div className="lbl">Repositories</div>{s.repos.map((r) => (
+            <NavLink key={r.name} className="it" to={`/repos/${r.name}`}><Icon name="folder-code" />{r.name}</NavLink>
+          ))}</> : null}
+          <Account viewer={viewer} name={who(viewer, false)} onSignOut={doSignOut} />
         </aside>
         <div className="mainwrap">
           <header className="bar">
-            <span className="crumb"><span className="m-only"><Mark /></span><b>{title}</b></span>
+            <span className="crumb"><span className="m-only"><Mark /></span>{own && own !== title && loc.pathname !== "/" && !work ? <><span className="up">{ROOTS[title] ? <Link to={ROOTS[title]!}>{title}</Link> : title}</span><span className="sep" aria-hidden="true">/</span><b>{own}</b></> : <b>{title}</b>}</span>
             <span className="spacer" />
-            {loc.pathname === "/" && <Link className="btn ghost d-only" to="/knowledge">
-              <Icon name="notebook" size="sm" />Project guides
-            </Link>}
-            <button className="btn ghost icon m-only" aria-label={`Account for ${viewer}`} onClick={() => setAccount(true)}>
-              <span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span>
-            </button>
             <button className="btn ghost icon m-only" aria-label="Search or jump to" onClick={() => setPalette(true)}><Icon name="magnifer" /></button>
-            <button className="btn barcta" aria-label="Post intent" onClick={() => setPost({})}>
-              <Icon name="add-circle" size="sm" /><span className="d-only">Post intent</span><kbd>P</kbd>
+            <button className="btn barcta" onClick={() => setFresh({})}>
+              <Icon name="plus" size="sm" /><span>New<span className="d-only"> assignment</span></span><kbd>P</kbd>
             </button>
           </header>
+          <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(8000)} onFocus={() => window.clearTimeout(toastTimer.current)} onBlur={() => hideToast(8000)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}<button className="tx" aria-label="Hide this message" onClick={() => setToast(null)}><Icon name="close" size="sm" /></button></div> : null}</div>
           {children}
         </div>
       </div>
       <nav className="tabbar" aria-label="Main">
-        <NavLink to="/" end><Icon name="widget-4" />Now</NavLink>
+        <NavLink to="/" end className={({ isActive }) => (isActive || loc.pathname.startsWith("/a/") ? "active" : "")}><Icon name="widget-4" />Now{waiting ? <span className="count ask" aria-label={`${waiting} for you`}>{waiting}</span> : null}</NavLink>
         <NavLink to="/projects"><Icon name="checklist-minimalistic" />Projects</NavLink>
-        <NavLink to="/asks"><Icon name="inbox" />Asks{s && s.asksForYou > 0 ? <span className="count ask">{s.asksForYou}</span> : null}</NavLink>
-        <NavLink to="/unannounced"><Icon name="git-branch" />Coverage{s && s.unannounced > 0 ? <span className="count">{s.unannounced}</span> : null}</NavLink>
-        <NavLink to="/knowledge"><Icon name="notebook" />Docs</NavLink>
+        <NavLink to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
+        <NavLink to="/safeguards"><Icon name="shield-check" />Safeguards{rules ? <span className="count ask" aria-label={`${rules} to decide`}>{rules}</span> : null}</NavLink>
+        <button aria-haspopup="dialog" onClick={() => setMore(true)}><Icon name="hamburger-menu" />More</button>
       </nav>
-      {account && (
-        <Dialog label="Account" onClose={() => setAccount(false)}>
-          <div className="modal">
-            <h2>{viewer} · {org}</h2>
-            <div className="btnrow">
-              <button className="btn" onClick={() => setAccount(false)}>Close</button>
-              <Link className="btn" to="/signins" onClick={() => setAccount(false)}>Your sign-ins</Link>
-              <button className="btn" onClick={doSignOut}>Sign out</button>
-            </div>
+      {more ? (
+        <Dialog label="More" onClose={() => setMore(false)}>
+          <div className="modal sheet" onClick={(e) => { if ((e.target as Element).closest("a")) setMore(false); }}>
+            <h2>{who(viewer, false)}, {org}</h2>
+            <nav aria-label="More pages">
+              {([["/asks", "chat-round-line", "Questions"], ["/activity", "history", "Activity"], ["/unannounced", "git-branch", "Unlinked branches"], ["/automations", "settings-minimalistic", "What happens by itself"], ["/start", "flag", "First steps"], ["/signins", "login-3", "Your sign-ins"]] as const).map(([to, icon, name]) => <Link key={to} to={to}><Icon name={icon} />{name}{to === "/asks" && s?.asksForYou ? <span className="n hot">{s.asksForYou}</span> : to === "/unannounced" && s?.unannounced ? <span className="n">{s.unannounced}</span> : null}</Link>)}
+              <button onClick={doSignOut}><Icon name="logout-2" />Sign out</button>
+            </nav>
+            {s?.people.length ? <><h3>People</h3><nav className="chipnav" aria-label="People">{s.people.map((p) => <Link key={p.login} to={`/people/${p.login}`}><span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span>{who(p.login)}</Link>)}</nav></> : null}
+            {s?.repos.length ? <><h3>Repositories</h3><nav className="chipnav" aria-label="Repositories">{s.repos.map((r) => <Link key={r.name} className="mono" to={`/repos/${r.name}`}>{r.name}</Link>)}</nav></> : null}
+            <button className="btn" data-initial onClick={() => setMore(false)}>Close</button>
           </div>
         </Dialog>
-      )}
-      {post ? <PostDialog defaults={post} onClose={() => setPost(null)} session={session} toast={toast} repos={s?.repos.map((r) => r.name) ?? []} /> : null}
-      {palette ? <Palette onClose={() => setPalette(false)} shell={s} onPost={() => { setPalette(false); setPost({}); }} /> : null}
-      {toastMsg ? <div className="toast" role="status">{toastMsg}</div> : null}
+      ) : null}
+      {fresh ? <Dialog label="New assignment" onClose={() => setFresh(null)}><NewAssignment defaults={fresh} onClose={() => setFresh(null)} repos={s?.repos.map((r) => r.name) ?? []} /></Dialog> : null}
+      {palette ? <Palette onClose={() => setPalette(false)} shell={s} onNew={() => { setPalette(false); setFresh({}); }} /> : null}
     </Ctx.Provider>
+  );
+}
+
+/** What belongs to the person, not to the team. */
+function Account({ viewer, name, onSignOut }: { viewer: string; name: string; onSignOut: () => void }) {
+  const [open, setOpen] = useState(false), box = useRef<HTMLDivElement>(null), { pathname } = useLocation();
+  useEffect(() => setOpen(false), [pathname]);
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: Event) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); box.current?.querySelector("button")?.focus(); } };
+    document.addEventListener("pointerdown", out); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className="account" ref={box}>
+      {open ? <nav className="menu" aria-label="Your account">
+        <NavLink to="/automations"><Icon name="settings-minimalistic" size="sm" />What happens by itself</NavLink>
+        <NavLink to="/start"><Icon name="flag" size="sm" />First steps</NavLink>
+        <NavLink to="/signins"><Icon name="code-square" size="sm" />Your sign-ins</NavLink>
+        <button onClick={onSignOut}><Icon name="logout-2" size="sm" />Sign out</button>
+      </nav> : null}
+      <button className="acct" aria-expanded={open} aria-label={`Your account, ${name}`} onClick={() => setOpen((o) => !o)}><span className={`av ${avClass(viewer)}`}>{initial(viewer)}</span><span className="who">{name}</span><Icon name="alt-arrow-down" size="sm" /></button>
+    </div>
   );
 }
 
@@ -175,10 +233,11 @@ function Dialog({ label, onClose, children }: {
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
-    const dialog = ref.current!;
+    const dialog = ref.current!, from = document.activeElement as HTMLElement | null;
     dialog.showModal();
     dialog.querySelector<HTMLElement>("[data-initial]")?.focus();
-    return () => dialog.close();
+    // The keyboard goes back to what opened it, unless the next page already took it.
+    return () => { dialog.close(); requestAnimationFrame(() => { if (from?.isConnected && (document.activeElement ?? document.body) === document.body) from.focus({ preventScroll: true }); }); };
   }, []);
 
   return (
@@ -188,8 +247,8 @@ function Dialog({ label, onClose, children }: {
       onKeyDown={(e) => {
         if (e.key !== "Tab") return;
         // Keep Tab in the form even in browsers that cycle through browser chrome.
-        const stops = e.currentTarget.querySelectorAll<HTMLElement>("input:enabled, button:enabled, a[href]");
-        const first = stops[0], last = stops[stops.length - 1];
+        const stops = [...e.currentTarget.querySelectorAll<HTMLElement>("input:enabled, select:enabled, textarea:enabled, button:enabled, summary, a[href]")].filter((x) => x.checkVisibility());
+        const first = stops[0]!, last = stops[stops.length - 1]!;
         if (document.activeElement === (e.shiftKey ? first : last)) {
           e.preventDefault();
           (e.shiftKey ? last : first).focus();
@@ -200,63 +259,8 @@ function Dialog({ label, onClose, children }: {
   );
 }
 
-function PostDialog({
-  defaults, onClose, session, toast, repos,
-}: {
-  defaults: { repo?: string; what?: string; branch?: string };
-  onClose: () => void;
-  session: string;
-  toast: (m: string) => void;
-  repos: string[];
-}) {
-  const post = useMutation(api.web.postIntent);
-  const nav = useNavigate();
-  const [repo, setRepo] = useState(defaults.repo ?? "");
-  const [what, setWhat] = useState(defaults.what ?? "");
-  const [size, setSize] = useState<"S" | "M" | "L">("M");
-  const [err, setErr] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const submit = async () => {
-    if (busy) return;
-    if (!repo.trim() || !what.trim()) { setErr("Add a repo and one line."); return; }
-    setBusy(true);
-    const r = await post({ session, repo: repo.trim(), what, size, branch: defaults.branch })
-      .catch(() => null);
-    setBusy(false);
-    if (!r?.ok) { setErr("Could not post that intent."); return; }
-    toast(`Posted ${r.intentId ?? "intent"}`);
-    onClose();
-    if (r.intentId) nav(`/i/${r.intentId}`);
-  };
-  return (
-    <Dialog label="Post an intent" onClose={onClose}>
-      <div className="modal">
-        <h2 id="post-h">Post an intent</h2>
-        <label className="label" htmlFor="p-repo">Repo</label>
-        <input id="p-repo" className="field" list="p-repos" value={repo} onChange={(e) => setRepo(e.target.value)} data-initial={!defaults.repo || undefined} />
-        <datalist id="p-repos">{repos.map((r) => <option key={r} value={r} />)}</datalist>
-        <label className="label" htmlFor="p-what" style={{ marginTop: 12 }}>One line: what you're doing</label>
-        <input id="p-what" className="field" maxLength={120} value={what} onChange={(e) => setWhat(e.target.value)}
-          onKeyDown={(e) => { if (!e.repeat && !e.nativeEvent.isComposing && e.key === "Enter" && (e.metaKey || e.ctrlKey)) void submit(); }} data-initial={!!defaults.repo || undefined} />
-        <div className="counter-n">{what.length} / 120</div>
-        <span className="label" style={{ marginTop: 8 }}>Size: S hours · M a day or two · L longer</span>
-        <div className="sizepick" role="group" aria-label="Size">
-          {(["S", "M", "L"] as const).map((s) => (
-            <button key={s} aria-pressed={size === s} onClick={() => setSize(s)}>{s}</button>
-          ))}
-        </div>
-        {err ? <p className="errline" role="alert">{err}</p> : null}
-        <div className="btnrow" style={{ marginTop: 18 }}>
-          <button className="btn primary" disabled={busy} onClick={() => void submit()}>Post intent<Kbd k="⌘↵" /></button>
-          <button className="btn ghost" onClick={onClose}>Cancel<kbd>Esc</kbd></button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}
-
 function Palette({
-  onClose, shell, onPost,
+  onClose, shell, onNew,
 }: {
   onClose: () => void;
   shell: ({
@@ -264,9 +268,9 @@ function Palette({
     repos: Array<{ name: string }>;
     projects?: Array<{ projectId: string; name: string }>;
   }) | null;
-  onPost: () => void;
+  onNew: () => void;
 }) {
-  const nav = useNavigate();
+  const nav = useNavigate(), who = useWho();
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
   const term = q.trim();
@@ -274,25 +278,24 @@ function Palette({
     const timer = setTimeout(() => setQuery(term), 180);
     return () => clearTimeout(timer);
   }, [term]);
-  const items = useMemo(() => {
-    const base: Array<{ label: string; icon: string; go: () => void }> = [
-      { label: "Now", icon: "widget-4", go: () => nav("/") },
-      { label: "Projects · Backlogs & roadmaps", icon: "checklist-minimalistic", go: () => nav("/projects") },
-      { label: "Asks", icon: "inbox", go: () => nav("/asks") },
-      { label: "New ask", icon: "chat-round-dots", go: () => nav("/asks?new=1") },
-      { label: "Post an intent", icon: "add-circle", go: onPost },
-      { label: "Coverage · Unannounced work", icon: "git-branch", go: () => nav("/unannounced") },
-      { label: "Start here · Project guides", icon: "checklist-minimalistic", go: () => nav("/knowledge") },
-      { label: "Knowledge", icon: "notebook", go: () => nav("/knowledge") },
-      { label: "Now, as agent text", icon: "code-square", go: () => nav("/text") },
-      ...(shell?.projects?.map((p) => ({ label: `Project: ${p.name}`, icon: "checklist-minimalistic", go: () => nav(`/projects/${p.projectId}`) })) ?? []),
-      ...(shell?.people.map((p) => ({ label: `Person: ${p.name}`, icon: "chat-round-line", go: () => nav(`/people/${p.login}`) })) ?? []),
-      ...(shell?.repos.map((r) => ({ label: `Repo: ${r.name}`, icon: "folder-code", go: () => nav(`/repos/${r.name}`) })) ?? []),
-    ];
-    const t = q.trim().toLowerCase();
-    const hits = t ? base.filter((b) => b.label.toLowerCase().includes(t)) : base;
-    return hits.slice(0, 12);
-  }, [q, shell, nav, onPost]);
+  const places = useMemo((): Place[] => [
+    { name: "Now", kind: "Page", icon: "widget-4", to: "/", also: "home list work" },
+    { name: "New assignment", kind: "Action", icon: "add-circle", go: onNew, also: "add create task" },
+    { name: "Projects and roadmaps", kind: "Page", icon: "checklist-minimalistic", to: "/projects", also: "milestones" },
+    { name: "Knowledge", kind: "Page", icon: "notebook", to: "/knowledge", also: "guides docs wiki" },
+    { name: "Questions", kind: "Page", icon: "chat-round-line", to: "/asks" },
+    { name: "Ask a question", kind: "Action", icon: "chat-round-dots", to: "/asks?new=1" },
+    { name: "Safeguards", kind: "Page", icon: "shield-check", to: "/safeguards", also: "rules mistakes checks" },
+    { name: "First steps", kind: "Page", icon: "flag", to: "/start", also: "setup install command line connect onboarding" },
+    { name: "Unlinked branches", kind: "Page", icon: "git-branch", to: "/unannounced" },
+    { name: "What happens by itself", kind: "Settings", icon: "settings-minimalistic", to: "/automations", also: "automatic automation automations settings" },
+    { name: "Your sign-ins", kind: "Settings", icon: "login-3", to: "/signins", also: "settings account tokens machines" },
+    { name: "Activity", kind: "Page", icon: "history", to: "/activity", also: "history" },
+    { name: "What an agent reads", kind: "Page", icon: "code-square", to: "/text", also: "text" },
+    ...(shell?.projects?.map((p) => ({ name: p.name, kind: "Project", icon: "checklist-minimalistic", to: `/projects/${p.projectId}`, also: p.projectId })) ?? []),
+    ...(shell?.people.map((p) => ({ name: who(p.login, false), kind: "Person", icon: "chat-round-line", to: `/people/${p.login}`, also: `${p.login} ${p.name}` })) ?? []),
+    ...(shell?.repos.map((r) => ({ name: r.name, kind: "Repository", icon: "folder-code", to: `/repos/${r.name}` })) ?? []),
+  ], [shell, onNew, who]);
   const searching = term.length >= 2;
   return (
     <Dialog label="Search or jump to" onClose={onClose}>
@@ -308,24 +311,24 @@ function Palette({
           if (!searching || (term === query && !e.currentTarget.querySelector(".sk"))) controls[1]?.click();
         }
       }}>
-        <input name="workspace-search" data-initial placeholder="Search work, guides and people" value={q} aria-label="Search or jump to"
+        <input name="workspace-search" data-initial placeholder="Search work, guides, safeguards and people" value={q} aria-label="Search or jump to"
           onChange={e => setQ(e.target.value)} />
         <div className="palette-scroll" key={term} onClick={e => {
-          if ((e.target as Element).closest("a[href]")) onClose();
+          if ((e.target as Element).closest("a[href], .shuts")) onClose();
         }}>
           {searching && (term === query
-            ? <Guard label="search results"><AllResults q={query} /></Guard>
+            ? <Guard label="search results"><AllResults q={query} places={places} /></Guard>
             : <p role="status" className="note">Searching…</p>)}
-          {items.length > 0 && (
+          {!term && (
             <ul aria-label="Jump to">
-              {items.map(it => (
-                <li key={it.label}><button onClick={() => { onClose(); it.go(); }}>
-                  <Icon name={it.icon} size="sm" />{it.label}
+              {places.slice(0, 13).map((p) => (
+                <li key={p.name}><button onClick={() => { onClose(); if (p.to) nav(p.to); else p.go?.(); }}>
+                  <Icon name={p.icon} size="sm" />{p.name}
                 </button></li>
               ))}
             </ul>
           )}
-          {!searching && term && <p className="note">Type at least two letters to search work and guides.</p>}
+          {!searching && term && <p className="note">Type at least two letters to search.</p>}
         </div>
       </div>
     </Dialog>

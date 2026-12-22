@@ -23,6 +23,10 @@ Set by the manifest (`buildAppManifest` in `convex/lib/github.ts`):
 
 Events: `create`, `push`, `pull_request`.
 
+Set `LATTICE_APP_FULL_EVENTS=1` before the setup to also subscribe to `pull_request_review`, `check_run`, `member`, `membership`, `organization` and `repository`. Lattice then hears about reviews, the `lattice-safeguards` result and lost access at once, not at the next hourly look. For an App that exists, tick these events on its settings page. Permissions stay the same, and nothing extra is written.
+
+The `lattice` check described here is always neutral. The separate, optional `lattice-safeguards` check is one that a repository adds itself; see [safeguards.md](safeguards.md).
+
 ## Setup (done by a person; see [deploy.md](deploy.md))
 
 1. Deploy Lattice to Convex. In the Convex environment set `LATTICE_SETUP_TOKEN` to a long random value, and optionally `LATTICE_GITHUB_ORG` (registers the App under that org) and `LATTICE_PUBLIC_URL` (defaults to the request origin, your `https://<deployment>.convex.site`).

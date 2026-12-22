@@ -69,7 +69,7 @@ export const empty = internalMutation({
       process.env.LATTICE_ORG_NAME?.trim() ||
       "lattice"
     ).toLowerCase();
-    return { session: await issueSession(ctx, args.login, args.login, tenant) };
+    return { session: await issueSession(ctx, args.login, args.login.split("-")[0]!, tenant) };
   },
 });
 

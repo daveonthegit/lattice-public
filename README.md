@@ -4,6 +4,17 @@ Lightweight org work awareness for people and their agents: **see** who is doing
 
 Each org runs its own Convex project for live state (intents, landings, asks, overlaps, GitHub activity, and an append-only event log). Org knowledge stays as Markdown in the org's own git repository.
 
+## What you get
+
+- **One ranked list** of the team's work, with goals, owners, progress, next steps and evidence. People drag it; agents take from the top.
+- **Work that keeps moving.** Agents join, split, hand over and take over without waiting for an owner. Only the shared file waits, not the whole assignment.
+- **Project roadmaps** with milestones and progress counted from finished work.
+- **One body of knowledge** read from connected repositories, limited to what GitHub lets each reader open, with sources, freshness and conflicts.
+- **Safeguards** that turn repeated corrections into checks. They start by counting only, and a person decides each step up.
+- **The same actions for people and agents**: web app, `lattice` command, HTTP and MCP tools.
+
+Start with [docs/actions.md](docs/actions.md), then [docs/web-ui.md](docs/web-ui.md), [docs/knowledge.md](docs/knowledge.md) and [docs/safeguards.md](docs/safeguards.md).
+
 ## Phase 1 Scope (Convex Core)
 
 This repository currently implements Phase 1:
@@ -20,7 +31,7 @@ Signed webhook receiver (`/github/webhook`), manifest-flow setup (`/github/setup
 
 ## Phase 5: Web UI
 
-A live React UI (`web/`) with GitHub App sign-in, org-member-only access, paired active work and personal requests, durable cross-repo projects with prioritized backlogs and milestone roadmaps, participation and coverage (unannounced work + recent agent activity), asks, intents, people, repos, and indexed project guides/knowledge pages. See [docs/web-ui.md](docs/web-ui.md).
+A live React UI (`web/`) with GitHub App sign-in and org-member-only access: the ranked list with requests beside it, assignments, roadmaps, the knowledge reader, safeguards, questions, activity, unlinked branches, people and repositories. See [docs/web-ui.md](docs/web-ui.md).
 
 ## Phase 6: Knowledge
 
@@ -37,7 +48,7 @@ See [docs/deploy.md](docs/deploy.md).
 ### Install
 
 ```bash
-install -m 0755 bin/lattice /usr/local/bin/lattice   # or symlink it onto your PATH
+install -m 0755 bin/lattice bin/lattice-mcp bin/lattice-guard /usr/local/bin/   # the last two need Node.js 20+
 lattice login --url https://<deployment>.convex.site --org <github-org>
 ```
 
@@ -50,6 +61,8 @@ Several logins: each org can hold several named identities on this machine (`lat
 ### Use
 
 ```text
+lattice next | inbox | ops [word]                       # take work, see what needs you, list every action
+lattice item|stack|project|know|guard|change <verb> …   # any action; see docs/actions.md
 lattice post "<what>" [--size S|M|L] [--area a,b] [--branch B] [--task ID] [--item ID]
 lattice look [--repo R | --all | --me] [--json]
 lattice land <pr-url> "<what now exists>" [--intent ID] [--item ID]
@@ -154,7 +167,7 @@ Enforcement comes from hooks, not from agents choosing to read a file. Every hoo
 | UserPromptSubmit | `lattice hook prompt` | new asks/overlaps for you only, cached 60 s, usually nothing |
 | Stop (opt-in `LATTICE_WAIT=1`) | `lattice hook stop` | waits briefly for an ask, off when `LATTICE_QUIET=1` |
 
-**Claude Code:** `plugins/lattice` is a plugin (`hooks/hooks.json`, `skills/lattice/SKILL.md`); the repo root `.claude-plugin/marketplace.json` lists it. Try it with `claude --plugin-dir plugins/lattice`. Without the plugin, `lattice init` merges the same hooks into `.claude/settings.json`.
+**Claude Code:** `plugins/lattice` is a plugin (`hooks/hooks.json`, `skills/lattice/SKILL.md`, and the `lattice-mcp` tools); the repo root `.claude-plugin/marketplace.json` lists it. Try it with `claude --plugin-dir plugins/lattice`. Without the plugin, `lattice init` merges the same hooks into `.claude/settings.json`.
 
 **Codex:** `integrations/codex/hooks.json` (SessionStart, UserPromptSubmit, PreToolUse `^Bash$`); `lattice init` writes it to `.codex/hooks.json`. Codex asks you to trust project hooks once (`/hooks`); the project must be trusted too.
 

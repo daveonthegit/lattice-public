@@ -98,6 +98,17 @@ export const replyAsk = internalMutation({
     if (!existing || (existing.tenant ?? undefined) !== tenant) {
       return null;
     }
+    // A question is answered by whoever it was sent to, and settled or taken
+    // back by whoever sent it. Any other login is refused.
+    const asker = existing.fromLogin === login;
+    const asked = existing.to === login || existing.to === "@all";
+    const allowed =
+      args.decision === "withdrawn"
+        ? asker
+        : existing.state === "counter"
+          ? asker || asked
+          : asked || (asker && args.decision === "done");
+    if (!allowed) return { refused: "not_recipient" as const };
 
     const cleanText = args.text ? sanitizeOneLine(args.text, 280) : undefined;
     if (args.decision === "counter" && !cleanText) {

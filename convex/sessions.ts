@@ -1,5 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, mutation } from "./_generated/server";
+import { askAccess } from "./lib/access";
 import { SESSION_TTL_MS } from "./lib/constants";
 import { ensurePersonAndActor } from "./lib/dbHelpers";
 import { sha256Hex } from "./lib/ids";
@@ -32,6 +33,7 @@ export const createSession = internalMutation({
       expiresAt: now + SESSION_TTL_MS,
       tenant,
     });
+    if (tenant) await askAccess(ctx, { tenant, login, now });
     return { login, expiresAt: now + SESSION_TTL_MS };
   },
 });

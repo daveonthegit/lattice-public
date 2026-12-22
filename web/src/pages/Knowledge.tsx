@@ -42,7 +42,7 @@ function Pages() {
           {company.map(([path, title]) => (
             <Link key={path} to={`/knowledge/${path}`}><Icon name="notebook" size="sm" />{title}</Link>
           ))}
-          {!company.length && <Link to="/knowledge?q=onboarding">Search for onboarding</Link>}
+          {!company.length && <Link to="/knowledge/guides?q=onboarding">Search for onboarding</Link>}
         </nav>
         <details>
           <summary>Plan your first task</summary>
@@ -58,7 +58,7 @@ function Pages() {
       </SectionHead>
       {groups.map(([kind, pages]) => (
         <section key={kind} className="kgroup" aria-label={kindLabel(kind)}>
-          <h3>{kind === "project" ? "Project guides" : kindLabel(kind)}<span className="n">{pages.length}</span></h3>
+          <h3>{kind === "project" ? "Project guides" : kindLabel(kind)}{" "}<span className="n">{pages.length}</span></h3>
           <ul className="kpages">
             {pages.map((p) => (
               <li key={p.path}>

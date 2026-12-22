@@ -14,7 +14,7 @@ function ProjectContext({ path }: { path: string }) {
   return (
     <nav className="guide-links" aria-label="First task">
       {repo && <Link to={`/repos/${repo.name}`}><Icon name="folder-code" size="sm" />Work in {repo.name}</Link>}
-      <Link to="/knowledge?q=setup"><Icon name="notebook" size="sm" />Find setup instructions</Link>
+      <Link to="/knowledge/guides?q=setup"><Icon name="notebook" size="sm" />Find setup instructions</Link>
       <Link to="/asks?new=1" state={repo ? { guideRepo: repo.name } : null}><Icon name="chat-round-dots" size="sm" />Ask about a first task</Link>
     </nav>
   );
@@ -29,7 +29,7 @@ function Doc({ path }: { path: string }) {
     return (
       <div className="empty">
         <h3>No page called “{path}”</h3>
-        <p>It may have been renamed or removed, or not indexed yet. <Link className="lnk" to={`/knowledge?q=${encodeURIComponent(path.split("/").pop()!.replace(/\.md$/, ""))}`}>Search for it</Link>.</p>
+        <p>It may have been renamed or removed, or not indexed yet. <Link className="lnk" to={`/knowledge/guides?q=${encodeURIComponent(path.split("/").pop()!.replace(/\.md$/, ""))}`}>Search for it</Link>.</p>
       </div>
     );
   }
@@ -66,7 +66,7 @@ export function KnowledgeDocPage() {
   const path = params["*"] ?? "";
   return (
     <main>
-      <Crumbs items={[{ to: "/knowledge", label: "Knowledge" }, { label: path.split("/").pop() ?? path }]} />
+      <Crumbs items={[{ to: "/knowledge/guides", label: "Project guides" }, { label: path.split("/").pop() ?? path }]} />
       <Guard label="this page" key={path}><Doc path={path} /></Guard>
     </main>
   );

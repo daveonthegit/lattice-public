@@ -380,6 +380,18 @@ Index of the instance repo's `knowledge/` Markdown. Git holds the text; the inde
 
 ---
 
+### Shared actions (`lattice do`, `lattice ops`)
+
+| Route | Body | Answer |
+| --- | --- | --- |
+| `GET /api/ops` | | every action with its arguments as JSON schema, whether it writes, and whether a person decides it |
+| `POST /api/read` | `{op, args}` | one read action |
+| `POST /api/act` | `{op, args, key?}` | one write action; the same `key` never acts twice |
+
+These cover the ranked list, hand-overs, roadmaps, knowledge, safeguards, reviews and automations. See [actions.md](actions.md). The routes above stay as they are.
+
+---
+
 ### Projects, Backlogs, Roadmaps & Participation (`lattice project`, `lattice item`)
 
 Durable cross-repo projects, ordered roadmap milestones, prioritized work items, atomic concurrent-safe claiming, portable `lattice-project/1` sync/export, participation coverage, and onboarding live under `/api/projects*`. See [docs/project-agent-contract.md](project-agent-contract.md) for the full schema, concurrency, permission, and CLI contract.

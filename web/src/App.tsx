@@ -1,22 +1,25 @@
 import { useQuery } from "convex/react";
 import { Route, Routes } from "react-router-dom";
+import { LogPage, LoosePage, PersonPage, QuestionsPage, RepoPage } from "./pages/Team";
 import { api } from "../../convex/_generated/api";
 import { Shell } from "./Shell";
 import { Loading } from "./ui";
 import { useStoredSession } from "./session";
 import { Callback, SignIn } from "./pages/SignIn";
-import { AsksPage } from "./pages/Asks";
 import { AsText } from "./pages/AsText";
 import { IntentPage } from "./pages/Intent";
 import { KnowledgePage } from "./pages/Knowledge";
 import { KnowledgeDocPage } from "./pages/KnowledgeDoc";
-import { NowPage } from "./pages/Now";
-import { PersonPage } from "./pages/Person";
 import { ProjectDetailPage } from "./pages/ProjectDetail";
 import { ProjectsPage } from "./pages/Projects";
-import { RepoPage } from "./pages/Repo";
 import { SignInsPage } from "./pages/SignIns";
-import { UnannouncedPage } from "./pages/Unannounced";
+import { ChangePage } from "./pages/Changes";
+import { ApprovalPage } from "./pages/ForYou";
+import { ReaderPage } from "./pages/Reader";
+import { ProjectsRoad, RoadmapPage } from "./pages/Roadmap";
+import { AutomationsPage, ChangesPage, ProfilePage, ResultsPage, SafeguardPage, SafeguardsPage } from "./pages/Safeguards";
+import { StackPage } from "./pages/Stack";
+import { StartPage, VaultChanges, VaultHome, VaultMap, VaultSources, VaultYours } from "./pages/Vault";
 
 export function App() {
   const [session, setSession] = useStoredSession();
@@ -37,19 +40,39 @@ export function App() {
           ) : (
             <Shell session={session} org={info.org} viewer={info.login} onSignOut={() => setSession(null)}>
               <Routes>
-                <Route index element={<NowPage />} />
-                <Route path="projects" element={<ProjectsPage />} />
-                <Route path="projects/:projectId" element={<ProjectDetailPage />} />
-                <Route path="asks" element={<AsksPage />} />
+                <Route index element={<StackPage />} />
+                <Route path="a/:id" element={<StackPage />} />
+                <Route path="activity" element={<LogPage />} />
+                <Route path="projects" element={<ProjectsRoad />} />
+                <Route path="projects/:projectId" element={<RoadmapPage />} />
+                <Route path="projects/:projectId/manage" element={<ProjectDetailPage />} />
+                <Route path="backlogs" element={<ProjectsPage />} />
+                <Route path="start" element={<StartPage />} />
+                <Route path="automations" element={<AutomationsPage />} />
+                <Route path="approvals" element={<ApprovalPage />} />
+                <Route path="safeguards" element={<SafeguardsPage />} />
+                <Route path="safeguards/repos" element={<ProfilePage />} />
+                <Route path="safeguards/repos/:repo" element={<ProfilePage />} />
+                <Route path="safeguards/results" element={<ResultsPage />} />
+                <Route path="safeguards/changes" element={<ChangesPage />} />
+                <Route path="safeguards/:id" element={<SafeguardPage />} />
+                <Route path="changes/:repo/:sha" element={<ChangePage />} />
+                <Route path="asks" element={<QuestionsPage />} />
                 <Route path="i/:id" element={<IntentPage />} />
                 <Route path="people/:login" element={<PersonPage />} />
                 <Route path="repos/:repo" element={<RepoPage />} />
-                <Route path="unannounced" element={<UnannouncedPage />} />
-                <Route path="knowledge" element={<KnowledgePage />} />
+                <Route path="unannounced" element={<LoosePage />} />
+                <Route path="knowledge" element={<VaultHome />} />
+                <Route path="knowledge/page/:id" element={<ReaderPage />} />
+                <Route path="knowledge/map" element={<VaultMap />} />
+                <Route path="knowledge/changes" element={<VaultChanges />} />
+                <Route path="knowledge/history" element={<VaultYours />} />
+                <Route path="knowledge/sources" element={<VaultSources />} />
+                <Route path="knowledge/guides" element={<KnowledgePage />} />
                 <Route path="knowledge/*" element={<KnowledgeDocPage />} />
                 <Route path="signins" element={<SignInsPage />} />
                 <Route path="text" element={<AsText />} />
-                <Route path="*" element={<div className="loading">Nothing here. <a className="lnk" href="/">Back to Now</a></div>} />
+                <Route path="*" element={<main className="wide"><div className="phead"><h1>There is no page here</h1><p>The address may be old or mistyped. <a className="lnk" href="/">Back to Now</a></p></div></main>} />
               </Routes>
             </Shell>
           )

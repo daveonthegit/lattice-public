@@ -1,7 +1,7 @@
 /* Additions for the live app; the visual language lives in lattice.css. */
 .ic svg { display: block; }
 .loading { color: var(--fg-3); padding: 28px var(--pad); font-size: 13px; }
-.errline { color: #e5836b; font-size: 12px; margin: 8px 0 0; }
+.errline { color: var(--bad); font-size: 12px; margin: 8px 0 0; }
 .btn:disabled { opacity: .5; cursor: default; }
 .btn { text-decoration: none; }
 .linkbtn { background: none; border: 0; padding: 0; color: var(--fg-2); text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; cursor: pointer; font-size: 12px; }
@@ -28,7 +28,7 @@ a.row, .row { color: inherit; }
 select.field { height: 32px; padding: 0 8px; }
 .field:focus-visible { outline: 2px solid var(--accent); outline-offset: 0; }
 .modal-bg { margin: 0; width: 100%; height: 100%; max-width: none; max-height: none; color: inherit; background: transparent; border: 0; padding: 12vh 16px 16px; }
-.modal-bg::backdrop { background: rgba(0,0,0,.55); }
+.modal-bg::backdrop { background: var(--scrim); }
 body:has(.modal-bg[open]) { overflow: hidden; }
 .modal-bg .modal { margin: auto; overflow-wrap: anywhere; }
 .answer:not(:focus-within) kbd { color: var(--fg-3); background: transparent; }
@@ -118,7 +118,7 @@ body:has(.modal-bg[open]) { overflow: hidden; }
 .start-here summary { cursor: pointer; padding-block: 5px; }
 .guide-links { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 20px; margin-bottom: 18px; }
 .start-here .guide-links { margin: 4px 0; }
-.guide-links a { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: #a7b9ff; overflow-wrap: anywhere; }
+.guide-links a { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; color: var(--link); overflow-wrap: anywhere; }
 .guide-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .guide-links + .section { margin-top: 20px; }
 @media (max-width: 760px) {
