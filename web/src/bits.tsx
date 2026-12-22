@@ -71,7 +71,7 @@ export function Fold({ title, side, open, children }: { title: ReactNode; side?:
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="blank"><h3>{title}</h3>{children}</div>;
+  return <div className="blank"><h2>{title}</h2>{children}</div>;
 }
 /** The shape of what is coming, so nothing jumps when it arrives. */
 export function Waiting({ rows = 5, label = "Loading" }: { rows?: number; label?: string }) {

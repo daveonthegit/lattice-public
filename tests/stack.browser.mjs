@@ -346,6 +346,12 @@ try {
     await check("a milestone nobody proved does not look finished", size, "/projects/offline-reader", async ({ page }) => {
       await page.locator(".stone.unproved").first().getByText("2 reported, 0 proved").waitFor();
     });
+    await check("a question about selected words keeps them, whichever button opens it", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
+      await page.locator(".rbody p", { hasText: "losing your place is worse" }).waitFor();
+      await page.evaluate(() => { const x = [...document.querySelectorAll(".rbody p")].find((q) => q.textContent.includes("losing your place is worse")), r = document.createRange(); if (innerWidth > 800) x.scrollIntoView({ block: "center" }); r.selectNodeContents(x); getSelection().removeAllRanges(); getSelection().addRange(r); });
+      await page.locator(".selbar").waitFor(); await page.locator(size === "phone" ? ".asktop" : ".askline.slim").click();
+      await page.locator(".spanel .picked", { hasText: "losing your place is worse" }).waitFor(); await button(page, "Why?").waitFor();
+    });
     await check("letting a safeguard block shows first what that does", size, "/safeguards", async ({ page, read }) => {
       const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
       await page.getByText("Pages never talk to the network").first().click();

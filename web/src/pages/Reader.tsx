@@ -37,6 +37,8 @@ function Reader({ id }: { id: string }) {
   const { at: section, resume, dismiss, read } = useProgress(id, body, ready ? r.me : undefined, text, act, () => ready && r.depth === depth && setDepth("technical"));
   useMarks(body, ready ? r.notes : [], text);
   const pick = useSelection(body, !!panel);
+  // Words selected on the page are what the question is about, whichever button opens it.
+  const ask = () => { setPanel({ kind: "ask", at: pick.at ?? { quote: "", section: section ?? "", x: 0, y: 0, below: false } }); pick.clear(); };
   const go = useCallback((path: string) => (r?.ok && r.page.repo ? pageUrl(`${r.page.repo}:${path}`) : null), [r]);
   const doc = useMemo(() => <Markdown text={text} path={r?.ok ? r.page.path : ""} go={go} />, [text, r?.ok && r.page.path, go]);
   const keep = useRef<string>();
@@ -62,7 +64,7 @@ function Reader({ id }: { id: string }) {
             <p className="rmeta"><span>{kindName(p.kind)}</span>{p.repo ? <span className="mono">{p.repo}</span> : null}<span>{minutes} min</span><Trust p={p} always /></p>
             <div className="rtools">
               <div className="filters" role="group" aria-label="How deep">{r.depths.map((d) => <button key={d.depth} aria-pressed={depth === d.depth} onClick={() => choose(d.depth)}>{DEPTH[d.depth]}<span className="quiet">{d.minutes} min{d.depth === "technical" ? ", with code" : ""}</span></button>)}</div>
-              <button className="btn ghost keep asktop" aria-label="Ask about this page" onClick={() => setPanel({ kind: "ask", at: { quote: "", section: section ?? "", x: 0, y: 0, below: false } })}><Icon name="chat-round-line" size="sm" />Ask</button>
+              <button className="btn ghost keep asktop" aria-label="Ask about this page" onMouseDown={(e) => e.preventDefault()} onClick={ask}><Icon name="chat-round-line" size="sm" />Ask</button>
               <button className="btn ghost keep" aria-label="Keep for later" aria-pressed={r.me.bookmarked} onClick={() => void act("know.bookmark", { page: id, off: r.me.bookmarked || undefined }, { quiet: true })}><Icon name="bookmark" size="sm" /><span>{r.me.bookmarked ? "Kept" : "Keep"}</span></button>
             </div>
           </header>
@@ -81,7 +83,7 @@ function Reader({ id }: { id: string }) {
           </footer>
         </article>
         <aside className="margin">
-          {panel ? <SidePanel key={panel.at.quote + panel.kind} panel={panel} page={id} onClose={() => setPanel(null)} /> : <button className="askline slim" onClick={() => setPanel({ kind: "ask", at: { quote: "", section: section ?? "", x: 0, y: 0, below: false } })}><Icon name="chat-round-line" /><span><b>Ask about this page</b><span className="quiet d-only">Or select words first</span></span></button>}
+          {panel ? <SidePanel key={panel.at.quote + panel.kind} panel={panel} page={id} onClose={() => setPanel(null)} /> : <button className="askline slim" onMouseDown={(e) => e.preventDefault()} onClick={ask}><Icon name="chat-round-line" /><span><b>Ask about this page</b><span className="quiet d-only">Or select words first</span></span></button>}
           {r.notes.length ? <section><h2>Notes</h2><ul className="mnotes">{r.notes.map((n) => <NoteRow key={n.id} n={n} />)}</ul></section> : null}
           {r.tasks.length ? <section><h2>Work it helps with</h2><ul className="plainlist">{r.tasks.map((t) => <li key={t.id}><ItemLink r={t} /></li>)}</ul></section> : null}
           {r.cites.length ? <section><h2>Drawn from</h2>{r.cites.map((c) => <PageRow key={c.id} p={c} extra={c.changed ? <span className="trust t-stale">Changed since</span> : null} />)}</section> : null}
@@ -164,8 +166,8 @@ function useProgress(id: string, body: RefObject<HTMLDivElement>, me: Page["me"]
       const el = body.current;
       if (!el) return;
       // Just under the top bar, where a link to a section puts it; at the very end, whatever is in the upper half.
-      const end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4, line = end ? window.innerHeight / 2 : 200, hs = heads(el);
-      setAt((hs.filter((h) => h.getBoundingClientRect().top < line).at(-1) ?? hs[0])?.id);
+      const end = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4, line = end ? window.innerHeight / 2 : Math.max(200, window.innerHeight * 0.3), hs = heads(el), top = (h: HTMLElement) => h.getBoundingClientRect().top;
+      setAt(((end ? undefined : hs.find((h) => top(h) > 40 && top(h) < 120)) ?? hs.filter((h) => top(h) < line).at(-1) ?? hs[0])?.id);
       if (!moved) return;
       const box = el.getBoundingClientRect(), p = Math.min(1, Math.max(0, (window.innerHeight - box.top) / box.height));
       if (window.scrollY > 300) setOffer(null);
