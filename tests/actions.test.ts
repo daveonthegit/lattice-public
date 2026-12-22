@@ -4,6 +4,7 @@ import { hmacSha256Hex } from "../convex/lib/github";
 import { ALL } from "../convex/lib/ops";
 import { createAuthedUser, createTestBackend } from "./helpers";
 import { agent, person, team } from "./team";
+import { pressing } from "../convex/lib/ops/roadmap";
 
 const HOUR = 3_600_000;
 
@@ -260,6 +261,19 @@ describe("one person, one repository, everyone", () => {
   });
 });
 
+describe("a milestone's date is judged by what is left", () => {
+  it("says so in the last week, and never for a reached or finished one", () => {
+    const day = Date.parse("2030-05-10"), of = (now: number, done = 0, total = 3, status: any = "active") => pressing({ targetDate: "2030-05-10", status }, { total, done }, now);
+    expect(of(day - 8 * 86_400_000)).toBeUndefined();
+    expect(of(day - 5 * 86_400_000)).toBe("5 days left, none done");
+    expect(of(day - 86_400_000, 1)).toBe("1 day left, 2 still open");
+    expect(of(day + 3_600_000)).toBe("Due today, none done");
+    expect(of(day, 0, 0)).toBe("Due today, nothing planned");
+    expect(of(day + 86_400_001)).toBeUndefined(); // late, which is said elsewhere
+    expect(of(day, 3)).toBeUndefined(); expect(of(day, 0, 3, "done")).toBeUndefined();
+  });
+});
+
 describe("ownership never blocks progress", () => {
   it("lets anyone take over, fences off the earlier agent and asks it to stop", async () => {
     const { alexAgent, jordanAgent, add } = await team();
@@ -281,6 +295,12 @@ describe("ownership never blocks progress", () => {
     const after = await jordanAgent.read("item.show", { id });
     expect(after.item.earlier).toBeUndefined();
     expect(after.item.note.text).toBe("Pushed, indexes are left");
+    // The new branch may be empty until its agent reports: the work is still on the earlier one.
+    expect(after.item).toMatchObject({ branch: "feat/store-codex", startFrom: "feat/store" });
+    expect((await jordanAgent.read("item.context", { id })).resume.verify[0]).toContain("last commit on feat/store in");
+    await jordanAgent.act("item.report", { id, text: "Indexes exist" });
+    expect((await jordanAgent.read("item.context", { id })).resume.verify[0]).toContain("last commit on feat/store-codex in");
+    expect((await jordanAgent.read("item.show", { id })).item.startFrom).toBe("feat/store-codex");
   });
 
   it("takes a place in the list to look at an assignment but not to change it, and an added one can be taken back", async () => {

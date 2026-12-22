@@ -14,7 +14,7 @@ import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
 import { fail, ID, list, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
-import { loadWorld, shutRepos, toView, type World } from "./views";
+import { loadWorld, shutRepos, toView, type World, startFrom } from "./views";
 
 type Item = Doc<"work_items">;
 
@@ -196,7 +196,7 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
     return { url, ref: prRef(url), state: p?.state ?? "unknown", headSha: p?.headSha };
   }));
   const changed = files.filter((f) => f.editedAt !== undefined).map((f) => f.path);
-  const from = item.earlier?.branch ?? item.branch;
+  const from = startFrom(item);
   return {
     lastProgress: item.progress, note: item.handoffNote, branch: item.branch, earlier: item.earlier, changed, prs,
     verify: [

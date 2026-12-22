@@ -185,7 +185,8 @@ try {
     });
     await check("the new owner can say that the earlier agent stopped, and is told what can start", size, (ids) => `/a/${ids.flash}`, async ({ page, read, seed }) => {
       await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click();
-      await page.getByText("may not be pushed yet").waitFor(); await button(page, "It has stopped").click();
+      await page.getByText("may not be pushed yet").waitFor(); await button(page, "It has stopped").click(); await page.getByText("may still be working on this").waitFor({ state: "detached" });
+      await page.locator(".facts.pick", { hasText: "The last commit on work/flash, not main" }).getByText("work/flash-alex-demo").waitFor();
       await until(async () => !(await read("item.show", { id: seed.ids.flash })).item.earlier, "the earlier agent is gone");
       await page.getByText("may still be working on this").waitFor({ state: "detached" });
       // An open menu is never under a message.
@@ -213,14 +214,14 @@ try {
       const before = await gap(); await page.getByLabel("Your answer").first().fill("Name it"); await button(page, "Send").first().click(); await page.locator(".toast").waitFor(); assert.equal(await gap(), before);
     });
     await check("the words of a note lead to where they stand", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
-      await page.locator(".mnotes .picked").first().click(); await until(async () => page.evaluate(() => document.activeElement?.textContent.includes("furthest position wins")), "the passage has the focus");
+      await page.locator(".mnotes .picked").first().click(); await until(async () => page.evaluate(() => document.activeElement?.closest(".rbody") && document.activeElement.textContent.includes("furthest position wins")), "the passage has the focus");
       await until(async () => page.evaluate(() => { const b = document.activeElement.getBoundingClientRect(); return b.top > 0 && b.bottom < innerHeight; }), "the passage is in view");
     });
     await check("a missing page has a heading and the right way back", size, "/safeguards/nope", async ({ page }) => {
       await page.getByRole("heading", { level: 1, name: "This safeguard cannot be shown" }).waitFor(); await page.getByRole("link", { name: "Back to Safeguards" }).click(); await page.waitForURL("**/safeguards");
     });
     await check("a project does not count unproved work as finished without saying so", size, "/projects", async ({ page }) => {
-      await page.locator(".pcard", { hasText: "Offline" }).getByText("both awaiting proof").waitFor();
+      await page.locator(".pcard", { hasText: "Offline" }).getByText("both awaiting proof").waitFor(); await page.getByText(/days? left, none done|Due today, none done/).waitFor();
     });
     await check("the first assignment says what already works", size, "/", async ({ page }) => {
       await page.locator(".srow .did").first().waitFor(); assert.equal(await page.locator(".srow .did").nth(1).isVisible(), size === "desktop");
@@ -274,6 +275,7 @@ try {
       await until(async () => (await read("inbox.list")).asks.length === 0, "the answer");
       await you.getByText("Should the paywall name the price").waitFor({ state: "detached" });
       assert.equal(await page.evaluate(() => window.__sent.filter((x) => x.op === "ask.answer").length), 1);
+      await until(async () => page.evaluate(() => document.activeElement?.matches(".cwrap.on")), "the focus on the next card");
       await page.getByRole("button", { name: "Undo" }).click(); await you.getByText("Should the paywall name the price").waitFor();
     });
     await check("a person decides what an agent asked, with its reason in view", size, "/", async ({ page, read }) => {

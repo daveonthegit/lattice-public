@@ -21,7 +21,7 @@ export interface ItemView {
   waitsOn: Ref[]; holdingUp: Ref[]; shared: SharedFile[]; closeTo: Ref[];
   offer?: Item["offer"]; earlier?: Item["earlier"]; helpers: NonNullable<Item["helpers"]>;
   moved?: { by: string; at: number; from: number }; prs: Array<{ ref: string; url: string }>;
-  branch?: string; version: number; blockedReason?: string; note?: { text: string; by: string; at: number };
+  branch?: string; /** Where the earlier work is, until the new agent has reported from its own branch. */ startFrom?: string; version: number; blockedReason?: string; note?: { text: string; by: string; at: number };
   proof?: Item["proof"]; doneAt?: number; summary?: string; createdBy: string; createdAt: number;
 }
 
@@ -36,6 +36,10 @@ export async function shutRepos(ctx: QueryCtx, c: { tenant: string; login: strin
   const rows = await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).collect();
   return new Set(rows.filter((r) => r.level === "none").map((r) => r.repo));
 }
+
+/** A branch named at takeover may hold nothing yet: the earlier agent's stays the place to start until an agent reports again. */
+export const startFrom = (i: Pick<Item, "branch" | "earlier" | "progress">) =>
+  i.earlier?.branch && !(i.progress && i.progress.at > i.earlier.at && agentOf(i.progress.by)) ? i.earlier.branch : i.branch;
 
 export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: string }): Promise<World> {
   const [all, projects, shut] = await Promise.all([tenantItems(ctx, c.tenant), activeProjects(ctx, c.tenant), shutRepos(ctx, c)]);
@@ -88,7 +92,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
     closeTo: isClosedState(i.state) ? [] : refs(w, closeTo(i, w.stack).map((x) => x.item.itemId)),
     offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],
     moved: i.movedBy && i.movedAt && i.movedFrom ? { by: i.movedBy, at: i.movedAt, from: i.movedFrom } : undefined,
-    prs: i.linkedPrUrls.map((url) => ({ ref: prRef(url), url })), branch: i.branch, version: i.claimVersion,
+    prs: i.linkedPrUrls.map((url) => ({ ref: prRef(url), url })), branch: i.branch, startFrom: startFrom(i), version: i.claimVersion,
     blockedReason: i.blockedReason, proof: i.proof, doneAt: i.completedAt, summary: i.completedSummary,
     note: i.handoffNote && i.handoffBy && i.handoffAt ? { text: i.handoffNote, by: i.handoffBy, at: i.handoffAt } : undefined,
     createdBy: i.createdBy, createdAt: i.createdAt,

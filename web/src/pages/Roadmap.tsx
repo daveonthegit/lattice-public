@@ -11,7 +11,7 @@ import { NextLine } from "./Stack";
 
 interface Tally { total: number; done: number; proved: number; working: number; percent: number }
 interface Blocker { id: string; n: number | null; title: string; why: string; who?: string; holdingUp: number }
-interface Stone { id: string; title: string; summary?: string; status: string; stage: string; target?: string; late: boolean; after: string[]; waitsFor: Array<{ id: string; title: string }>; progress: Tally; items: ItemView[]; blockers: Blocker[]; }
+interface Stone { id: string; title: string; summary?: string; status: string; stage: string; target?: string; late: boolean; pressing?: string; after: string[]; waitsFor: Array<{ id: string; title: string }>; progress: Tally; items: ItemView[]; blockers: Blocker[]; }
 interface Road {
   at: number; project: { id: string; name: string; status: string; lead?: string; target?: string; repos: string[]; goal?: string; outcomes: string[]; notGoals: string[]; revision: number };
   progress: Tally; milestones: Stone[]; loose: ItemView[]; blockers: Blocker[]; next: ItemView[]; proof: Array<{ id: string; title: string; summary?: string; at?: number; proof: string; ref?: string }>; reading: PageRef[];
@@ -30,7 +30,7 @@ export function ProjectsRoad() {
   const r = useSteady<any>(useRead("project.list", { all: true })), [adding, setAdding] = useState(false), who = useWho();
   useTitle("Projects");
   if (!r) return <main className="wide even"><Waiting /></main>;
-  type P = { id: string; name: string; goal?: string; status: string; target?: string; progress: Tally; milestone?: { id: string; title: string }; milestones: number; reached: number; blockers: number; people: string[]; next?: { id: string; title: string; text: string } };
+  type P = { id: string; name: string; goal?: string; status: string; target?: string; progress: Tally; milestone?: { id: string; title: string; pressing?: string }; milestones: number; reached: number; blockers: number; people: string[]; next?: { id: string; title: string; text: string } };
   const all = (r.ok ? r.projects : []) as P[], open = all.filter((p) => p.status === "active" || p.status === "paused"), old = all.filter((p) => !open.includes(p));
   return (
     <main className="wide even">
@@ -41,7 +41,7 @@ export function ProjectsRoad() {
         <li key={p.id}><Link to={`/projects/${p.id}`} className="pcard">
           <span className="ptop"><span className="pname">{p.name}{p.status === "paused" ? <span className="quiet"> · paused</span> : null}</span>
           {p.goal ? <span className="pgoal">{p.goal}</span> : null}
-          {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}</span> : null}
+          {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}{p.milestone.pressing ? <span className="warnish"> · {p.milestone.pressing}</span> : null}</span> : null}
           {p.next ? <span className="pnow"><span className="quiet">Can move now</span> {p.next.title}</span> : null}</span>
           <span className="pcols"><Progress t={p.progress} />{p.progress.done > p.progress.proved ? <span>{unproved(p.progress)}</span> : null}<span>{p.milestones ? `${p.reached} of ${p.milestones} milestones` : ""}</span><span className={p.blockers ? "warnish" : "quiet"}>{p.blockers ? `${p.blockers} held up` : "Nothing held up"}</span></span><span className="pcols pend"><span>{p.target ? `by ${day(p.target)}` : "No date"}</span><span className="faces">{p.people.map((l) => <Face key={l} login={l} />)}<span className="sr-only">{p.people.map((l) => who(l)).join(", ")}</span></span></span>
         </Link></li>))}</ul>
@@ -68,7 +68,7 @@ export function RoadmapPage() {
         <div className="btnrow quietrow"><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
       </header>
       {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
-      {p.outcomes.length || p.notGoals.length ? <Fold title="What people can then do" side={p.outcomes.length || undefined}><div className="outcomes"><ul>{p.outcomes.map((o) => <li key={o}>{o}</li>)}</ul>{p.notGoals.length ? <p className="quiet">Not part of this: {p.notGoals.map((x) => x[0]!.toLowerCase() + x.slice(1)).join("; ")}.</p> : null}</div></Fold> : null}
+      {p.outcomes.length || p.notGoals.length ? <Fold title="What this makes possible" side={p.outcomes.length || undefined}><div className="outcomes"><ul>{p.outcomes.map((o) => <li key={o}>{o}</li>)}</ul>{p.notGoals.length ? <p className="quiet">Not part of this: {p.notGoals.map((x) => x[0]!.toLowerCase() + x.slice(1)).join("; ")}.</p> : null}</div></Fold> : null}
       <div className="roadcols">
         <section className="road" aria-label="Milestones">
           <ol>{stones.map((m, n) => <StoneRow key={m.id} m={m} project={p.id} open={m === current} all={stones} n={n + 1} />)}</ol>
@@ -96,7 +96,7 @@ function StoneRow({ m, project, open: first, all, n }: { m: Stone; project: stri
     <li className={`stone s-${m.stage.replace(" ", "-")}${claimed ? " unproved" : ""}`}>
       <span className="pin" aria-hidden="true">{m.stage === "reached" ? <Icon name="check" size="sm" /> : n}</span>
       <button className="shead" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
-        <span className="stitle">{m.title}</span><span className="smeta"><span className={m.late ? "warnish" : ""}>{m.late ? "Late" : claimed ? "Reported reached, awaiting proof" : STAGE_WORD[m.stage] ?? m.stage}</span>{m.target && m.stage !== "reached" ? <span>by {day(m.target)}</span> : null}<Progress t={m.progress} /></span><Icon name="alt-arrow-down" size="sm" />
+        <span className="stitle">{m.title}</span><span className="smeta"><span className={m.late ? "warnish" : ""}>{m.late ? "Late" : claimed ? "Reported reached, awaiting proof" : STAGE_WORD[m.stage] ?? m.stage}</span>{m.target && m.stage !== "reached" ? <span>by {day(m.target)}</span> : null}{m.pressing ? <span className="warnish">{m.pressing}</span> : null}<Progress t={m.progress} /></span><Icon name="alt-arrow-down" size="sm" />
       </button>
       {open ? <div className="sin" id={id}>
         {m.summary ? <p className="quiet">{m.summary}</p> : null}

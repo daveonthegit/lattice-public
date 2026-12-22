@@ -1,6 +1,6 @@
 // Everything that waits for this person, answered in place. News is below it
 // and never mixed in: a list of things to do is only useful if all of it is.
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { ago, count, Do, Empty, Face, Fold, Waiting } from "../bits";
 import { WordsAnswer, yesOrNo } from "../Answer";
@@ -32,7 +32,7 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
   return (
     <div className={`you${compact ? " compact" : ""}`}>
       <div className="yhead"><h2>For you{n ? <span className="n">{n}</span> : null}</h2><span className="ylinks">{compact ? <a className="quiet lnk0" href="#work">Active work<Icon name="alt-arrow-down" size="sm" /></a> : null}<Link className="quiet lnk0" to="/asks?new=1">{compact ? "Ask" : "Ask a teammate"}</Link></span></div>
-      {n === 0 ? <p className="calm"><Icon name="check-circle" size="sm" />Nothing waits for you.</p> : null}
+      {n === 0 ? <p className="calm" tabIndex={-1}><Icon name="check-circle" size="sm" />Nothing waits for you.</p> : null}
       <Cards one={!!compact} cards={[
         ...inbox.offers.map((o) => [o.id, o.title, <Offer key={o.id} o={o} now={inbox.at} />] as const),
         ...inbox.asks.map((a) => [a.id, a.text, <Ask key={a.id} a={a} now={inbox.at} />] as const),
@@ -49,8 +49,19 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
 function Cards({ cards, one }: { cards: Array<readonly [string, string, ReactNode]>; one: boolean }) {
   const [picked, pick] = useState<string>();
   const open = cards.some(([id]) => id === picked) ? picked : cards[0]?.[0];
+  const box = useRef<HTMLDivElement>(null), inside = useRef(false), ids = cards.map(([id]) => id).join();
+  useEffect(() => {
+    const at = (e: FocusEvent) => { inside.current = !!(e.target as Element).closest?.(".cwrap"); };
+    document.addEventListener("focusin", at); return () => document.removeEventListener("focusin", at);
+  }, []);
+  // The answered card goes away. The keyboard goes on to the next one.
+  useEffect(() => {
+    if (!inside.current || (document.activeElement ?? document.body) !== document.body) return;
+    box.current?.querySelector<HTMLElement>(".cwrap.on")?.focus({ preventScroll: true });
+    if (!cards.length) document.querySelector<HTMLElement>(".you .calm")?.focus({ preventScroll: true });
+  }, [ids]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!cards.length) return null;
-  return <div className="cards">{cards.map(([id, text, card]) => <div key={id} className={`cwrap${id === open ? " on" : ""}${one && id !== open ? " shut" : ""}`}>{card}{one && id !== open ? <Icon name="alt-arrow-down" size="sm" /> : null}{one && id !== open ? <button className="cover" aria-label={`Show: ${text}`} onClick={() => pick(id)} /> : null}</div>)}</div>;
+  return <div ref={box} className="cards">{cards.map(([id, text, card]) => <div key={id} tabIndex={-1} role="group" aria-label={text} className={`cwrap${id === open ? " on" : ""}${one && id !== open ? " shut" : ""}`}>{card}{one && id !== open ? <Icon name="alt-arrow-down" size="sm" /> : null}{one && id !== open ? <button className="cover" aria-label={`Show: ${text}`} onClick={() => pick(id)} /> : null}</div>)}</div>;
 }
 
 function Head({ by, verb, at, now }: { by: string; verb: string; at: number; now: number }) {

@@ -2,7 +2,7 @@
    Tokens and controls come from lattice.css; this file only arranges them. */
 :root { --mine: #171a2e; --mine-line: #46549f; --warn: #e9b35c; --bad: #ee8d77; --good: #63c795; --link: #a7b9ff; --panel-w: 392px; --ease: cubic-bezier(.2, .8, .2, 1); }
 main.two, main.wide { font-size: 14px; line-height: 1.5; }
-main.wide { max-width: 1200px; width: 100%; padding-top: 28px; }
+main.wide { max-width: 1120px; width: 100%; padding-top: 28px; }
 main.wide h1, main.two h1 { margin: 0; font-size: 28px; line-height: 1.2; font-weight: 600; letter-spacing: -.02em; text-wrap: balance; }
 main.two h1 { font-size: 24px; }
 main.wide h1 + p { margin-top: 6px; }
@@ -415,7 +415,7 @@ body:has(.menu) .toasts { visibility: hidden; } .shell:has(.toast) :is(main.wide
 @media (max-width: 760px) { .ycard .lnk, .cwhy .lnk, .quiet .lnk, .hits .lnk, .corrs .lnk, .effect .lnk, .logl a, .mapcols .lnk { display: inline-flex; align-items: center; min-height: 40px; } }
 .blank :is(h1, h2) { color: var(--fg); }
 /* Pages that are one list share one width, so a value stays near its name. */
-main.wide.even { max-width: 1016px; } @media (min-width: 981px) { .even.guards .glist li { grid-template-columns: minmax(0, 1fr) 170px; } .even.guards .profile { max-width: none; } }
+main.wide.even { max-width: 1120px; } @media (min-width: 981px) { .even.guards .glist li { grid-template-columns: minmax(0, 1fr) 170px; } .even.guards .profile { max-width: none; } }
 /* In the list the title and the next step lead; what was reported last is one quiet line. */
 .sbody .did { color: var(--fg-3); } .sbody .did .cut { -webkit-line-clamp: 1; } .sbody .notes { color: var(--fg-2); } .sbody .owner { font-weight: 400; } .sbody .where .areas { display: none; }
 @media (min-width: 1200px) { .even .pcard { grid-template-columns: minmax(0, 1fr) minmax(0, 300px) 150px; gap: 0 36px; } }
@@ -449,3 +449,8 @@ button.picked { border: 0; background: none; padding: 4px 0; text-align: left; f
 .palette-scroll { padding-bottom: 28px; -webkit-mask: linear-gradient(#000 calc(100% - 28px), transparent); mask: linear-gradient(#000 calc(100% - 28px), transparent); }
 @media (max-width: 980px) { .spanel { box-shadow: 0 -12px 40px rgba(0,0,0,.55), 0 0 0 100vmax rgba(8,8,10,.6); } }
 @media (max-width: 760px) { .filters button { min-height: 44px; } }
+.cwrap:focus, .calm:focus { outline: none; } .cwrap:focus-visible, .calm:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 8px; }
+.rnote:not(.warn) { color: var(--fg-3); } .glist time, .chead time, .sbody .ag { white-space: nowrap; }
+/* What holds the project up comes before the plan on a phone, when there is any. */
+@media (max-width: 760px) { .roadcols:not(.even) .roadside { display: contents; } .roadside > * { order: 2; } .roadside > #held-up:has(.held) { order: -1; } .roadcols .road { order: 1; } }
+.nowrap { white-space: nowrap; }

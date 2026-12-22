@@ -30,6 +30,14 @@ export function tally(items: Pick<Doc<"work_items">, "state" | "proof" | "ownerA
   };
 }
 
+/** Whether the date and what is left fit together, said as a fact. Undefined while there is more than a week. */
+export function pressing(m: Pick<Milestone, "targetDate" | "status">, t: Pick<Tally, "total" | "done">, now: number): string | undefined {
+  if (!m.targetDate || m.status === "done" || m.status === "dropped" || (t.total > 0 && t.done === t.total)) return undefined;
+  const days = Math.ceil((Date.parse(m.targetDate) + 86_400_000 - now) / 86_400_000) - 1;
+  if (!(days >= 0 && days <= 7)) return undefined;
+  return `${days === 0 ? "Due today" : days === 1 ? "1 day left" : `${days} days left`}, ${!t.total ? "nothing planned" : t.done ? `${t.total - t.done} still open` : "none done"}`;
+}
+
 function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
   const own = w.items.filter((i) => i.projectId === m.projectId && i.milestoneId === m.milestoneId);
   const views = own.map((i) => toView(w, i, c.now)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));
@@ -39,7 +47,7 @@ function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
   const ready = t.total > 0 && t.done === t.total && m.status !== "done";
   return {
     id: m.milestoneId, title: m.title, summary: m.summary, status: m.status, order: m.order, target: m.targetDate, after: m.after ?? [], waitsFor,
-    late: !!m.targetDate && m.status !== "done" && Date.parse(m.targetDate) + 86_400_000 < c.now,
+    late: !!m.targetDate && m.status !== "done" && Date.parse(m.targetDate) + 86_400_000 < c.now, pressing: pressing(m, t, c.now),
     stage: m.status === "done" ? "reached" : m.status === "dropped" ? "dropped" : waitsFor.length ? "waiting" : ready ? "ready" : t.working || t.done ? "under way" : "not started",
     progress: t, items: views, blockers: blockersOf(open), next: open.filter((v) => v.next.kind === "free" || v.next.kind === "do" || v.next.kind === "review" || v.next.kind === "connect").slice(0, 3),
   };
@@ -62,7 +70,7 @@ export const ROADMAP: Op[] = [
         const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.n ?? 1e9) - (y.n ?? 1e9));
         return {
           id: p.projectId, name: p.name, goal: p.vision?.summary ?? p.summary, status: p.status, lead: p.lead, target: p.targetDate, repos: p.repos,
-          progress: tally(items), milestone: now && { id: now.milestoneId, title: now.title }, milestones: stones.filter((m) => m.status !== "dropped").length, reached: stones.filter((m) => m.status === "done").length,
+          progress: tally(items), milestone: now && { id: now.milestoneId, title: now.title, pressing: pressing(now, tally(items.filter((i) => i.milestoneId === now.milestoneId)), c.now) }, milestones: stones.filter((m) => m.status !== "dropped").length, reached: stones.filter((m) => m.status === "done").length,
           blockers: blockersOf(open).length, people: [...new Set(open.flatMap((v) => v.owner ?? []))], next: open[0] && { id: open[0].id, title: open[0].title, text: open[0].next.text },
         };
       }));

@@ -19,6 +19,7 @@ function item(r: any): Short {
   put("last report", v.progress && `${v.progress.text} (${v.progress.by}, ${ago(v.progress.at, now)})`);
   put("next", v.next.text);
   put("branch", v.branch);
+  put("start from", v.startFrom !== v.branch && `the last commit on ${v.startFrom}`);
   put("earlier agent", v.earlier && `${v.earlier.actor} was asked to stop and has not confirmed${v.earlier.branch ? `; its branch is ${v.earlier.branch}` : ""}`);
   put("note", v.note && `${v.note.text} (${v.note.by})`);
   put("waits for", v.waitsOn.map((x) => `${x.id} ${x.title}`).join("; "));
@@ -49,16 +50,20 @@ const SHORT: Record<string, (r: any) => Short> = {
   }),
   "project.list": (r) => ({
     say: r.projects.length ? `${some(r.projects.length, "project")}.` : "No project yet.",
-    lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.milestone ? `, now: ${p.milestone.title}` : ""}`, 260)),
+    lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.milestone ? `, now: ${p.milestone.title}${p.milestone.pressing ? ` (${p.milestone.pressing})` : ""}` : ""}`, 260)),
   }),
   "project.roadmap": (r) => ({
     say: `“${r.project.name}”: ${r.progress.done} of ${r.progress.total} done, ${r.progress.proved} proved by a merge, ${r.blockers.length} held up.`,
     lines: [
       ...(r.project.goal ? [cut(`goal: ${r.project.goal}`, 400)] : []),
-      ...r.milestones.map((m: any) => cut(`milestone ${m.id} · ${m.title} · [${m.stage}${m.late ? ", late" : ""}] · ${m.progress.done} of ${m.progress.total} done${m.waitsFor.length ? `, after ${m.waitsFor.map((x: any) => x.title).join(", ")}` : ""}`, 260)),
+      ...r.milestones.map((m: any) => cut(`milestone ${m.id} · ${m.title} · [${m.stage}${m.late ? ", late" : m.pressing ? `, ${m.pressing}` : ""}] · ${m.progress.done} of ${m.progress.total} done${m.waitsFor.length ? `, after ${m.waitsFor.map((x: any) => x.title).join(", ")}` : ""}`, 260)),
       ...r.blockers.map((b: any) => cut(`held up: ${b.id} ${b.title} · ${b.why}`, 260)),
       ...r.next.map((v: ItemView) => `next: ${row(v, r.at)}`),
     ],
+  }),
+  "ask.list": (r) => ({
+    say: r.asks.length ? `${some(r.asks.length, "question")}.` : "No questions.",
+    lines: r.asks.map((a: any) => cut(`${a.id} · ${a.from} to ${a.to === "@all" ? "everyone" : a.to} · ${a.text}${a.reply ? ` · answer: ${a.reply}` : ""} · [${a.can === "answer" ? "waits for you" : a.can === "settle" ? "you decide" : a.state === "open" || a.state === "counter" ? "waits" : a.state}, ${ago(a.at, r.at)}]`, 320)),
   }),
   "inbox.list": (r) => {
     const news = r.notices.filter((n: any) => !n.read);

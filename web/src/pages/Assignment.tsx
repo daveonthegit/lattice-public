@@ -123,8 +123,8 @@ function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
 
 /** Where earlier work stands, for the person who carries on by hand. An agent is told the same. */
 function PickUp({ d }: { d: Shown }) {
-  const { viewer } = useApp(), i = d.item, from = i.earlier?.branch ?? i.branch, changed = d.files.filter((f) => f.editedAt && f.state === "holding");
-  const open = d.prs.filter((p) => p.state === "open"), begun = i.earlier || changed.length || open.length || (i.progress && i.progress.by.split("/")[0] !== viewer);
+  const { viewer } = useApp(), i = d.item, from = i.startFrom, changed = d.files.filter((f) => f.editedAt && f.state === "holding");
+  const open = d.prs.filter((p) => p.state === "open"), begun = i.earlier || i.startFrom !== i.branch || changed.length || open.length || (i.progress && i.progress.by.split("/")[0] !== viewer);
   if (!begun) return null;
   return <div className="note-card"><p className="nt"><Icon name="git-branch" />Continue from what exists</p><dl className="facts pick">
     <Fact name="Start from">{from ? <span>The last commit on <span className="mono">{from}</span>, not main</span> : "No branch was reported. Look for one before starting again."}</Fact>
