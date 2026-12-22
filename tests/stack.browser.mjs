@@ -48,7 +48,7 @@ const cache = mkdtempSync(join(tmpdir(), "lattice-stack-browser-"));
 let backend;
 const open = new Set(); // questions the page asked that have no answer yet
 const server = await createServer({
-  configFile: false, root: `${root}web`, logLevel: "error", appType: "spa", define: { "import.meta.env.VITE_CONVEX_URL": JSON.stringify("http://unused.example.com") },
+  configFile: false, root: `${root}web`, logLevel: "error", appType: "spa", define: { "import.meta.env.DEV": "false", "import.meta.env.VITE_CONVEX_URL": JSON.stringify("http://unused.example.com") },
   server: { port: 0, host: "127.0.0.1", hmr: false, watch: null, fs: { allow: [root] } }, cacheDir: cache,
   // Every package is prepared before the first page, so none makes a page reload halfway.
   optimizeDeps: { noDiscovery: true, include: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "react/jsx-dev-runtime", "react-router-dom", "convex/server", "convex/values"] }, ssr: { noExternal: ["convex-test"] },
@@ -497,6 +497,7 @@ try {
     await page.context().addInitScript((s) => localStorage.setItem("lattice.session", s), session);
     await page.goto(`${base}/start`); await page.getByText("Connect a repository").first().waitFor();
     assert.equal(await page.evaluate(() => document.querySelector("main").scrollWidth - document.querySelector("main").clientWidth), 0, "the setup command does not widen the page");
+    assert.equal(await page.locator(".connect code").textContent(), `lattice login --url ${base} --org example-org\nlattice init`, "the setup command signs in to the address the page is open on");
     await page.goto(base); await button(page, "Add an assignment").click();
     const form = page.getByRole("dialog"); await form.getByRole("textbox").first().fill("Store articles for offline reading");
     await form.getByLabel("First project").fill("Offline Reader"); await page.keyboard.press("Enter");

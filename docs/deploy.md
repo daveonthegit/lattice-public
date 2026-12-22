@@ -62,7 +62,7 @@ For a staging build targeting a different Convex deployment, pass `--env staging
 
 ## 4. Free Cloudflare hosting (web app + API/GitHub proxy)
 
-Convex custom domains need the Pro plan. On Cloudflare's free tier, `deploy/cloudflare-worker/` hosts the built SPA (`web/dist`) via Cloudflare Workers Static Assets **and** proxies `/api/*` and `/github/*` to `CONVEX_SITE_URL` on the same Worker.
+Convex custom domains need the Pro plan. On Cloudflare's free tier, `deploy/cloudflare-worker/` hosts the built SPA (`web/dist`) via Cloudflare Workers Static Assets **and** proxies `/api/*` and `/github/*` to `CONVEX_SITE_URL` on the same Worker. The setup command on **First steps** gives people the address they have the web app open on (`lattice login --url <that address>`), so any other host for `web/dist` must proxy `/api/*` too.
 
 ### Routing, security, and cache boundaries
 
