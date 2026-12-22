@@ -62,7 +62,7 @@ function Body({ d, items }: { d: Shown; items: ItemView[] }) {
     <>
       <dl className="facts">
         <Fact name="Responsible">{i.owner ? <><Face login={i.owner} /><b>{who(i.owner)}</b></> : <><Face /><span>Nobody yet</span></>}{i.helpers.length ? <span className="quiet">with {i.helpers.map((h) => who(h.actor, "you")).join(", ")}</span> : null}</Fact>
-        {i.owner && !closed ? <Fact name="Agent"><Agent i={i} now={now} long /></Fact> : null}
+        {i.owner && !closed && !(i.owner === viewer && i.presence === "none") ? <Fact name="Agent"><Agent i={i} now={now} long /></Fact> : null}
         <Fact name="Stage"><Stage state={i.state} /></Fact>
         {i.repo ? <Fact name="Where"><span className="mono">{i.repo}</span>{i.areas.map((a) => <span key={a} className="area">{a}</span>)}</Fact> : null}
         {i.branch || d.prs.length ? <Fact name={d.prs.length ? "Pull request" : "Branch"}>{d.prs.length ? d.prs.map((p) => <a key={p.url} className="lnk" href={p.url} target="_blank" rel="noreferrer">{p.ref}</a>) : <span className="mono">{i.branch}</span>}</Fact> : null}
@@ -142,9 +142,10 @@ function PickUp({ d }: { d: Shown }) {
 function StartAgent({ i, leave, late }: { i: ItemView; leave: string[]; late?: string }) {
   const { toast, viewer } = useApp(), whose = useWhose(), text = `Work on Lattice assignment ${i.id}`, old = i.earlier ? `${whose(i.earlier.actor)} ${i.earlier.actor.split("/")[1]}` : "";
   return <div className="note-card"><p className="nt"><Icon name="code-square" />Start your agent</p>
-    {i.earlier ? <div className="stillon"><p><Icon name="history" size="sm" /><span><b>{old} may still be working on this.</b> It was asked to stop and has not confirmed. {leave.length ? <>Until {old} stops, leave <span className="mono">{leave.join(", ")}</span> to it: its last change may not be pushed yet.</> : "It has not changed a file yet, so you can start now."}</span></p>
-      <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{late ? <Do op="request.withdraw" args={{ request: late, again: true }}>Ask again</Do> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? null : <Do op="item.return" args={{ id: i.id }}>Give it back</Do>}</div></div> : null}
-    <p>Tell it this. It gets what works, what is next, the files to stay out of and the pages to read.</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div></div>;
+    {i.earlier ? <div className="stillon"><p><Icon name="history" size="sm" /><span><b>You can start now{leave.length ? <>, but leave <span className="mono">{leave.join(", ")}</span> alone</> : null}.</b> {old} may still be working on this{leave.length ? "." : ", but has not changed a file."}</span></p></div> : null}
+    <p>{i.earlier ? "Tell it this. It gets the rest from Lattice." : "Tell it this. It gets what works, what is next, the files to stay out of and the pages to read."}</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div>
+    {i.earlier ? <div className="oldagent"><p className="hint">{old} was asked to stop and has not confirmed. {leave.length ? <>Its last change may not be pushed yet. Once you know that it stopped, say so here, and <span className="mono">{leave.join(", ")}</span> can change too.</> : "Nothing waits for that."}</p>
+      <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{late ? <Do op="request.withdraw" args={{ request: late, again: true }}>Ask again</Do> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? null : <Do op="item.return" args={{ id: i.id }}>Give it back</Do>}</div></div> : null}</div>;
 }
 
 const WAYS: Array<[string, string, string]> = [

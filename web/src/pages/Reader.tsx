@@ -48,7 +48,7 @@ function Reader({ id }: { id: string }) {
     el?.scrollIntoView({ block: "start" });
   }, [text, ready, depth]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!r) return <main className="wide vault"><VaultNav /><Waiting rows={7} label="Opening the page" /></main>;
-  if (!r.ok) return <main className="wide vault"><VaultNav /><div className="blank"><h3>This page cannot be shown</h3><p>{r.say}</p><Link className="btn" to="/knowledge">Knowledge</Link></div></main>;
+  if (!r.ok) return <main className="wide vault"><VaultNav /><div className="blank"><h1>This page cannot be shown</h1><p>{r.say}</p><Link className="btn" to="/knowledge">Knowledge</Link></div></main>;
   // Another version keeps the place: the same section, or the start when that version does not have it.
   const p = r.page, choose = (d: Depth) => { keep.current = scrollY > 300 ? section : undefined; setDepth(d); try { localStorage.setItem("lattice.depth", d); } catch { /* private window */ } };
   const minutes = r.depths.find((d) => d.depth === depth)!.minutes, contents = r.sections.length > 1;
@@ -66,6 +66,7 @@ function Reader({ id }: { id: string }) {
               <div className="filters" role="group" aria-label="How deep">{r.depths.map((d) => <button key={d.depth} aria-pressed={depth === d.depth} onClick={() => choose(d.depth)}>{DEPTH[d.depth]}<span className="quiet">{d.minutes} min{d.depth === "technical" ? ", with code" : ""}</span></button>)}</div>
               <button className="btn ghost keep asktop" aria-label="Ask about this page" onMouseDown={(e) => e.preventDefault()} onClick={ask}><Icon name="chat-round-line" size="sm" />Ask</button>
               <button className="btn ghost keep" aria-label="Keep for later" aria-pressed={r.me.bookmarked} onClick={() => void act("know.bookmark", { page: id, off: r.me.bookmarked || undefined }, { quiet: true })}><Icon name="bookmark" size="sm" /><span>{r.me.bookmarked ? "Kept" : "Keep"}</span></button>
+              {r.notes.length ? <a className="btn ghost keep tonotes" href="#notes"><Icon name="notebook" size="sm" />{count(r.notes.length, "note")}</a> : null}
             </div>
           </header>
           {r.replacedBy ? <p className="flagline"><Icon name="refresh" size="sm" /><span>Replaced by <Link className="lnk" to={pageUrl(r.replacedBy.id)}>{r.replacedBy.title}</Link>. Read that one.</span></p>
@@ -84,7 +85,7 @@ function Reader({ id }: { id: string }) {
         </article>
         <aside className="margin">
           {panel ? <SidePanel key={panel.at.quote + panel.kind} panel={panel} page={id} onClose={() => setPanel(null)} /> : <button className="askline slim" onMouseDown={(e) => e.preventDefault()} onClick={ask}><Icon name="chat-round-line" /><span><b>Ask about this page</b><span className="quiet d-only">Or select words first</span></span></button>}
-          {r.notes.length ? <section><h2>Notes</h2><ul className="mnotes">{r.notes.map((n) => <NoteRow key={n.id} n={n} />)}</ul></section> : null}
+          {r.notes.length ? <section id="notes"><h2>Notes</h2><ul className="mnotes">{r.notes.map((n) => <NoteRow key={n.id} n={n} />)}</ul></section> : null}
           {r.tasks.length ? <section><h2>Work it helps with</h2><ul className="plainlist">{r.tasks.map((t) => <li key={t.id}><ItemLink r={t} /></li>)}</ul></section> : null}
           {r.cites.length ? <section><h2>Drawn from</h2>{r.cites.map((c) => <PageRow key={c.id} p={c} extra={c.changed ? <span className="trust t-stale">Changed since</span> : null} />)}</section> : null}
           {r.code.length ? <Fold title="Files it describes" side={r.code.length}><ul className="flist mono">{r.code.map((f) => <li key={f}>{f}</li>)}</ul></Fold> : null}
@@ -129,7 +130,7 @@ function SidePanel({ panel, page, onClose }: { panel: NonNullable<Panel>; page: 
       {panel.at.note ? <p className="qwas"><b>{who(panel.at.note.by)}</b>: {panel.at.note.text}</p> : null}
       {panel.kind === "note" ? <Form op="know.note" args={{ page, quote, section: section || undefined }} fields={[{ name: "text", label: "Note", kind: "text", max: 1000 }, { name: "shared", label: "Teammates can see it", kind: "check", value: "yes" }]} submit="Save note" onDone={onClose} onCancel={onClose} />
         : done ? <><p className="qwas">{done.q}</p><Answer found={done.found} files={done.files} q={quote ? `${done.q} (“${quote.slice(0, 120)}”)` : done.q} /><button className="btn ghost" onClick={() => setDone(null)}>Ask something else</button></>
-          : <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) void ask(q.trim()); }}><label htmlFor="aq">Your question</label><textarea id="aq" className="field" rows={2} autoFocus maxLength={400} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (q.trim()) void ask(q.trim()); } }} />
+          : <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) void ask(q.trim()); }}>{quote ? null : <p className="hint">About this page. To ask about one sentence, select it on the page first.</p>}<label htmlFor="aq">Your question</label><textarea id="aq" className="field" rows={2} autoFocus maxLength={400} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (q.trim()) void ask(q.trim()); } }} />
             {quote ? <div className="chips">{["Why?", "What does this mean?", "Where is this in the code?"].map((s) => <button key={s} type="button" onClick={() => void ask(s)}>{s}</button>)}</div> : null}
             <div className="btnrow"><button className="btn primary" aria-disabled={busy || !q.trim()}>Ask</button></div></form>}
     </div>

@@ -172,7 +172,7 @@ try {
       const box = async (sel) => page.locator(sel).first().boundingBox(), toast = await box(".toast"), keep = await box(size === "phone" ? ".backbtn" : ".barcta");
       assert.ok(toast.y >= keep.y + keep.height || toast.y + toast.height <= keep.y || toast.x + toast.width <= keep.x, "the message is not over the way back");
       if (size === "desktop") assert.ok(toast.y + toast.height <= (await box(".bar")).y + (await box(".bar")).height, "the message covers nothing on the page");
-      assert.match(await page.locator(".note-card", { hasText: "Start your agent" }).innerText(), /Until Sam’s gemini stops, leave gate\.ts to it/);
+      assert.match(await page.locator(".note-card", { hasText: "Start your agent" }).innerText(), /You can start now, but leave gate\.ts alone/);
       assert.ok(toast.x >= 0 && toast.x + toast.width <= page.viewportSize().width, "the message fits");
       assert.equal(await page.locator(".detail .note-card", { hasText: "gemini" }).count(), 1, "one card about the earlier agent");
     });
@@ -184,6 +184,8 @@ try {
       const warn = await page.getByText("may still be working on this").boundingBox(), copy = await page.locator(".detail .copyline").boundingBox();
       assert.ok(warn.y < copy.y, "the file to leave alone is said before the words to copy");
       assert.ok(warn.y + warn.height < (size === "desktop" ? page.viewportSize().height : (await page.locator(".toast").boundingBox()).y), "and it is in view, not under the message");
+      if (size === "phone") assert.ok(copy.y + copy.height <= (await page.locator(".toast").boundingBox()).y, "the words to copy are above the message");
+      assert.ok((await button(page, "It has stopped").boundingBox()).y > copy.y, "what can be said later stands after what to do now");
       await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
       await until(async () => (await item()).owner === "sam-demo", "the earlier owner"); assert.equal((await item()).branch, "work/flash"); assert.equal((await item()).agent, "gemini");
     });
@@ -225,7 +227,7 @@ try {
       await page.getByRole("heading", { level: 1, name: "This safeguard cannot be shown" }).waitFor(); await page.getByRole("link", { name: "Back to Safeguards" }).click(); await page.waitForURL("**/safeguards");
     });
     await check("a project does not count unproved work as finished without saying so", size, "/projects", async ({ page }) => {
-      await page.locator(".pcard", { hasText: "Offline" }).getByText("both awaiting proof").waitFor(); await page.getByText(/days? left, none done|Due today, none done/).waitFor();
+      await page.locator(".pcard", { hasText: "Offline" }).getByText("2 of 11 reported done, 0 proved").waitFor(); await page.getByText("1 of 4 milestones reported reached").waitFor(); await page.getByText(/days? left, none done|Due today, none done/).waitFor();
     });
     await check("every started assignment says what already works", size, "/", async ({ page }) => {
       await page.locator(".srow .did").first().waitFor(); assert.equal(await page.locator(".srow .did").nth(1).isVisible(), true);
@@ -264,7 +266,9 @@ try {
     await check("a safeguard is decided at the top of its page, and the decision can be taken back", size, "/safeguards", async ({ page, read }) => {
       await page.getByText("Pages never talk to the network").first().click(); const start = button(page.locator(".decide"), "Start counting"); await start.waitFor();
       assert.equal(await button(page.locator(".ladder"), "Start counting").count(), 1, "and again below the evidence");
-      const b = await start.boundingBox(); assert.ok(b.y + b.height < page.viewportSize().height, "the decision is on the first screen");
+      // Beside the evidence on a wide screen; after it on a phone, where the top says where to go.
+      if (size === "phone") { assert.ok((await start.boundingBox()).y > (await page.getByText("Accepts 2 of 2 corrected versions").boundingBox()).y, "the evidence comes first"); await button(page, "Go to the decision").click(); await page.waitForTimeout(300); }
+      const b = await start.boundingBox(); assert.ok(b.y >= 0 && b.y + b.height < page.viewportSize().height, "the decision is in view"); assert.equal(await page.locator(".subnav [aria-current]").innerText(), "Rules");
       const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
       await start.click(); await until(async () => (await level()) === "observe", "it counts");
       await page.getByRole("button", { name: "Undo" }).click(); await until(async () => (await level()) === "proposed", "it waits again");
@@ -346,6 +350,10 @@ try {
     await check("a milestone nobody proved does not look finished", size, "/projects/offline-reader", async ({ page }) => {
       await page.locator(".stone.unproved").first().getByText("2 reported, 0 proved").waitFor();
     });
+    await check("silent work is not counted as held up", size, "/projects/offline-reader", async ({ page }) => {
+      const held = page.locator("#held-up"), quiet = page.locator("#check-in"); await held.getByText("Fetch new articles in the background").waitFor(); await quiet.getByText("Correct the widget after a time-zone change").waitFor();
+      assert.equal(await held.locator("li").count(), 1); assert.equal(await quiet.locator("li").count(), 1);
+    });
     await check("a question about selected words keeps them, whichever button opens it", size, "/knowledge/page/reader-app%3Adocs%2Foffline.md", async ({ page }) => {
       await page.locator(".rbody p", { hasText: "losing your place is worse" }).waitFor();
       await page.evaluate(() => { const x = [...document.querySelectorAll(".rbody p")].find((q) => q.textContent.includes("losing your place is worse")), r = document.createRange(); if (innerWidth > 800) x.scrollIntoView({ block: "center" }); r.selectNodeContents(x); getSelection().removeAllRanges(); getSelection().addRange(r); });
@@ -396,6 +404,17 @@ try {
       assert.equal(await page.getByRole("button", { name: /^Technical/ }).getAttribute("aria-pressed"), "true");
     });
   }
+
+  for (const width of [320, 390, 1280, 1440]) await check(`the repository of every row is readable in full at ${width}, also when the row needs you`, width < 700 ? "phone" : "desktop", (ids) => `/a/${ids.flash}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 }); await button(page, "Take over").click(); await page.locator(".modeform .btn.primary").first().click(); await page.locator(".detail").getByText("Tell it this").waitFor(); await page.goto(base + "/"); await page.locator(".srow").first().waitFor();
+    const cut = await page.locator(".srow .where .mono").evaluateAll((all) => all.filter((e) => { const b = e.getBoundingClientRect(), w = e.parentElement.getBoundingClientRect(); return !b.width || e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).display !== "inline" || b.right > w.right + 1; }).map((e) => e.textContent));
+    assert.deepEqual(cut, []); assert.ok(await page.locator(".srow .where .mono").count() > 5);
+    const ring = page.locator(".ring:visible").first(); if (await ring.count()) assert.match(await ring.evaluate((e) => getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage), /closest-side.*%/);
+  });
+  await check("the pages of the menu end at one edge", "desktop", "/projects", async ({ page }) => {
+    const ends = new Set(); for (const p of ["/projects", "/projects/offline-reader", "/knowledge", "/knowledge/map", "/knowledge/changes", "/knowledge/history", "/knowledge/sources", "/knowledge/page/reader-app%3Adocs%2Foffline.md", "/safeguards", "/safeguards/results", "/activity", "/asks", "/start"]) { await page.goto(base + p); await page.locator("main h1").first().waitFor(); ends.add(await page.evaluate(() => Math.round(document.querySelector("main").getBoundingClientRect().right))); }
+    assert.equal(ends.size, 1, [...ends].join());
+  });
 
   // ---- every page, three widths ------------------------------------------------
 

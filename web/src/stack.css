@@ -126,7 +126,7 @@ main.two { padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) var(
 .startline, .startcard { display: grid; grid-template-columns: 28px minmax(0, 1fr) 16px; gap: 12px; align-items: center; margin-top: 16px; padding: 12px 14px; border-radius: 10px; background: var(--raised); }
 .startline:hover, .startcard:hover, .askline:hover { background: #1d1d21; }
 .startline b, .startcard b { display: block; font-weight: 600; } .startline .quiet, .startcard .quiet { font-size: 13px; }
-.ring { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(var(--good) var(--p), #2f2f36 0); -webkit-mask: radial-gradient(circle, transparent 8.5px, #000 9px); mask: radial-gradient(circle, transparent 8.5px, #000 9px); }
+.ring { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(var(--good) var(--p), #2f2f36 0); -webkit-mask: radial-gradient(closest-side, transparent 65%, #000 69%); mask: radial-gradient(closest-side, transparent 65%, #000 69%); }
 .news { margin-top: 28px; } .news .yhead { margin-bottom: 6px; } .news .yhead button { font-size: 13px; }
 .news li a, .news li div { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: 10px; padding: 7px 0; align-items: baseline; color: var(--fg-2); }
 .news li a:hover { color: var(--fg); } .news time { color: var(--fg-3); font-size: 13px; } .news li span { overflow-wrap: anywhere; }
@@ -484,7 +484,7 @@ button.picked { border: 0; background: none; padding: 4px 0; text-align: left; f
 /* A link inside a line has room for a finger without pushing the line down. */
 .ck .lnkbtn, .nextup .lnkbtn { display: inline; min-height: 0; padding-block: 0; } @media (max-width: 760px) { .ck .lnkbtn, .nextup .lnkbtn { position: relative; } .ck .lnkbtn::after, .nextup .lnkbtn::after { content: ""; position: absolute; inset: -12px -8px; } }
 /* Every page ends where the bar above it ends. */
-main.wide:not(.reader), main.wide.even { max-width: 1212px; }
+main.wide.wide { max-width: 1212px; }
 .phead h1, main.wide h1, .lhead h1 { font-size: 28px; }
 .alike button { align-items: center; justify-content: flex-start; } .alike .btn { flex: none; } .alike .atitle { display: grid; white-space: normal; min-width: 0; } .alike .atitle small { font-size: 13px; }
 .ladder .modeform { max-width: none; } .ladder .modeform .hint { display: grid; gap: 4px; }
@@ -504,8 +504,7 @@ main.wide:not(.reader), main.wide.even { max-width: 1212px; }
 .bar .crumb { min-width: 0; } .bar .crumb .up { flex: none; } .bar .crumb .up a { color: var(--fg-2); display: inline-flex; align-items: center; min-height: 32px; } .bar .crumb .up a:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; } .bar .crumb b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .backto { padding-inline: 8px 10px !important; margin-left: -8px; min-width: 0; flex: 0 1 auto; } .backto span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side a.it .n { white-space: nowrap; padding-left: 6px; }
-/* What is said about a row stands near the row's name. */
-@media (min-width: 981px) { main.wide.wide.even { max-width: 1012px; } .even .glist, .sources, .logl { max-width: none; } }
+.even .glist, .sources, .logl { max-width: none; }
 .btn.short { background: #232329; border-color: var(--line-2); color: #a9a9b3; }
 .stillon { border-top: 1px solid var(--line-2); margin-top: 14px; padding-top: 12px; display: grid; gap: 10px; } .stillon p { display: flex; gap: 8px; } .stillon p > .ic { flex: none; margin-top: 3px; color: var(--fg-3); } .stillon b { font-weight: 600; } .stillon .btnrow { margin: 0; }
 @media (max-width: 760px) {
@@ -539,3 +538,28 @@ main.wide:not(.reader), main.wide.even { max-width: 1212px; }
 @media (min-width: 761px) { .stack-list .next.k-free > *, .stack-list .did .added { grid-column: 2; } }
 .modal-bg::backdrop { background: rgba(0,0,0,.72); }
 @media (max-width: 360px) { .pair:has(> :nth-child(2)) { grid-template-columns: 1fr; gap: 8px; } .pair .newsline .ic { display: block; } }
+/* Where the work is, in full: on a narrow row it moves down instead of being cut. */
+.sbody .where { flex-wrap: wrap; gap: 2px 10px; overflow: visible; } .sbody .where .mono { min-width: 0; overflow-wrap: anywhere; white-space: normal; }
+@media (min-width: 1241px) and (max-width: 1399px) { main.two { --panel-w: 344px; } .sbody { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 112px; column-gap: 16px; } }
+/* One strong start for each row. The next step is strong only when something is in its way. */
+.stack-list .next b.cut { font-weight: 400; }
+@media (max-width: 760px) { .sbody .where .mono { display: inline; } .srow .sbody .where { flex-wrap: nowrap; } .srow .sbody .where .mono { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
+@media (max-width: 380px) { .srow .sbody .where { flex-wrap: wrap; } }
+.oldagent { border-top: 1px solid var(--line-2); margin-top: 14px; padding-top: 12px; } .stillon b { color: var(--fg); } .stillon b .mono { font-weight: inherit; }
+/* The whole project is measured on a longer line than one milestone. */
+.roadhead .pbar { width: 240px; height: 8px; border-radius: 4px; }
+.stands { display: none; }
+@media (min-width: 981px) { .gcols.after .gmain { display: contents; } .gcols.after .gmain > * { grid-column: 1; } .gcols.after .gmain > .decide { grid-column: 2; grid-row: 1 / span 12; } .gcols.after .gmain > .dsec:first-child { margin-top: 28px; } }
+@media (max-width: 980px) { .stands { display: flex; align-items: center; gap: 14px; margin-top: 10px !important; } .stands .lnkbtn { min-height: 44px; } }
+.tonotes { display: none; } @media (max-width: 980px) { .tonotes { display: inline-flex; } #notes { scroll-margin-top: 68px; } }
+@media (max-width: 760px) {
+  .roadhead .pbar { width: 100%; } .roadhead .prog { flex: 1 1 100%; display: grid; gap: 6px; }
+  .roadhead .quietrow .btn { background: none; border-color: transparent; color: var(--link); padding: 0; margin-block: -10px; }
+  .roadside > #check-in { order: -1; } .corrs .lnk { margin-block: -12px; }
+  .rtools .keep, .rtools .keep.asktop { border-color: var(--line-2); margin-left: 0; }
+  main .lfoot > .lnk, .toc-in a, .roadside a.ilink { display: inline-flex; align-items: center; min-height: 44px; }
+}
+@media (min-width: 761px) { .effect .lnk, .areas-l .lnk, .maplinks .lnk, .lfoot > .lnk, .corrs .lnk { display: inline-flex; align-items: center; min-height: 24px; } }
+/* Shows that a form goes on below, only while it does. */
+.modal .mbody { background: linear-gradient(var(--raised), var(--raised)) bottom / 100% 20px no-repeat local, linear-gradient(transparent, rgba(150,155,190,.13)) bottom / 100% 16px no-repeat scroll; }
+@media (max-width: 760px) { .ptext { white-space: normal; } }

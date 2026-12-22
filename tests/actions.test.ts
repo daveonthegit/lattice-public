@@ -665,6 +665,13 @@ describe("roadmap", () => {
     expect((await map()).milestones[0]).toMatchObject({ stage: "ready", progress: { done: 1, proved: 0, percent: 100 } });
     expect((await alexAgent.act("milestone.done", { project: "reader", milestone: first, evidence: "Tried on two phones" })).say).toContain("0 of 1 assignment merged");
     expect((await map()).milestones[1].stage).toBe("not started");
+    // Said to be reached is not proved, and work nobody has reported on is not work that is held up.
+    expect((await alex.read("project.list", {})).projects[0]).toMatchObject({ reached: 1, unproved: 1, blockers: 0, silent: 0 });
+    await alexAgent.act("item.start", { id: b });
+    const later = { now: Date.now() + 25 * HOUR };
+    expect((await alexAgent.read("project.list", {}, later)).projects[0]).toMatchObject({ blockers: 0, silent: 1 });
+    const road = await alexAgent.read("project.roadmap", { project: "reader" }, later);
+    expect(road.blockers).toMatchObject([{ id: b, kind: "silent" }]); expect(briefly("project.roadmap", road as any)!.say).toContain("0 held up, 1 without a report.");
     expect(await alex.act("milestone.edit", { project: "reader", milestone: first, after: [second] })).toMatchObject({ ok: false, error: "would_loop" });
     expect(await alex.act("project.edit", { project: "reader", status: "done" })).toMatchObject({ ok: false, error: "work_left" });
   });

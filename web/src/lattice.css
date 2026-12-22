@@ -392,7 +392,7 @@ html.shot .tabbar { position: absolute; }
   .tabbar a { display: grid; justify-items: center; gap: 2px; font-size: 11px; color: var(--fg-3); font-weight: 500; padding: 4px 0; position: relative; }
   .tabbar a .ic { width: 20px; height: 20px; }
   .tabbar a[aria-current] { color: var(--fg); }
-  .tabbar a .count { position: absolute; top: 0; left: calc(50% + 5px); height: 16px; min-width: 16px; font-size: 11px; padding: 0 4px; }
+  .tabbar a .count { position: absolute; top: -2px; left: calc(50% + 10px); height: 16px; min-width: 16px; font-size: 11px; padding: 0 4px; }
   .top-in { padding: 0 var(--pad); }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }

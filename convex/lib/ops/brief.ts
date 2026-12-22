@@ -51,14 +51,14 @@ const SHORT: Record<string, (r: any) => Short> = {
   }),
   "project.list": (r) => ({
     say: r.projects.length ? `${some(r.projects.length, "project")}.` : "No project yet.",
-    lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.milestone ? `, now: ${p.milestone.title}${p.milestone.pressing ? ` (${p.milestone.pressing})` : ""}` : ""}`, 260)),
+    lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.silent ? `, ${p.silent} without a report` : ""}${p.milestone ? `, now: ${p.milestone.title}${p.milestone.pressing ? ` (${p.milestone.pressing})` : ""}` : ""}`, 260)),
   }),
   "project.roadmap": (r) => ({
-    say: `“${r.project.name}”: ${r.progress.done} of ${r.progress.total} done, ${r.progress.proved} proved by a merge, ${r.blockers.length} held up.`,
+    say: `“${r.project.name}”: ${r.progress.done} of ${r.progress.total} done, ${r.progress.proved} proved by a merge, ${r.blockers.filter((b: any) => b.kind !== "silent").length} held up${r.blockers.some((b: any) => b.kind === "silent") ? `, ${r.blockers.filter((b: any) => b.kind === "silent").length} without a report` : ""}.`,
     lines: [
       ...(r.project.goal ? [cut(`goal: ${r.project.goal}`, 400)] : []),
       ...r.milestones.map((m: any) => cut(`milestone ${m.id} · ${m.title} · [${m.stage}${m.late ? ", late" : m.pressing ? `, ${m.pressing}` : ""}] · ${m.progress.done} of ${m.progress.total} done${m.waitsFor.length ? `, after ${m.waitsFor.map((x: any) => x.title).join(", ")}` : ""}`, 260)),
-      ...r.blockers.map((b: any) => cut(`held up: ${b.id} ${b.title} · ${b.why}`, 260)),
+      ...r.blockers.map((b: any) => cut(`${b.kind === "silent" ? "check in" : "held up"}: ${b.id} ${b.title} · ${b.why}`, 260)),
       ...r.next.map((v: ItemView) => `next: ${row(v, r.at)}`),
     ],
   }),

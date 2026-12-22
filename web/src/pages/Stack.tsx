@@ -12,7 +12,7 @@ import { ForYou } from "./ForYou";
 
 type Filter = "all" | "mine" | "person" | "free";
 interface Stack { at: number; items: ItemView[]; counts: Record<Filter, number>; done: ItemView[]; lastHeardAt: number | null }
-const FILTERS: Array<[Filter, string]> = [["all", "All"], ["mine", "Yours"], ["person", "Needs a person"], ["free", "Free"]];
+const FILTERS: Array<[Filter, string]> = [["all", "All"], ["mine", "Yours"], ["person", "Needs attention"], ["free", "Free"]];
 
 export function StackPage() {
   const { id } = useParams(), { viewer, openNew, from } = useApp(), nav = useNavigate(), narrow = useAlone();
@@ -51,7 +51,7 @@ export function StackPage() {
             {FILTERS.map(([k, name]) => <button key={k} aria-pressed={filter === k} onClick={() => setParams((p) => { if (k === "all") p.delete("show"); else p.set("show", k); return p; }, { replace: true })}>{name}<span>{stack?.ok ? stack.counts[k] : ""}</span></button>)}
           </div>}
         </div>
-        <p className="lsub">{empty ? "One order for the whole team. Agents take work from the top." : filter === "all" ? `One order for the whole team. Agents take work from the top. ${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click or drag"} a number to move its row.` : filter === "mine" ? "What you are responsible for." : filter === "person" ? "These wait for a person. Silent work can also be picked up by an agent." : "Nobody has these yet. Any agent can take one."}</p>
+        <p className="lsub">{empty ? "One order for the whole team. Agents take work from the top." : filter === "all" ? `One order for the whole team. Agents take work from the top. ${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click or drag"} a number to move its row.` : filter === "mine" ? "What you are responsible for." : filter === "person" ? "Silent, stuck, in review, or without an agent. What only you can answer is under For you." : "Nobody has these yet. Any agent can take one."}</p>
         {!stack ? <Waiting rows={7} label="Loading assignments" /> : !stack.ok ? <Empty title="The list could not be shown"><p>{stack.say}</p></Empty>
           : empty ? <FirstRun />
           : <List stack={stack} filter={filter} openId={id} viewer={viewer} />}
@@ -122,7 +122,7 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
     void move(id, (before ? ids.indexOf(before) : ids.length) + 1);
   });
 
-  if (!shown.length) return <Empty title={{ all: "Everything is done", mine: "You are not responsible for anything", person: "Nothing needs a person", free: "Everything has someone" }[filter]}><p>{{ all: "Add the next thing, or look at the roadmap.", mine: "Take something free, or let an agent pick the next one.", person: "Agents can carry on by themselves.", free: "Add something new when there is room." }[filter]}</p></Empty>;
+  if (!shown.length) return <Empty title={{ all: "Everything is done", mine: "You are not responsible for anything", person: "Nothing needs attention", free: "Everything has someone" }[filter]}><p>{{ all: "Add the next thing, or look at the roadmap.", mine: "Take something free, or let an agent pick the next one.", person: "Agents can carry on by themselves.", free: "Add something new when there is room." }[filter]}</p></Empty>;
   return (
     <ol className="stack-list" ref={box} aria-label="Assignments, most important first">
       {shown.map((i) => <Row key={i.id} i={i} now={stack.at} open={i.id === openId} moved={i.id === moved} viewer={viewer} place={items.indexOf(i) + 1} total={items.length} onGrab={drag} onMove={move} />)}

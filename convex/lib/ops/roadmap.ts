@@ -52,7 +52,8 @@ function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
     progress: t, items: views, blockers: blockersOf(open), next: open.filter((v) => v.next.kind === "free" || v.next.kind === "do" || v.next.kind === "review" || v.next.kind === "connect").slice(0, 3),
   };
 }
-const blockersOf = (open: ItemView[]) => open.filter((v) => ["wait", "settle", "ask", "silent"].includes(v.next.kind)).map((v) => ({ id: v.id, n: v.n, title: v.title, why: v.next.kind === "wait" && v.waitsOn.length && !v.waitsOn.some((r) => r.dropped) ? `Waits for ${v.waitsOn.map((r) => `${r.n ? `#${r.n} ` : ""}“${r.title}”`).join(", ")}` : v.next.text, who: v.next.who, holdingUp: v.holdingUp.length }));
+/** What cannot go on, and work nobody has reported on. Silence does not say that it stopped, so it is never counted as held up. */
+const blockersOf = (open: ItemView[]) => open.filter((v) => ["wait", "settle", "ask", "silent"].includes(v.next.kind)).map((v) => ({ id: v.id, n: v.n, title: v.title, kind: v.next.kind, why: v.next.kind === "wait" && v.waitsOn.length && !v.waitsOn.some((r) => r.dropped) ? `Waits for ${v.waitsOn.map((r) => `${r.n ? `#${r.n} ` : ""}“${r.title}”`).join(", ")}` : v.next.text, who: v.next.who, holdingUp: v.holdingUp.length }));
 
 /** Work in a repository the caller cannot open still holds a project up. That it exists is said, and nothing else about it. */
 async function workLeft(ctx: QueryCtx, c: Caller, open: Doc<"work_items">[], where = "") {
@@ -76,10 +77,12 @@ export const ROADMAP: Op[] = [
         const items = w.items.filter((i) => i.projectId === p.projectId), stones = await stonesOf(ctx, c, p.projectId);
         const now = stones.find((m) => m.status !== "done" && m.status !== "dropped");
         const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.n ?? 1e9) - (y.n ?? 1e9));
+        const stuck = blockersOf(open), reached = stones.filter((m) => m.status === "done");
         return {
           id: p.projectId, name: p.name, goal: p.vision?.summary ?? p.summary, status: p.status, lead: p.lead, target: p.targetDate, repos: p.repos,
-          progress: tally(items), milestone: now && { id: now.milestoneId, title: now.title, pressing: pressing(now, tally(items.filter((i) => i.milestoneId === now.milestoneId)), c.now) }, milestones: stones.filter((m) => m.status !== "dropped").length, reached: stones.filter((m) => m.status === "done").length,
-          blockers: blockersOf(open).length, people: [...new Set(open.flatMap((v) => v.owner ?? []))], next: open[0] && { id: open[0].id, title: open[0].title, text: open[0].next.text },
+          progress: tally(items), milestone: now && { id: now.milestoneId, title: now.title, pressing: pressing(now, tally(items.filter((i) => i.milestoneId === now.milestoneId)), c.now) }, milestones: stones.filter((m) => m.status !== "dropped").length, reached: reached.length,
+          unproved: reached.filter((m) => { const t = tally(items.filter((i) => i.milestoneId === m.milestoneId)); return t.done > t.proved; }).length,
+          blockers: stuck.filter((b) => b.kind !== "silent").length, silent: stuck.filter((b) => b.kind === "silent").length, people: [...new Set(open.flatMap((v) => v.owner ?? []))], next: open[0] && { id: open[0].id, title: open[0].title, text: open[0].next.text },
         };
       }));
       return { ok: true, at: c.now, projects: out };

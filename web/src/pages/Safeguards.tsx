@@ -1,7 +1,7 @@
 // Safeguards: what keeps being corrected, the rules made from it, and exactly
 // how much each rule is allowed to do.
 import { useState } from "react";
-import { Link, NavLink, useParams } from "react-router-dom";
+import { Link, NavLink, useLocation, useParams } from "react-router-dom";
 import { ago, count, day, Do, Empty, file, Fold, Form, Missing, PageRow, Waiting, type PageRef } from "../bits";
 import { useWho, useWhose } from "../ctx";
 import { useAct, useBusy, useRead, useSteady, useTitle } from "../ops";
@@ -18,7 +18,9 @@ interface Exception { id: string; guard: string; repo: string; path: string; why
 const RULED: Record<string, string> = { architecture: "Make the mistake impossible", type: "A type the compiler checks", lint: "A rule that reads the change", test: "A test that fails", formal: "A machine-checked model", doc: "A written reminder" };
 
 export function GuardNav() {
-  return <nav className="subnav" aria-label="Safeguards">{[["/safeguards", "Rules"], ["/safeguards/repos", "Repositories"], ["/safeguards/changes", "Changes"], ["/safeguards/results", "Results"]].map(([to, name]) => <NavLink key={to} to={to!} end={to === "/safeguards"}>{name}</NavLink>)}</nav>;
+  // One rule belongs to Rules; the other three have pages of their own.
+  const other = /^\/(changes|safeguards\/(repos|changes|results))(\/|$)/.test(useLocation().pathname);
+  return <nav className="subnav" aria-label="Safeguards">{[["/safeguards", "Rules"], ["/safeguards/repos", "Repositories"], ["/safeguards/changes", "Changes"], ["/safeguards/results", "Results"]].map(([to, name]) => <NavLink key={to} to={to!} end={to === "/safeguards" && other}>{name}</NavLink>)}</nav>;
 }
 /** The short name agents give a mistake, as words. */
 const named = (cause: string) => cause[0]!.toUpperCase() + cause.slice(1).replace(/-/g, " ");
@@ -75,11 +77,8 @@ export function SafeguardPage() {
   const g = r.guard, t = g.trial, agent = g.by.split("/")[1];
   const wrong = r.hits.filter((h) => h.wrong).length, asked = r.exceptions.filter((e) => e.state === "asked");
   const rungs = g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)), then = rungs[rungs.findIndex((n) => n.level === g.level) + 1];
-  return (
-    <main className="wide guards">
-      <GuardNav />
-      <div className="gcols"><div className="phead"><h1>{g.title}</h1><p>{g.remedy}</p></div>
-
+  // The evidence comes before the decision. A question somebody asked comes before both.
+  const decide = (
       <aside className="decide" aria-label="Where it stands">
         {r.mayDecide ? asked.map((e) => <div key={e.id} className="askedex"><AskedException e={e} /></div>) : null}
         <h2><Level g={g} /></h2><p>{g.enforcement.text}</p>
@@ -91,18 +90,24 @@ export function SafeguardPage() {
         </ul>
         {g.level === "retired" ? null : !r.mayDecide ? <p className="hint">Someone who maintains {g.repos.join(" or ")} on GitHub decides what it may do.</p> : <>
           {then?.missing.length ? <p className="hint"><b>{then.name}</b> comes next. {then.missing.join(" ")}</p> : null}
-          {then && !then.missing.length && mode !== "off" ? <p className="hint nextup"><b>{g.level === "proposed" ? "If you start it" : `Next: ${then.name.toLowerCase()}`}.</b> {then.level === "block" ? <>It then fails the check on a new mistake. <button className="lnkbtn" onClick={() => { const at = document.getElementById("may"); at?.scrollIntoView({ block: "start" }); at?.focus({ preventScroll: true }); }}>See what that does</button></> : DOES[then.level]}</p> : null}
+          {then && !then.missing.length && mode !== "off" ? <p className="hint nextup"><b>{g.level === "proposed" ? "If you start it" : `Next: ${then.name.toLowerCase()}`}.</b> {then.level === "block" ? <>It then fails the check on a new mistake. <button className="lnkbtn" onClick={() => { const at = document.getElementById("may"); at?.scrollIntoView({ block: "start" }); at?.focus({ preventScroll: true }); }}>See what that does</button></> : DOES[then.level]}{then.level === "advise" && g.startedAt && Date.now() - g.startedAt < 7 * 86_400_000 ? " Better after a week of counting." : ""}</p> : null}
           {mode === "off" && !["proposed", "observe"].includes(g.level) ? <p className="hint">If it is needed again, it starts over by counting.</p> : null}
           {mode === "off" ? <Form op="guard.level" args={{ guard: g.id, level: "retired" }} fields={[{ name: "why", label: "Why?", max: 200 }]} submit={g.level === "proposed" ? "Refuse" : "Switch it off"} onDone={() => setMode(null)} onCancel={() => setMode(null)} />
             : <div className="btnrow">{then && !then.missing.length && then.level !== "block" ? <Do op="guard.level" args={{ guard: g.id, level: then.level }} kind={g.level === "proposed" ? "primary" : ""}>{DO[then.level]}</Do> : null}<button className="btn" onClick={() => setMode("off")}>{g.level === "proposed" ? "Refuse" : "Switch it off"}</button></div>}
           </>}
       </aside>
+  );
+  return (
+    <main className="wide guards">
+      <GuardNav />
+      <div className={`gcols${asked.length ? "" : " after"}`}><div className="phead"><h1>{g.title}</h1><p>{g.remedy}</p>{asked.length ? null : <p className="stands"><Level g={g} /><button className="lnkbtn" onClick={() => document.querySelector(".decide")?.scrollIntoView({ block: "center" })}>{g.level === "proposed" ? "Go to the decision" : "What it does now"}</button></p>}</div>
+      {asked.length ? decide : null}
 
       <div className="gmain">
 
       <section className="dsec"><h2>Why</h2><p className="lead">{g.rootCause}</p>
         {r.page ? <PageRow p={r.page} /> : null}
-        <div id="evidence" tabIndex={-1}><Fold title={`Corrected ${g.corrections} times before`} open={g.level === "proposed"}><ul className="corrs">{r.corrections.filter((c) => !g.startedAt || c.at <= g.startedAt).map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold></div>
+        <div id="evidence" tabIndex={-1}><Fold title={`Corrected ${g.corrections} times before`} open={g.level === "proposed" || (!!g.startedAt && Date.now() - g.startedAt < 86_400_000)}><ul className="corrs">{r.corrections.filter((c) => !g.startedAt || c.at <= g.startedAt).map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold></div>
         {g.startedAt ? <p className={`since ${r.since ? "warnish" : "quiet"}`}>{r.since ? `It still happened ${r.since === 1 ? "once" : `${r.since} times`} since it started. The rule needs another look.` : Date.now() - g.startedAt < 7 * 86_400_000 ? `Started ${day(g.startedAt)}. Too early to say whether it helps.` : `It has not come back since ${day(g.startedAt)}.`}</p> : null}
       </section>
 
@@ -117,6 +122,8 @@ export function SafeguardPage() {
           <p className="quiet small">Tried by {whose(t.by, true)} {t.by.split("/")[1]} on <span className="mono">{t.sha.slice(0, 7)}</span>, {ago(t.at, Date.now())}.</p></>}
         {wrong ? <p className="warnish">People said it was wrong {wrong === 1 ? "once" : `${wrong} times`}.</p> : null}
       </section>
+
+      {asked.length ? null : decide}
 
       {g.level !== "retired" ? <section className="dsec" id="may" tabIndex={-1}><h2>What it may do</h2>
         <ol className="ladder">{g.next.filter((n) => n.level !== "proposed" && (n.level !== "fix" || g.rule?.fix)).map((n) => { const here = n.level === g.level; return <li key={n.level} className={here ? "here" : ""} aria-current={here || undefined}><span className="rung" aria-hidden="true">{here ? <Icon name="check" size="sm" /> : n.missing.length ? <Icon name="lock-keyhole-minimalistic" size="sm" /> : null}</span><div><b>{n.name}</b>{here ? <span className="nowpill">Now</span> : null}<p>{n.level === "block" ? here ? g.enforcement.text : "Fails the check on a new mistake. Older places never count." : DOES[n.level]}</p>{!here && n.missing.length ? <p className="quiet small">{n.missing.join(" ")}</p> : null}</div>{here ? null : r.mayDecide && !n.missing.length && n.level === "block" ? mode === "block" ? null : <button className="btn" onClick={() => setMode("block")}>{DO.block}…</button> : r.mayDecide && !n.missing.length ? steep(n.level, g.level) ? mode === "less" ? null : <button className="btn" onClick={() => setMode("less")}>{doing(n.level, g.level)}…</button> : <Do op="guard.level" args={{ guard: g.id, level: n.level }}>{doing(n.level, g.level)}</Do> : null}
@@ -195,7 +202,7 @@ export function ResultsPage() {
   ];
   const known = r.effect.filter((e) => e.enough), sum = (pick: (e: Metrics["effect"][number]) => number) => Math.round(10 * known.reduce((t, e) => t + pick(e), 0)) / 10;
   const was = sum((e) => e.perMonthBefore), now = sum((e) => e.perMonthAfter), late = r.effect.length - known.length;
-  const told = !known.length ? "Too early to say. Every rule started less than a month ago." : <><b>{now < was ? "Yes." : now === was ? "No change yet." : "Not yet."}</b> The {known.length === 1 ? "mistake" : `${known.length} mistakes`} with a rule long enough to judge came up <b>{was}</b> times a month before and <b>{now}</b> since.{late ? ` ${late} more ${late === 1 ? "is" : "are"} too new to judge.` : ""}</>;
+  const told = !known.length ? "Too early to say. Every rule started less than a month ago." : <><b>{now < was ? "Yes." : now === was ? "No change yet." : "Not yet."}</b> {known.length === 1 ? "This mistake" : `${known.length} mistakes`} came up <b>{was}</b> times a month before {known.length === 1 ? "its rule" : "their rules"}, and <b>{now}</b> since.{late ? ` ${late} more ${late === 1 ? "is" : "are"} too new to judge.` : ""}</>;
   return (
     <main className="wide even guards"><GuardNav />
       <div className="phead row-h"><div><h1>Is it helping?</h1><p>How often each mistake was corrected, before its rule and since.</p></div><div className="filters" role="group" aria-label="How far back">{[30, 90, 365].map((d) => <button key={d} aria-pressed={days === d} onClick={() => setDays(d)}>{d === 365 ? "A year" : `${d} days`}</button>)}</div></div>

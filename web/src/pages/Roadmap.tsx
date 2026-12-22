@@ -10,27 +10,24 @@ import { projectId } from "../NewAssignment";
 import { NextLine } from "./Stack";
 
 interface Tally { total: number; done: number; proved: number; working: number; percent: number }
-interface Blocker { id: string; n: number | null; title: string; why: string; who?: string; holdingUp: number }
+interface Blocker { id: string; n: number | null; title: string; kind: string; why: string; who?: string; holdingUp: number }
 interface Stone { id: string; title: string; summary?: string; status: string; stage: string; target?: string; late: boolean; pressing?: string; after: string[]; waitsFor: Array<{ id: string; title: string }>; progress: Tally; items: ItemView[]; blockers: Blocker[]; }
 interface Road {
   at: number; project: { id: string; name: string; status: string; lead?: string; target?: string; repos: string[]; goal?: string; outcomes: string[]; notGoals: string[]; revision: number };
   progress: Tally; milestones: Stone[]; loose: ItemView[]; blockers: Blocker[]; next: ItemView[]; proof: Array<{ id: string; title: string; summary?: string; at?: number; proof: string; ref?: string }>; reading: PageRef[];
 }
 
-/** How much of the finished work still has nothing to show for it. */
-const unproved = (t: Tally) => { const n = t.done - t.proved; return n < t.done ? `${n} of those ${n === 1 ? "awaits" : "await"} proof` : n === 1 ? "awaiting proof" : `${n === 2 ? "both" : "all"} awaiting proof`; };
-
-/** Finished work as a bar. */
+/** Finished work as a bar. Work that was only reported done is never said to be done without that. */
 export function Progress({ t, label = true, claimed }: { t: Tally; label?: boolean; claimed?: boolean }) {
   const p = (n: number) => `${t.total ? (100 * n) / t.total : 0}%`;
-  return <span className="prog"><span className="pbar" aria-hidden="true"><i style={{ width: p(t.proved) }} /><i className="said" style={{ width: p(t.done - t.proved) }} /></span>{label ? <span className="ptext">{claimed ? `${t.done} reported, ${t.proved} proved` : t.total ? `${t.done} of ${t.total} done` : "Nothing planned yet"}</span> : <span className="sr-only">{t.done} of {t.total} done</span>}</span>;
+  return <span className="prog"><span className="pbar" aria-hidden="true"><i style={{ width: p(t.proved) }} /><i className="said" style={{ width: p(t.done - t.proved) }} /></span>{label ? <span className="ptext">{claimed ? `${t.done} reported, ${t.proved} proved` : !t.total ? "Nothing planned yet" : t.done > t.proved ? `${t.done} of ${t.total} reported done, ${t.proved} proved` : `${t.done} of ${t.total} done`}</span> : <span className="sr-only">{t.done} of {t.total} {t.done > t.proved ? `reported done, ${t.proved} proved` : "done"}</span>}</span>;
 }
 
 export function ProjectsRoad() {
   const r = useSteady<any>(useRead("project.list", { all: true })), [adding, setAdding] = useState(false), who = useWho();
   useTitle("Projects");
   if (!r) return <main className="wide even"><Waiting /></main>;
-  type P = { id: string; name: string; goal?: string; status: string; target?: string; progress: Tally; milestone?: { id: string; title: string; pressing?: string }; milestones: number; reached: number; blockers: number; people: string[]; next?: { id: string; title: string; text: string } };
+  type P = { id: string; name: string; goal?: string; status: string; target?: string; progress: Tally; milestone?: { id: string; title: string; pressing?: string }; milestones: number; reached: number; unproved: number; blockers: number; silent: number; people: string[]; next?: { id: string; title: string; text: string } };
   const all = (r.ok ? r.projects : []) as P[], open = all.filter((p) => p.status === "active" || p.status === "paused"), old = all.filter((p) => !open.includes(p));
   return (
     <main className="wide even">
@@ -43,7 +40,7 @@ export function ProjectsRoad() {
           {p.goal ? <span className="pgoal">{p.goal}</span> : null}
           {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}{p.milestone.pressing ? <span className="warnish"> · {p.milestone.pressing}</span> : null}</span> : null}
           {p.next ? <span className="pnow"><span className="quiet">Can move now</span> {p.next.title}</span> : null}</span>
-          <span className="pcols"><Progress t={p.progress} />{p.progress.done > p.progress.proved ? <span>{unproved(p.progress)}</span> : null}<span>{p.milestones ? `${p.reached} of ${p.milestones} milestones` : ""}</span><span className={p.blockers ? "warnish" : "quiet"}>{p.blockers ? `${p.blockers} held up` : "Nothing held up"}</span></span><span className="pcols pend"><span>{p.target ? `by ${day(p.target)}` : "No date"}</span><span className="faces">{p.people.map((l) => <Face key={l} login={l} />)}<span className="sr-only">{p.people.map((l) => who(l)).join(", ")}</span></span></span>
+          <span className="pcols"><Progress t={p.progress} /><span>{p.milestones ? `${p.reached} of ${p.milestones} milestones ${p.unproved ? "reported reached" : "reached"}` : ""}</span><span className={p.blockers ? "warnish" : "quiet"}>{p.blockers ? `${p.blockers} held up` : "Nothing held up"}</span>{p.silent ? <span>{p.silent} without a report</span> : null}</span><span className="pcols pend"><span>{p.target ? `by ${day(p.target)}` : "No date"}</span><span className="faces">{p.people.map((l) => <Face key={l} login={l} />)}<span className="sr-only">{p.people.map((l) => who(l)).join(", ")}</span></span></span>
         </Link></li>))}</ul>
       <p className="lfoot"><Link className="lnk" to="/backlogs">Import a project from a file</Link></p>
       {old.length ? <Fold title="Finished and stored away" side={old.length}><ul className="plain">{old.map((p) => <li key={p.id}><Link className="ilink" to={`/projects/${p.id}`}>{p.name}</Link></li>)}</ul></Fold> : null}
@@ -58,12 +55,13 @@ export function RoadmapPage() {
   if (!r) return <main className="wide"><Waiting rows={7} label="Loading the roadmap" /></main>;
   if (!r.ok) return <Missing r={r} what="project" />;
   const p = r.project, stones = r.milestones.filter((m) => m.status !== "dropped"), current = stones.find((m) => m.stage !== "reached");
+  const held = r.blockers.filter((b) => b.kind !== "silent"), silent = r.blockers.filter((b) => b.kind === "silent");
   const done = () => setMode(null), movable = r.next.filter((i) => !r.blockers.some((b) => b.id === i.id)).slice(0, 3);
   return (
     <main className="wide">
       <header className="roadhead">
         <div><h1>{p.name}</h1>{p.goal ? <p className="goal">{p.goal}</p> : <p className="goal quiet">No goal yet. Say what is true when this is finished.</p>}
-          <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <a href="#finished">{unproved(r.progress)}<span className="d-only">: no merged pull request yet</span></a> : null}{r.blockers.length ? <a className="warnish" href="#held-up">{r.blockers.length} held up</a> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
+          <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <a href="#finished">What awaits proof</a> : null}{held.length ? <a className="warnish" href="#held-up">{held.length} held up</a> : null}{silent.length ? <a href="#check-in">{silent.length} without a report</a> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
         <div className="btnrow quietrow"><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
       </header>
       {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
@@ -75,15 +73,21 @@ export function RoadmapPage() {
           {r.loose.length ? <section className="loose"><h2>Not in a milestone{" "}<span>{r.loose.length}</span></h2><Items items={r.loose} /></section> : null}
         </section>
         <aside className="roadside">
-          <section id="held-up"><h2>Held up{r.blockers.length ? <>{" "}<span className="n">{r.blockers.length}</span></> : null}</h2>{r.blockers.length ? <ul className="held">{r.blockers.map((b) => <li key={b.id}><Link to={`/a/${b.id}`}><b>{b.title}</b><span>{b.why}{b.who ? ` · ${who(b.who)}` : ""}{b.holdingUp ? ` · holds up ${b.holdingUp}` : ""}</span></Link></li>)}</ul> : <p className="calm">Nothing is held up.</p>}</section>
+          <section id="held-up"><h2>Held up{held.length ? <>{" "}<span className="n">{held.length}</span></> : null}</h2>{held.length ? <Stuck rows={held} /> : <p className="calm">Nothing is held up.</p>}</section>
+          {silent.length ? <section id="check-in"><h2>Check in{" "}<span className="n">{silent.length}</span></h2><p className="hint">No report does not mean that it stopped.</p><Stuck rows={silent} /></section> : null}
           <section><h2>Can move now</h2>{movable.length ? <ul className="held">{movable.map((i) => <li key={i.id}><Link to={`/a/${i.id}`}><b>{i.title}</b><span>{i.next.text}</span></Link></li>)}</ul> : <p className="calm">Everything open is waiting.</p>}<button className="btn" onClick={() => openNew?.({ project: p.id, milestone: current?.id, repo: p.repos[0] })}>Add an assignment</button></section>
-          {r.proof.length ? <section id="finished"><h2>Finished</h2>{r.progress.done > r.progress.proved ? <p className="hint">Proof comes by itself: GitHub confirms it when the linked pull request merges.</p> : null}<ul className="held">{r.proof.slice(0, 5).map((x) => <li key={x.id}><Link to={`/a/${x.id}`}><b>{x.title}</b>{x.summary ? <span className="came">{x.summary}</span> : null}<span>{x.proof === "merged" ? `Merged${x.ref ? ` in ${x.ref}` : ""}` : "Done, no merged pull request yet"}{x.at ? ` · ${ago(x.at, r.at)}` : ""}</span></Link></li>)}</ul></section> : null}
+          {r.proof.length ? <section id="finished"><h2>{r.progress.done > r.progress.proved ? "Reported done" : "Finished"}</h2>{r.progress.done > r.progress.proved ? <p className="hint">Proof comes by itself: GitHub confirms it when the linked pull request merges.</p> : null}<ul className="held">{r.proof.slice(0, 5).map((x) => <li key={x.id}><Link to={`/a/${x.id}`}><b>{x.title}</b>{x.summary ? <span className="came">{x.summary}</span> : null}<span>{x.proof === "merged" ? `Merged${x.ref ? ` in ${x.ref}` : ""}` : "No merged pull request yet"}{x.at ? ` · ${ago(x.at, r.at)}` : ""}</span></Link></li>)}</ul></section> : null}
           <p className="hint"><Link className="lnk" to={`/projects/${p.id}/manage`}>Export, goal history and handoffs</Link></p>
           {r.reading.length ? <section><h2>Read about it</h2>{r.reading.map((x) => <PageRow key={x.id} p={x} />)}</section> : null}
         </aside>
       </div>
     </main>
   );
+}
+
+function Stuck({ rows }: { rows: Blocker[] }) {
+  const who = useWho();
+  return <ul className="held">{rows.map((b) => <li key={b.id}><Link to={`/a/${b.id}`}><b>{b.title}</b><span>{b.why}{b.who ? ` · ${who(b.who)}` : ""}{b.holdingUp ? ` · holds up ${b.holdingUp}` : ""}</span></Link></li>)}</ul>;
 }
 
 const STAGE_WORD: Record<string, string> = { reached: "Reached", waiting: "Waits", ready: "Ready to confirm", "under way": "Under way", "not started": "Not started" };
@@ -111,5 +115,5 @@ function StoneRow({ m, project, open: first, all, n }: { m: Stone; project: stri
 
 function Items({ items }: { items: ItemView[] }) {
   const { viewer } = useApp(), who = useWho();
-  return <ul className="mitems">{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`} className={i.state === "done" ? "isdone" : ""}><span className="mn">{i.state === "done" ? <Icon name="check-circle" size="sm" /> : i.n ? `#${i.n}` : ""}</span><span className="what">{i.title}</span><span className="mnext">{i.state === "done" ? <span className="quiet">{i.proof?.kind === "merged" ? "Merged" : "Done, awaiting proof"}</span> : <NextLine i={i} viewer={viewer} />}</span><Stage state={i.state} label={false} /><Face login={i.owner} /><span className="sr-only">{i.owner ? who(i.owner) : "Free"}</span></Link></li>)}</ul>;
+  return <ul className="mitems">{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`} className={i.state === "done" ? "isdone" : ""}><span className="mn">{i.state === "done" ? <Icon name="check-circle" size="sm" /> : i.n ? `#${i.n}` : ""}</span><span className="what">{i.title}</span><span className="mnext">{i.state === "done" ? <span className="quiet">{i.proof?.kind === "merged" ? "Merged" : "Reported done, not proved"}</span> : <NextLine i={i} viewer={viewer} />}</span><Stage state={i.state} label={false} /><Face login={i.owner} /><span className="sr-only">{i.owner ? who(i.owner) : "Free"}</span></Link></li>)}</ul>;
 }
