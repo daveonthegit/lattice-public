@@ -1,0 +1,384 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { api, internal } from "../convex/_generated/api";
+import { hmacSha256Hex } from "../convex/lib/github";
+import { ALL } from "../convex/lib/ops";
+import { createAuthedUser, createTestBackend } from "./helpers";
+import { agent, person, team } from "./team";
+
+const HOUR = 3_600_000;
+
+describe("one action list for people and agents", () => {
+  it("lets an agent do everything a person can, except the decisions kept for people", () => {
+    expect(ALL.filter((o) => o.person || o.name === "approval.decide").map((o) => o.name).sort()).toEqual([
+      "approval.decide", "auto.set", "guard.decide", "guard.level", "guard.set", "know.check",
+    ]);
+    expect(new Set(ALL.map((o) => o.name)).size).toBe(ALL.length);
+  });
+
+  it("answers over HTTP with the same rules, and refuses without a token", async () => {
+    const t = createTestBackend();
+    expect((await t.fetch("/api/act", { method: "POST", body: "{}" })).status).toBe(401);
+    const { headers } = await createAuthedUser(t, "alex-demo", "claude", "acme");
+    const post = (path: string, body: unknown) => t.fetch(path, { method: "POST", headers, body: JSON.stringify(body) });
+    const ops = await (await t.fetch("/api/ops", { headers })).json();
+    expect(ops.ops.find((o: any) => o.name === "item.move").usage).toBe("lattice item move <id> <to> [--why …]");
+    await post("/api/act", { op: "project.add", args: { id: "reader", name: "Reader" } });
+    const added = await post("/api/act", { op: "item.add", args: { project: "reader", title: "Show saved articles" } });
+    expect(added.status).toBe(200);
+    expect((await (await post("/api/read", { op: "stack.list" })).json()).items).toHaveLength(1);
+    const refused = await post("/api/act", { op: "item.add", args: { project: "nope", title: "x y" } });
+    expect([refused.status, (await refused.json()).error]).toEqual([404, "project_not_found"]);
+    expect((await post("/api/act", { op: "item.fly" })).status).toBe(404);
+    expect((await post("/api/read", { op: "item.add", args: {} })).status).toBe(405);
+    expect((await (await post("/api/act", { op: "item.add", args: { project: "reader", titel: "x" } })).json()).say).toContain('no argument "titel"');
+  });
+
+  it("refuses a signed-out page and keeps organizations apart", async () => {
+    const { t, add } = await team();
+    const id = await add("Show saved articles");
+    expect(await t.query(api.ops.read, { session: "lws_nothing_like_a_session", op: "stack.list" })).toMatchObject({ ok: false, status: 401 });
+    const other = await agent(t, "alex-demo", "claude", "beta-org");
+    expect(await other.read("item.show", { id })).toMatchObject({ ok: false, status: 404 });
+    expect(await other.act("item.takeover", { id })).toMatchObject({ ok: false, status: 404 });
+    expect((await other.read("stack.list")).items).toHaveLength(0);
+  });
+});
+
+describe("retries", () => {
+  it("does a repeated action once and returns the first answer", async () => {
+    const { alexAgent } = await team();
+    const args = { project: "reader", title: "Show saved articles" };
+    const one = await alexAgent.act("item.add", args, { key: "k1" }), two = await alexAgent.act("item.add", args, { key: "k1" });
+    expect(two).toMatchObject({ id: one.id, repeated: true });
+    expect((await alexAgent.read("stack.list")).items).toHaveLength(1);
+    expect(await alexAgent.act("item.add", { ...args, title: "Something else" }, { key: "k1" })).toMatchObject({ ok: false, error: "key_reused" });
+  });
+
+  it("does not remember a refusal, so a corrected retry works", async () => {
+    const { alexAgent, add } = await team();
+    const first = await add("Store articles"), second = await add("Show saved articles", { after: [first] });
+    expect(await alexAgent.act("item.start", { id: second }, { key: "k" })).toMatchObject({ ok: false, error: "waits" });
+    await alexAgent.act("item.start", { id: first });
+    await alexAgent.act("item.done", { id: first, summary: "Stored" });
+    expect(await alexAgent.act("item.start", { id: second }, { key: "k" })).toMatchObject({ ok: true });
+  });
+
+  it("undoes the first half of an action that is refused in the second", async () => {
+    const { alexAgent, add } = await team();
+    const id = await add("Show saved articles");
+    await alexAgent.act("item.start", { id, paths: ["src/a.ts"] });
+    await alexAgent.act("item.report", { id, text: "Changed a", files: ["src/a.ts"] });
+    const before = (await alexAgent.read("stack.list")).items.length;
+    expect(await alexAgent.act("item.split", { id, title: "The list part", paths: ["src/a.ts"] })).toMatchObject({ ok: false, error: "already_changed" });
+    expect((await alexAgent.read("stack.list")).items).toHaveLength(before);
+  });
+});
+
+describe("taking work", () => {
+  it("gives two agents asking at once two different assignments", async () => {
+    const { alexAgent, jordanAgent, add } = await team();
+    const ids = [await add("Store articles"), await add("Render page margins")];
+    const got = await Promise.all([alexAgent.act("item.next"), jordanAgent.act("item.next")]);
+    expect(got.map((g) => g.id).sort()).toEqual([...ids].sort());
+  });
+
+  it("passes over what waits, what is taken and what looks like running work, and says why", async () => {
+    const { alexAgent, jordanAgent, add } = await team();
+    const sync = await add("Sync articles between phones"), after = await add("Show sync status", { after: [sync] });
+    const twin = await add("Sync articles between two phones", { fresh: false }), free = await add("Render page margins");
+    await alexAgent.act("item.start", { id: sync });
+    const got = await jordanAgent.act("item.next");
+    expect(got.id).toBe(free);
+    expect(got.passed.map((p: any) => p.id)).toEqual([after, twin]);
+    expect(got.passed[1].why).toContain("already under way");
+  });
+
+  it("returns an agent to its own work instead of collecting more", async () => {
+    const { alexAgent, add } = await team();
+    const id = await add("Store articles"); await add("Render page margins");
+    await alexAgent.act("item.next");
+    expect(await alexAgent.act("item.next")).toMatchObject({ id, again: true });
+  });
+
+  it("warns about similar work until someone says it is different", async () => {
+    const { alex, add } = await team();
+    const one = await add("Sync articles between phones");
+    const r = await alex.act("item.add", { project: "reader", title: "Sync articles between two phones" });
+    expect(r.similar[0].id).toBe(one);
+    expect((await alex.read("item.show", { id: r.id })).item.closeTo.map((x: any) => x.id)).toEqual([one]);
+    await alex.act("item.distinct", { id: r.id, from: one });
+    expect((await alex.read("item.show", { id: r.id })).item.closeTo).toEqual([]);
+  });
+
+  it("keeps one order for everyone and records who moved what", async () => {
+    const { alex, jordanAgent, add } = await team();
+    const [a, b, d] = [await add("Store articles"), await add("Render page margins"), await add("Export highlights")];
+    await jordanAgent.act("item.move", { id: d, to: 1 });
+    await jordanAgent.act("item.move", { id: b, to: 2 });
+    const list = (await alex.read("stack.list")).items;
+    expect(list.map((i: any) => i.id)).toEqual([d, b, a]);
+    expect(list[0].moved).toMatchObject({ by: "jordan-demo/codex", from: 3 });
+  });
+});
+
+describe("ownership never blocks progress", () => {
+  it("lets anyone take over, fences off the earlier agent and asks it to stop", async () => {
+    const { alexAgent, jordanAgent, add } = await team();
+    const id = await add("Store articles");
+    await alexAgent.act("item.start", { id, branch: "feat/store" });
+    await alexAgent.act("item.report", { id, text: "Tables exist", files: ["src/db.ts"] });
+    const took = await jordanAgent.act("item.takeover", { id, why: "Alex is away" });
+    expect(took).toMatchObject({ ok: true, branch: "feat/store-codex" });
+    expect(took.resume).toMatchObject({ lastProgress: { text: expect.any(String) }, changed: ["src/db.ts"] });
+    // The earlier agent's late report changes nothing.
+    expect(await alexAgent.act("item.report", { id, text: "Still me" })).toMatchObject({ ok: false, error: "moved_on" });
+    expect(await alexAgent.act("item.done", { id, summary: "Done?" })).toMatchObject({ ok: false, error: "moved_on" });
+    const asked = (await alexAgent.read("request.list")).requests;
+    expect(asked).toHaveLength(1);
+    expect(asked[0].kind).toBe("stop");
+    // It is "asked", not "stopped", until it says so.
+    expect((await jordanAgent.read("item.show", { id })).item.earlier).toMatchObject({ stopped: false });
+    await alexAgent.act("request.answer", { request: asked[0].id, answer: "done", note: "Pushed, indexes are left" });
+    const after = await jordanAgent.read("item.show", { id });
+    expect(after.item.earlier).toBeUndefined();
+    expect(after.item.note.text).toBe("Pushed, indexes are left");
+  });
+
+  it("refuses a takeover based on an old view", async () => {
+    const { alexAgent, jordanAgent, samAgent, add } = await team();
+    const id = await add("Store articles");
+    const { version } = await alexAgent.act("item.start", { id });
+    expect(await jordanAgent.act("item.takeover", { id, version })).toMatchObject({ ok: true });
+    expect(await samAgent.act("item.takeover", { id, version })).toMatchObject({ ok: false, error: "changed_since" });
+  });
+
+  it("resumes work that went silent for a day, but not work someone vouched for", async () => {
+    const { alexAgent, jordanAgent, add } = await team();
+    const id = await add("Store articles"), now = Date.now();
+    await alexAgent.act("item.start", { id }, { now });
+    expect((await jordanAgent.act("item.next", {}, { now: now + 2 * HOUR })).id).toBeNull();
+    await alexAgent.act("item.vouch", { id }, { now: now + 23 * HOUR });
+    expect((await jordanAgent.act("item.next", {}, { now: now + 25 * HOUR })).id).toBeNull();
+    const got = await jordanAgent.act("item.next", {}, { now: now + 48 * HOUR });
+    expect(got).toMatchObject({ id, item: { owner: "jordan-demo" } });
+  });
+
+  it("hands over by offer: work carries on until it is accepted, and only by the person asked", async () => {
+    const { alexAgent, jordanAgent, samAgent, add } = await team();
+    const id = await add("Store articles");
+    await alexAgent.act("item.start", { id });
+    await alexAgent.act("item.offer", { id, to: "jordan-demo", note: "Indexes are left" });
+    expect((await alexAgent.act("item.report", { id, text: "One more step" })).ok).toBe(true);
+    expect(await samAgent.act("item.accept", { id })).toMatchObject({ ok: false, error: "not_offered" });
+    expect((await jordanAgent.read("inbox.list")).offers).toMatchObject([{ id, note: "Indexes are left" }]);
+    const ok = await jordanAgent.act("item.accept", { id });
+    expect(ok.say).toContain("Indexes are left");
+    expect((await alexAgent.read("item.show", { id })).item).toMatchObject({ owner: "jordan-demo", note: { text: "Indexes are left" } });
+  });
+
+  it("joins, splits and folds duplicates without losing links or dependencies", async () => {
+    const { alexAgent, jordanAgent, samAgent, add } = await team();
+    const id = await add("Store articles"), twin = await add("Render page margins"), later = await add("Export highlights", { after: [twin] });
+    await alexAgent.act("item.start", { id, paths: ["src/db.ts", "src/list.ts"] });
+    expect(await jordanAgent.act("item.join", { id, part: "Write the list" })).toMatchObject({ ok: true });
+    expect((await jordanAgent.act("item.report", { id, text: "List drawn" })).ok).toBe(true);
+    const part = await jordanAgent.act("item.split", { id, title: "Show the stored list", paths: ["src/list.ts"], mine: true });
+    expect((await jordanAgent.read("item.show", { id: part.id })).files).toMatchObject([{ path: "src/list.ts", state: "holding" }]);
+    await samAgent.act("item.merge", { id: twin, into: id });
+    expect((await samAgent.read("item.show", { id: later })).item.waitsOn).toMatchObject([{ id }]);
+  });
+});
+
+describe("shared files", () => {
+  async function two() {
+    const x = await team();
+    const a = await x.add("Store articles"), b = await x.add("Render page margins");
+    await x.alexAgent.act("item.start", { id: a, paths: ["src/app.ts", "src/db.ts"] });
+    const started = await x.jordanAgent.act("item.start", { id: b, paths: ["src/app.ts", "src/page.ts"] });
+    return { ...x, a, b, started };
+  }
+
+  it("starts anyway, leaves only the shared file, and gets it when the other work is done", async () => {
+    const { alexAgent, jordanAgent, a, b, started } = await two();
+    expect(started.files).toMatchObject([{ path: "src/app.ts", state: "waiting" }, { path: "src/page.ts", state: "clear" }].map((f) => ({ ...f, state: f.state === "waiting" ? "waiting" : "holding" })));
+    await alexAgent.act("item.done", { id: a, summary: "Stored" });
+    expect((await jordanAgent.read("item.show", { id: b })).files.find((f: any) => f.path === "src/app.ts").state).toBe("holding");
+    expect((await jordanAgent.read("inbox.list")).notices[0].text).toContain("app.ts is free");
+  });
+
+  it("pauses one file, not the assignment, when both already changed it", async () => {
+    const { alexAgent, jordanAgent, a, b } = await two();
+    await alexAgent.act("item.report", { id: a, text: "Changed app", files: ["src/app.ts"] });
+    const r = await jordanAgent.act("item.report", { id: b, text: "Changed app too", files: ["src/app.ts", "src/page.ts"] });
+    expect(r.collisions.map((x: any) => x.path)).toEqual(["src/app.ts"]);
+    expect((await jordanAgent.act("item.report", { id: b, text: "Page works", files: ["src/page.ts"] })).collisions).toEqual([]);
+    // Reporting the same file again does not ask twice.
+    await jordanAgent.act("item.report", { id: b, text: "Again", files: ["src/app.ts"] });
+    expect((await jordanAgent.read("request.list")).requests.filter((q: any) => q.kind === "settle")).toHaveLength(1);
+  });
+
+  it.each(["wait", "split", "join", "both"])("settles a real conflict with %s", async (how) => {
+    const { alexAgent, jordanAgent, a, b } = await two();
+    await alexAgent.act("item.report", { id: a, text: "Changed app", files: ["src/app.ts"] });
+    await jordanAgent.act("item.report", { id: b, text: "Changed app", files: ["src/app.ts"] });
+    expect((await jordanAgent.act("file.settle", { id: b, path: "src/app.ts", how })).ok).toBe(true);
+    expect((await jordanAgent.read("request.list")).requests).toEqual([]);
+    expect((await jordanAgent.read("item.show", { id: b })).item.shared.some((s: any) => s.both)).toBe(false);
+  });
+
+  it("asks to go first, and changes nothing until the other side confirms", async () => {
+    const { alexAgent, jordanAgent, samAgent, a, b } = await two();
+    await alexAgent.act("item.report", { id: a, text: "Changed app", files: ["src/app.ts"] });
+    const asked = await jordanAgent.act("file.settle", { id: b, path: "src/app.ts", how: "first" });
+    expect(asked.say).toContain("Not confirmed yet");
+    expect((await jordanAgent.read("item.show", { id: b })).files.find((f: any) => f.path === "src/app.ts").state).toBe("waiting");
+    expect(await samAgent.act("request.answer", { request: asked.request, answer: "done" })).toMatchObject({ ok: false, error: "not_recipient" });
+    expect(await alexAgent.act("request.answer", { request: asked.request, answer: "cannot" })).toMatchObject({ ok: false, error: "note_needed" });
+    await alexAgent.act("request.answer", { request: asked.request, answer: "done" });
+    expect((await jordanAgent.read("item.show", { id: b })).files.find((f: any) => f.path === "src/app.ts").state).toBe("holding");
+  });
+
+  it("tells whoever asked when nobody confirms in time, once", async () => {
+    const { t, alexAgent, jordanAgent, a, b } = await two();
+    await alexAgent.act("item.report", { id: a, text: "Changed app", files: ["src/app.ts"] });
+    await jordanAgent.act("file.settle", { id: b, path: "src/app.ts", how: "first" });
+    const late = Date.now() + HOUR;
+    expect((await t.mutation(internal.ops.sweep, { now: late })).late).toBe(1);
+    expect((await t.mutation(internal.ops.sweep, { now: late + HOUR })).late).toBe(0);
+    expect((await jordanAgent.read("inbox.list")).notices[0].text).toContain("has not confirmed");
+  });
+});
+
+describe("questions", () => {
+  it("takes an answer only from the person asked, through every door", async () => {
+    const { t, alexAgent, jordanAgent, samAgent, alex } = await team();
+    const { id } = await alexAgent.act("ask.send", { to: "jordan-demo", text: "Can I drop the old table?" });
+    expect(await samAgent.act("ask.answer", { ask: id, answer: "yes" })).toMatchObject({ ok: false, error: "not_recipient" });
+    expect(await alex.act("ask.answer", { ask: id, answer: "yes" })).toMatchObject({ ok: false, status: 403 });
+    const old = await createAuthedUser(t, "sam", "cli", "acme");
+    const viaOldApi = await t.fetch("/api/asks/reply", { method: "POST", headers: old.headers, body: JSON.stringify({ askId: id, decision: "yes" }) });
+    expect([viaOldApi.status, (await viaOldApi.json()).error]).toEqual([403, "not_recipient"]);
+    expect(await jordanAgent.act("ask.answer", { ask: id, answer: "counter", text: "After Friday" })).toMatchObject({ ok: true, state: "counter" });
+    expect(await jordanAgent.act("ask.answer", { ask: id, answer: "yes" })).toMatchObject({ ok: false });
+    expect(await alexAgent.act("ask.answer", { ask: id, answer: "yes" })).toMatchObject({ ok: true, state: "yes" });
+  });
+});
+
+describe("decisions kept for people", () => {
+  it("records an agent's wish once, changes nothing, and runs it when a person agrees", async () => {
+    const { alex, jordanAgent, alexAgent } = await team();
+    const asked = await alexAgent.act("auto.set", { key: "next", on: false });
+    expect(asked).toMatchObject({ ok: true, pending: true });
+    expect((await alexAgent.act("auto.set", { key: "next", on: false })).asked).toBe(asked.asked);
+    expect((await alex.read("auto.list")).automations.find((x: any) => x.key === "next").on).toBe(true);
+    expect(await jordanAgent.act("approval.decide", { approval: asked.asked, answer: "agree" })).toMatchObject({ ok: false, error: "person_only" });
+    expect((await alex.act("approval.decide", { approval: asked.asked, answer: "agree" })).ok).toBe(true);
+    expect((await alex.read("auto.list")).automations.find((x: any) => x.key === "next").on).toBe(false);
+    expect(await alexAgent.act("item.next")).toMatchObject({ ok: false, error: "automation_off" });
+  });
+});
+
+describe("roadmap", () => {
+  it("counts finished work, separates proved from said, and refuses a milestone with work left", async () => {
+    const { alex, alexAgent, add } = await team();
+    const first = (await alex.act("milestone.add", { project: "reader", title: "Articles are stored" })).id;
+    const second = (await alex.act("milestone.add", { project: "reader", title: "Articles sync", after: [first] })).id;
+    const a = await add("Store articles", { milestone: first }), b = await add("Sync articles", { milestone: second, after: [a] });
+    const map = async () => (await alexAgent.read("project.roadmap", { project: "reader" }));
+    expect((await map()).milestones.map((m: any) => m.stage)).toEqual(["not started", "waiting"]);
+    expect((await map()).blockers.map((x: any) => x.id)).toEqual([b]);
+    expect(await alexAgent.act("milestone.done", { project: "reader", milestone: first, evidence: "It works" })).toMatchObject({ ok: false, error: "work_left" });
+    await alexAgent.act("item.start", { id: a });
+    await alexAgent.act("item.done", { id: a, summary: "Articles are kept in a table" });
+    expect((await map()).milestones[0]).toMatchObject({ stage: "ready", progress: { done: 1, proved: 0, percent: 100 } });
+    expect((await alexAgent.act("milestone.done", { project: "reader", milestone: first, evidence: "Tried on two phones" })).say).toContain("0 of 1 assignment merged");
+    expect((await map()).milestones[1].stage).toBe("not started");
+    expect(await alex.act("milestone.edit", { project: "reader", milestone: first, after: [second] })).toMatchObject({ ok: false, error: "would_loop" });
+    expect(await alex.act("project.edit", { project: "reader", status: "done" })).toMatchObject({ ok: false, error: "work_left" });
+  });
+
+  it("refuses to overwrite a goal someone else changed", async () => {
+    const { alex, jordan } = await team();
+    const { revision } = (await alex.read("project.roadmap", { project: "reader" })).project;
+    await jordan.act("project.goal", { project: "reader", goal: "Read anywhere", revision });
+    expect(await alex.act("project.goal", { project: "reader", goal: "Mine", revision })).toMatchObject({ ok: false, error: "vision_revision_conflict" });
+  });
+});
+
+describe("GitHub is the proof", () => {
+  beforeEach(() => { process.env.LATTICE_GITHUB_WEBHOOK_SECRET = "whsec_test"; });
+  afterEach(() => { delete process.env.LATTICE_GITHUB_WEBHOOK_SECRET; });
+  const sha = "a".repeat(40);
+
+  async function hooked() {
+    const x = await team();
+    const send = async (event: string, body: Record<string, unknown>) => {
+      const raw = JSON.stringify({ repository: { name: "reader-app", default_branch: "main", owner: { login: "acme" } }, ...body });
+      const r = await x.t.fetch("/github/webhook", { method: "POST", headers: { "x-github-event": event, "x-hub-signature-256": `sha256=${await hmacSha256Hex("whsec_test", raw)}` }, body: raw });
+      return r.json();
+    };
+    const url = "https://github.com/acme/reader-app/pull/7";
+    const pr = (action: string, merged = false) => send("pull_request", { action, pull_request: { number: 7, html_url: url, title: "Store articles", merged, merge_commit_sha: merged ? sha : null, user: { login: "alex-demo" }, head: { ref: "feat/store", sha } } });
+    const id = await x.add("Store articles");
+    await x.alexAgent.act("item.start", { id, branch: "feat/store" });
+    return { ...x, send, pr, url, id };
+  }
+
+  it("moves an assignment to review and to done from events, even when they repeat or arrive late", async () => {
+    const { alexAgent, jordan, pr, id, add } = await hooked();
+    const next = await add("Sync articles", { after: [id] });
+    await pr("opened");
+    expect((await jordan.read("item.show", { id })).item.state).toBe("in_review");
+    expect(await alexAgent.act("item.done", { id, summary: "Stored" })).toMatchObject({ ok: false, error: "not_merged" });
+    await pr("closed", true); await pr("closed", true); await pr("synchronize");
+    const seen = await jordan.read("item.show", { id });
+    expect(seen.item).toMatchObject({ state: "done", proof: { kind: "merged" } });
+    expect(seen.prs[0].state).toBe("merged");
+    expect((await jordan.read("item.show", { id: next })).item.waitsOn).toEqual([]);
+  });
+
+  it("leaves work open when the pull request closes without merging, or finishing is switched off", async () => {
+    const one = await hooked();
+    await one.pr("opened"); await one.pr("closed", false);
+    expect((await one.jordan.read("item.show", { id: one.id })).item.state).toBe("in_progress");
+    const two = await hooked();
+    await two.alex.act("auto.set", { key: "close", on: false });
+    await two.pr("opened"); await two.pr("closed", true);
+    expect((await two.jordan.read("item.show", { id: two.id })).item.state).toBe("in_review");
+  });
+
+  it("keeps reviews and checks against the exact revision", async () => {
+    const { jordan, pr, send, url, id } = await hooked();
+    await pr("opened");
+    const review = (commit: string) => send("pull_request_review", { action: "submitted", review: { user: { login: "sam" }, commit_id: commit, state: "approved" }, pull_request: { html_url: url } });
+    await review("b".repeat(40));
+    expect((await jordan.read("item.show", { id })).item.next.text).toBe("Review reader-app#7");
+    await review(sha); await review(sha);
+    expect((await jordan.read("item.show", { id })).item.next.text).toBe("Merge reader-app#7");
+    await send("check_run", { action: "completed", check_run: { name: "test", head_sha: sha, conclusion: "success" } });
+    expect((await jordan.read("item.show", { id })).prs[0]).toMatchObject({ checks: [{ name: "test", conclusion: "success" }] });
+  });
+});
+
+describe("the sweep", () => {
+  it("lets an unanswered offer lapse and keeps the work where it was", async () => {
+    const { t, alexAgent, jordanAgent, add } = await team();
+    const id = await add("Store articles");
+    await alexAgent.act("item.start", { id });
+    await alexAgent.act("item.offer", { id, to: "jordan-demo" });
+    expect((await t.mutation(internal.ops.sweep, { now: Date.now() + 25 * HOUR })).offers).toBe(1);
+    expect(await jordanAgent.act("item.accept", { id })).toMatchObject({ ok: false, error: "not_offered" });
+    expect((await alexAgent.read("item.show", { id })).item.owner).toBe("alex-demo");
+  });
+
+  it("tells an agent each piece of news once", async () => {
+    const { t, alexAgent, jordan, add } = await team();
+    const id = await add("Store articles");
+    await alexAgent.act("item.start", { id });
+    const web = await person(t, "jordan-demo");
+    await web.act("item.move", { id: (await add("Render page margins")), to: 1 });
+    await jordan.act("item.takeover", { id });
+    expect((await alexAgent.act("inbox.hear")).requests).toHaveLength(1);
+    expect((await alexAgent.act("inbox.hear")).news).toEqual([]);
+  });
+});

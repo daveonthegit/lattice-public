@@ -93,7 +93,9 @@ export async function searchPages(ctx: QueryCtx, c: Caller, q: string, kind?: st
   if (!terms.length) return [];
   const { pages } = await pagesFor(ctx, c);
   const open = new Map(pages.map((p) => [p.pageId, p]));
-  const hits = await ctx.db.query("vault_texts").withSearchIndex("search_text", (s) => s.search("searchText", terms.join(" ")).eq("tenant", c.tenant)).take(120);
+  // One look per word, so a page is found by any of them and ranked by all.
+  const looks = await Promise.all(terms.map((t) => ctx.db.query("vault_texts").withSearchIndex("search_text", (s) => s.search("searchText", t).eq("tenant", c.tenant)).take(24)));
+  const hits = [...new Map(looks.flat().map((h) => [h.pageId, h])).values()];
   return hits.flatMap((h) => {
     const page = open.get(h.pageId);
     if (!page || (kind && page.kind !== kind)) return [];

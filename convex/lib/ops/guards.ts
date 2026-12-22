@@ -11,8 +11,8 @@ import { normalizeFilePath, normalizeRepo, parseActor, sanitizeOneLine } from ".
 import { holdSecrets, slug } from "../vault";
 import { pageRef } from "./context";
 import { fail, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Op } from "./types";
+import { shutRepos as deniedRepos } from "./views";
 import { findItem } from "./work";
-import { shutRepos } from "./views";
 
 type Db = { db: QueryCtx["db"] };
 const GUARD = str("Safeguard id", 40), REPO = str("Repository name", 100), SHA = str("Full commit id", 64);
@@ -25,10 +25,17 @@ const hitsOf = (ctx: Db, c: Caller, id: string, n = 300) => ctx.db.query("guard_
 async function findGuard(ctx: Db, c: Caller, id: string): Promise<Guard | null> {
   const g = await ctx.db.query("guards").withIndex("by_guardId", (q) => q.eq("tenant", c.tenant).eq("guardId", id)).first();
   if (!g) return null;
-  const shut = await shutRepos(ctx as QueryCtx, c);
+  const shut = await shutRepos(ctx, c);
   return g.repos.some((r) => shut.has(r)) ? null : g;
 }
 const noGuard = (id: string) => fail(404, "not_found", `There is no safeguard ${id}.`);
+
+/** Corrections quote code, so a connected repository is shut unless GitHub recently said this person may read it. */
+async function shutRepos(ctx: Db, c: Caller): Promise<Set<string>> {
+  const [can, sources, denied] = await Promise.all([accessOf(ctx, c), ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect(), deniedRepos(ctx as QueryCtx, c)]);
+  for (const s of sources) if (!atLeast(can.get(s.repo), "read")) denied.add(s.repo);
+  return denied;
+}
 
 /** Changing what a repository enforces needs someone who maintains it. */
 async function mayDecide(ctx: Db, c: Caller, repos: string[]): Promise<string | null> {

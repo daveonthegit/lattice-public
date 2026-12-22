@@ -69,7 +69,7 @@ export const finish = internalMutation({
     const clash = conflictsAmong(own);
     for (const p of own.filter((x) => x.path)) {
       // A decision may name its successor by number only: find the page that is meant.
-      const by = p.supersededBy && !own.some((o) => o.pageId === p.supersededBy) ? own.find((o) => o.kind === "decision" && o !== p && o.path.includes(p.supersededBy!.split(":")[1]!.replace(/^adr[- ]?/i, "")))?.pageId : p.supersededBy;
+      const by = p.supersededBy && !own.some((o) => o.pageId === p.supersededBy) ? own.find((o) => o.kind === "decision" && o !== p && o.path.includes(p.supersededBy!.split(":")[1]!))?.pageId : p.supersededBy;
       const codePaths = p.codePaths.map((c) => ({ ...c, now: shas.get(c.path) ?? "gone" }));
       await ctx.db.patch(p._id, { codePaths, supersededBy: by, conflicts: clash.flatMap((x) => (x.a === p.pageId ? [{ pageId: x.b, why: x.why }] : [])), ...restate({ ...p, codePaths }, () => null) });
     }
@@ -244,7 +244,7 @@ export const syncRepo = internalAction({
     if (!creds) return stop("The GitHub App is not set up on this server.");
     try {
       const token = await getInstallationToken(creds, { owner: job.owner, repo: a.repo }, Date.now());
-      if (!token) return await stop("The GitHub App is not installed on this repository.", true);
+      if (!token) return await stop("The GitHub App could not open this repository. Check that it is installed there.");
       const get = client(token);
       const mine = await levelOf(get, job.owner, a.repo, job.connectedBy);
       if (!atLeast(mine, "read")) return await stop(`${job.connectedBy} cannot open this repository on GitHub.`, true);

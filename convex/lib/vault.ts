@@ -184,11 +184,11 @@ export function pageFrom(repo: string, path: string, raw: string, tree: Readonly
   const title = owners ? `Who looks after ${repo}` : /^readme$/i.test(parsed.title) ? repo : parsed.title;
   const meta = (key: string) => new RegExp(`^(?:[-*]\\s*)?(?:\\*\\*)?${key}(?:\\*\\*)?:(?:\\*\\*)?\\s*(.+)$`, "im").exec(body.slice(0, 2000))?.[1]?.trim();
   const statusLine = meta("status") ?? /^##\s+Status\s*\n+(.+)$/im.exec(body)?.[1] ?? "";
-  const by = /\(([^)]+\.md)\)|\b((?:adr[- ]?)?\d{3,4}[\w-]*(?:\.md)?)/i.exec(statusLine);
+  const link = /\(([^)]+\.md)\)/i.exec(statusLine)?.[1], number = /\b(?:adr[- ]?)?(\d{3,4}[\w-]*(?:\.md)?)/i.exec(statusLine)?.[1];
   let status: Status = "verified", why: string | undefined, replacedBy: string | undefined;
   if (/supersed|replaced|deprecated/i.test(statusLine)) {
     status = "superseded"; why = plain(statusLine);
-    if (by?.[1]) { const r = resolveLink(path, by[1]); if (r.type === "page") replacedBy = r.path; } else replacedBy = by?.[2];
+    if (link) { const r = resolveLink(path, link); if (r.type === "page") replacedBy = r.path; } else replacedBy = number;
   } else if (/proposed|draft|rfc/i.test(statusLine)) { status = "proposed"; why = plain(statusLine); }
   const roles = (meta("for") ?? "").toLowerCase().split(/[,\s]+/).filter((r) => r in ROLES);
   return {

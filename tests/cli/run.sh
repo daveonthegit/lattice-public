@@ -625,5 +625,43 @@ for c in 'project list' 'item list' 'item claim w7k2p' 'project participation' '
 done
 write_cfg "$URL"
 
+# --- the shared action list
+reset
+out="$("$LATTICE" item move w7k2p 1 --why "it blocks two others")"
+check "item move sends typed and named arguments" "$(jqlast '.path=="/api/act" and .body.op=="item.move" and .body.args=={id:"w7k2p",to:1,why:"it blocks two others"} and (.body.key|length>8)' && echo 0 || echo 1)" "$(last)"
+check "it prints the answer in words" "$([[ "$out" == "Did item.move."* ]] && echo 0 || echo 1)" "$out"
+check "everything else is fenced as data" "$([[ "$out" == *"[lattice data"*'"to": 1'*"[/lattice data]"* ]] && echo 0 || echo 1)" "$out"
+"$LATTICE" do item.start w7k2p --paths src/a.ts --paths 'src/b c.ts' >/dev/null
+check "a repeated flag makes a list" "$(jqlast '.body.args.paths==["src/a.ts","src/b c.ts"]' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" item join w7k2p --leave >/dev/null
+check "a yes/no flag needs no value" "$(jqlast '.body.args=={id:"w7k2p",leave:true}' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" next >/dev/null
+check "next asks for this repository" "$(jqlast '.body.op=="item.next" and .body.args.repo=="api-server"' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" stack list mine >/dev/null
+check "a read goes to the read route without a key" "$(jqlast '.path=="/api/read" and (.body|has("key")|not) and .body.args.filter=="mine"' && echo 0 || echo 1)" "$(last)"
+out="$("$LATTICE" item start taken 2>&1)"; rc=$?
+check "a refusal says why and what else is possible" "$([ $rc = 1 ] && [[ "$out" == *"sam has it."*"item.join taken"*"item.takeover taken"* ]] && echo 0 || echo 1)" "$out"
+n="$(nreq0)"
+out="$("$LATTICE" item move w7k2p soon 2>&1)"; rc=$?
+check "a wrong value is refused before anything is sent" "$([ $rc = 1 ] && [[ "$out" == *"--to needs a number"* ]] && [ "$(nreq0)" = "$n" ] && echo 0 || echo 1)" "$out"
+out="$("$LATTICE" item move w7k2p 1 --fast 2>&1)"; rc=$?
+check "an unknown flag is refused" "$([ $rc = 1 ] && [[ "$out" == *"has no --fast"* ]] && echo 0 || echo 1)" "$out"
+out="$("$LATTICE" do item.fly 2>&1)"; rc=$?
+check "an unknown action is refused" "$([ $rc = 1 ] && [[ "$out" == *"no action item.fly"* ]] && echo 0 || echo 1)" "$out"
+reset; touch "$MOCK/flaky"
+"$LATTICE" item move w7k2p 2 >/dev/null
+check "a retry repeats the same key" "$([ "$(reqs | jq -r 'select(.path=="/api/act")|.body.key' | wc -l | tr -d " ")" = 2 ] && [ "$(reqs | jq -r 'select(.path=="/api/act")|.body.key' | sort -u | wc -l | tr -d " ")" = 1 ] && echo 0 || echo 1)" "$(reqs)"
+check "ops marks what a person decides" "$([[ "$("$LATTICE" ops guard)" == *"(a person decides)"* ]] && echo 0 || echo 1)"
+reset; echo '{"ok":true,"news":[{"text":"app.ts is free.","itemId":"w1"}],"requests":[{"id":"r1","text":"Stop and push.","itemId":"w2"}]}' >"$MOCK/hear.json"
+out="$(echo '{}' | "$LATTICE" hook prompt)"
+check "the prompt hook delivers requests and news" "$([[ "$out" == *"r1 w2: Stop and push."*"app.ts is free."* ]] && echo 0 || echo 1)" "$out"
+rm -f "$MOCK/hear.json"
+"$LATTICE" ops >/dev/null # the list was read while the server could be reached
+cp "$W"/cache/ops-*.json "$W/cache/ops-$(printf '%s' "$DEAD" | cksum | cut -d' ' -f1).json"
+write_cfg "$DEAD"
+out="$("$LATTICE" item move w7k2p 1 2>&1)"; rc=$?
+check "offline: an action never blocks and gives a key to repeat it" "$([ $rc = 0 ] && [[ "$out" == *"offline"*"--key cli-"* ]] && echo 0 || echo 1)" "rc=$rc $out"
+write_cfg "$URL"
+
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]
