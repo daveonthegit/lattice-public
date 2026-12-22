@@ -59,7 +59,7 @@ export function NewAssignment({ defaults, onClose, repos }: { defaults: NewDefau
         <label className="check"><input type="checkbox" checked={v.mine} onChange={(e) => set({ mine: e.target.checked })} />I am responsible for it</label>
       </div></details>
       {err && !at ? <p className="errline" role="alert">{err}</p> : <p className="hint">{none ? "A project gives assignments a goal and an order. You can change it later. " : ""}It goes to the end of the list. {v.mine ? "Your agent takes it when it is free." : "Any agent can take it."}</p>}
-      <div className="btnrow mfoot"><button className="btn primary" aria-disabled={busy || !v.title.trim()}>Add it<Kbd k="⌘↵" /></button><button type="button" className="btn ghost" onClick={onClose}>Cancel<kbd>Esc</kbd></button></div>
+      <div className="btnrow mfoot"><button className="btn primary" aria-disabled={busy || !v.title.trim()}>{like.length ? "Add it anyway" : "Add it"}<Kbd k="⌘↵" /></button><button type="button" className="btn ghost" onClick={onClose}>Cancel<kbd>Esc</kbd></button></div>
     </form>
   );
 }
