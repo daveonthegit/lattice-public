@@ -346,10 +346,14 @@ try {
     await page.evaluate(() => scrollBy(0, 250)); await page.waitForTimeout(200); const was = await under(); assert.ok(await page.evaluate(() => scrollY > 300));
     await more.click(); await page.locator(".rbody pre").first().waitFor(); await page.waitForTimeout(200);
     assert.equal(await under(), was, "the same section");
-    await page.evaluate(() => [...document.querySelectorAll(".filters button")].find((b) => b.textContent.startsWith("Overview")).click());
-    await page.locator(".rbody pre").first().waitFor({ state: "detached" }); await page.waitForTimeout(200);
-    const h1 = await page.locator(".rhead h1").boundingBox(), first = await page.evaluate((id) => !!document.getElementById(id), was);
-    assert.ok(first || (h1.y >= 0 && h1.y < 400), "the start, when that version has no such section");
+    // What stands above a later section has another length in each version.
+    const to = (name) => page.evaluate((n) => [...document.querySelectorAll(".rtools .filters button")].find((x) => x.textContent.startsWith(n)).click(), name);
+    const last = await page.evaluate(() => { const h = [...document.querySelectorAll(".rbody h2, .rbody h3")].at(-2); h.scrollIntoView(); return h.id; }); await page.waitForTimeout(200);
+    const top = () => page.evaluate((id) => Math.round(document.getElementById(id).getBoundingClientRect().top), last), before = await top();
+    await to("Detailed"); await more.waitFor({ state: "attached" }); await page.waitForTimeout(200);
+    assert.ok(Math.abs(await top() - before) < 30, `the section stays: ${before} became ${await top()}`);
+    await to("Overview"); await page.waitForFunction(() => !document.querySelector(".rbody .deeper")); await page.waitForTimeout(200);
+    const y = await top(); assert.ok(y >= 0 && y < page.viewportSize().height, `the same section is still in view: ${y}`);
   });
   await check("More holds every page the tabs do not", "phone", "/", async ({ page }) => {
     await button(page, "More").click(); await page.getByRole("dialog").getByRole("link", { name: "Questions" }).click();
