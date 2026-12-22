@@ -119,14 +119,22 @@ export function fit(name: string, q: string): number {
   if (text.startsWith(want)) return 1;
   const words = want.split(/\s+/).filter(Boolean);
   if (words.every((w) => text.split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w)))) return 2;
-  return words.every((w) => text.includes(w)) ? 3 : 9;
+  if (words.every((w) => text.includes(w))) return 3;
+  // One wrong, missing or extra letter in a longer word still finds it.
+  return words.every((w) => text.split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w) || (w.length > 3 && [-1, 0, 1].some((d) => slip(w, x.slice(0, w.length + d)))))) ? 4 : 9;
+}
+function slip(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let n = 0;
+  while (n < a.length && a[n] === b[n]) n++;
+  return a.slice(n + 1) === b.slice(n + 1) || a.slice(n) === b.slice(n + 1) || a.slice(n + 1) === b.slice(n);
 }
 const best = <T,>(list: T[], name: (x: T) => string, q: string, most: number) =>
   list.map((x) => ({ x, at: fit(name(x), q) })).filter((r) => r.at < 9).sort((a, b) => a.at - b.at).slice(0, most);
 
 /** Grouped by kind. The group that holds the closest name comes first. */
 export function AllResults({ q, places }: { q: string; places: Place[] }) {
-  const { session } = useApp(), who = useWho(), now = Date.now();
+  const { session, openNew } = useApp(), who = useWho(), now = Date.now();
   const res = useQuery(api.web.search, { session, q }), stack = useRead<{ items: ItemView[] }>("stack.list"), pages = useRead<{ results: PageRef[] }>("know.search", { q }), rules = useRead<{ guards: Array<{ id: string; title: string; levelName: string }> }>("guard.list");
   if (res === undefined || !stack || !pages || !rules) return <Skeleton />;
   if (!res.ok) return <Denied />;
@@ -146,7 +154,9 @@ export function AllResults({ q, places }: { q: string; places: Place[] }) {
     { name: "Finished work", at: 6, rows: past.map((i) => <Result key={i.itemId} to={`/a/${i.itemId}`} icon="check-circle" title={i.title} from={stageName(i.state)} />) },
     { name: "Related work", at: 7, rows: about.slice(0, 5).map(work) },
   ].filter((g) => g.rows.length).sort((a, b) => a.at - b.at);
-  if (!groups.length) return <p className="note" style={{ margin: "12px 0" }} role="status">Nothing matches “{q}”.</p>;
+  if (!groups.length) return <div className="found none"><p className="note" role="status">Nothing matches “{q}”. You can carry the words on:</p><div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>
+    <Result to={`/asks?new=1&text=${encodeURIComponent(q)}`} icon="chat-round-line" title="Ask a teammate" from="They get your words as a question" />
+    <button className="kitem shuts" onClick={() => openNew?.({ title: q })}><Icon name="plus" /><div><div className="t">Add it as an assignment</div><div className="from">You can change it before it is added</div></div></button></div></div>;
   return <div className="found">{groups.map((g) => <section key={g.name} aria-label={g.name}><h3>{g.name}</h3><div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>{g.rows}</div></section>)}</div>;
 }
 const Result = ({ to, icon, title, from }: { to: string; icon: string; title: string; from: string }) => <Link className="kitem" to={to}><Icon name={icon} /><div><div className="t">{title}</div><div className="from">{from}</div></div></Link>;

@@ -799,6 +799,7 @@ cmd_item() {
     claim) item_claim "$@";;
     release) item_release "$@";;
     handoff) item_handoff "$@";;
+    -h|--help|help) cmd_ops item;;
     ""|-*) die "item: usage: lattice item list|add|update|claim|release|handoff ... or any of: lattice ops item.";;
     *) cmd_do "item.$sub" "$@";;
   esac

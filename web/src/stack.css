@@ -505,7 +505,7 @@ main.wide:not(.reader), main.wide.even { max-width: 1212px; }
 .backto { padding-inline: 8px 10px !important; margin-left: -8px; min-width: 0; flex: 0 1 auto; } .backto span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side a.it .n { white-space: nowrap; padding-left: 6px; }
 /* What is said about a row stands near the row's name. */
-@media (min-width: 981px) { main.guards.even > .vsec, .even .glist, .sources, .logl { max-width: 860px; } main.wide:not(.vault, .even) > .vsec, .projects { max-width: 980px; } }
+@media (min-width: 981px) { main.wide.wide.even { max-width: 1012px; } .even .glist, .sources, .logl { max-width: none; } }
 .btn.short { background: #232329; border-color: var(--line-2); color: #a9a9b3; }
 .stillon { border-top: 1px solid var(--line-2); margin-top: 14px; padding-top: 12px; display: grid; gap: 10px; } .stillon p { display: flex; gap: 8px; } .stillon p > .ic { flex: none; margin-top: 3px; color: var(--fg-3); } .stillon b { font-weight: 600; } .stillon .btnrow { margin: 0; }
 @media (max-width: 760px) {
@@ -528,3 +528,10 @@ main.wide:not(.reader), main.wide.even { max-width: 1212px; }
 }
 @media (max-width: 400px) { .areas-l li > span:first-child { display: grid; justify-items: start; } }
 @media (max-width: 360px) { .pair .startline .quiet { display: inline; margin-left: 4px; } .pair .startline { grid-template-columns: 18px minmax(0, 1fr); gap: 6px; } .pair .startline .ring { width: 18px; height: 18px; } }
+/* What waits for something is brighter than where and when. */
+.stack-list .rnote:not(.warn) { color: #c3c3cb; } .stack-list .where .youtag { margin: 0; }
+.stillon { border: 0; border-left: 2px solid #b98a2e; margin: 2px 0 14px; padding: 2px 0 2px 12px; } .stillon p > .ic { color: var(--warn, #e0b25a); }
+.stone.unproved .pin { background: none; color: var(--good); box-shadow: inset 0 0 0 1.5px currentColor; } .stone.unproved .stitle { color: var(--fg); }
+.mfoot { display: grid; gap: 10px; background: inherit; box-shadow: 0 -14px 18px -8px rgba(0,0,0,.45); position: relative; } .mfoot .btnrow { margin: 0; } .nearby { display: grid; justify-items: start; gap: 2px; } .nearby .lnkbtn { padding: 3px 0; text-align: left; display: inline-flex; align-items: center; } .mfoot .hint, .nearby p { margin: 0 !important; }
+.found.none { display: grid; gap: 8px; } .found.none .note { margin: 12px 0 0; }
+@media (max-width: 760px) { .toast > span { -webkit-line-clamp: 3 !important; } main.reader .subnav { display: none; } main.reader .rtools { margin: 12px 0; } main.reader .resume { margin-top: 0; } }

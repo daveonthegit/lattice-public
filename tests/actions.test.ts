@@ -407,6 +407,7 @@ describe("ownership never blocks progress", () => {
     expect((await jordanAgent.act("item.next", {}, { now: now + 25 * HOUR })).id).toBeNull();
     const got = await jordanAgent.act("item.next", {}, { now: now + 48 * HOUR });
     expect(got).toMatchObject({ id, item: { owner: "jordan-demo" } });
+    expect(got.say).toMatch(/^alex-demo had this, with no report for \d+ hours\. /); // whose it was comes first
   });
 
   it("hands over by offer: work carries on until it is accepted, and only by the person asked", async () => {

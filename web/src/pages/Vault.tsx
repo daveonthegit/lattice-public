@@ -76,7 +76,7 @@ function Results({ q, go }: { q: string; go: number }) {
     <div className="results">
       {answer?.q === q ? <Answer found={answer.found} files={answer.files} q={q} /> : QUESTION.test(q) ? <button className="askline" aria-disabled={busy} onClick={() => void ask()}><Icon name="chat-round-line" /><span><b>{busy ? "Looking in the pages…" : "Answer this from the pages"}</b><span className="quiet">Quoted, with the page it comes from</span></span><Icon name="alt-arrow-right" size="sm" /></button> : null}
       {!r ? <Waiting rows={4} label="Searching" /> : list.length ? <>
-        <div className="reshead"><h2>{count(list.length, "page")}</h2>{kinds.length > 1 ? <div className="chips"><button aria-pressed={!kind} onClick={() => setKind("")}>All</button>{kinds.map((k) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{kindName(k)}</button>)}</div> : null}</div>
+        <div className="reshead"><h2>{answer?.q === q && !answer.found.length && !answer.files?.length ? "Not close matches, but they share a word" : count(list.length, "page")}</h2>{kinds.length > 1 ? <div className="chips"><button aria-pressed={!kind} onClick={() => setKind("")}>All</button>{kinds.map((k) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{kindName(k)}</button>)}</div> : null}</div>
         {list.filter((p) => !kind || p.kind === kind).map((p) => <div key={p.id} className="hit"><PageRow p={p} /><p className="snip">{p.snippet.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*#|]/g, "")}</p></div>)}</> : <NoAnswer q={q} />}
     </div>
   );

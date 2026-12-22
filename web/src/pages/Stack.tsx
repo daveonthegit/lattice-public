@@ -146,11 +146,11 @@ function Row({ i, now, open, moved, viewer, place, total, onGrab, onMove }: { i:
       <Link id={`i-${i.id}`} className="sbody" to={{ pathname: `/a/${i.id}`, search }} aria-current={open || undefined}>
         <span className="c1">
           <span className="what">{i.title}</span>
-          <span className="where"><Stage state={i.state} />{i.repo ? <span className="mono">{i.repo}</span> : null}{meta.length ? <span className="areas">{meta.join(", ")}</span> : null}</span>
+          <span className="where">{you && i.next.kind !== "ask" ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}<Stage state={i.state} />{i.repo ? <span className="mono">{i.repo}</span> : null}{meta.length ? <span className="areas">{meta.join(", ")}</span> : null}</span>
           <Notes i={i} />
         </span>
         <span className="c2">
-          <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} />{you && i.next.kind !== "ask" ? <span className="youtag">{i.owner === viewer ? "Needs you" : "You"}</span> : null}</span>
+          <span className={`next k-${i.next.kind}`}><NextLine i={i} viewer={viewer} /></span>
           <span className="did">{i.progress ? <><span className="quiet">Works</span><span className="cut" title={i.progress.text}>{i.progress.text}</span></> : <span className="quiet added">Added by {who(i.createdBy, "you")} · {age(i.createdAt, now)}</span>}</span>
         </span>
         <span className="c3">

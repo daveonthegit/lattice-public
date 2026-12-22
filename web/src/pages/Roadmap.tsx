@@ -21,9 +21,9 @@ interface Road {
 const unproved = (t: Tally) => { const n = t.done - t.proved; return n < t.done ? `${n} of those ${n === 1 ? "awaits" : "await"} proof` : n === 1 ? "awaiting proof" : `${n === 2 ? "both" : "all"} awaiting proof`; };
 
 /** Finished work as a bar. */
-export function Progress({ t, label = true }: { t: Tally; label?: boolean }) {
+export function Progress({ t, label = true, claimed }: { t: Tally; label?: boolean; claimed?: boolean }) {
   const p = (n: number) => `${t.total ? (100 * n) / t.total : 0}%`;
-  return <span className="prog"><span className="pbar" aria-hidden="true"><i style={{ width: p(t.proved) }} /><i className="said" style={{ width: p(t.done - t.proved) }} /></span>{label ? <span className="ptext">{t.total ? `${t.done} of ${t.total} done` : "Nothing planned yet"}</span> : <span className="sr-only">{t.done} of {t.total} done</span>}</span>;
+  return <span className="prog"><span className="pbar" aria-hidden="true"><i style={{ width: p(t.proved) }} /><i className="said" style={{ width: p(t.done - t.proved) }} /></span>{label ? <span className="ptext">{claimed ? `${t.done} reported, ${t.proved} proved` : t.total ? `${t.done} of ${t.total} done` : "Nothing planned yet"}</span> : <span className="sr-only">{t.done} of {t.total} done</span>}</span>;
 }
 
 export function ProjectsRoad() {
@@ -93,9 +93,9 @@ function StoneRow({ m, project, open: first, all, n }: { m: Stone; project: stri
   const edit: Field[] = [{ name: "title", label: "What is true when it is reached", value: m.title, max: 120 }, { name: "summary", label: "More detail", kind: "text", optional: true, value: m.summary, max: 1000 }, { name: "target", label: "Target date", kind: "date", optional: true, value: m.target }];
   return (
     <li className={`stone s-${m.stage.replace(" ", "-")}${claimed ? " unproved" : ""}`}>
-      <span className="pin" aria-hidden="true">{m.stage === "reached" ? <Icon name="check" size="sm" /> : n}</span>
+      <span className="pin" aria-hidden="true">{claimed ? <Icon name="hourglass" size="sm" /> : m.stage === "reached" ? <Icon name="check" size="sm" /> : n}</span>
       <button className="shead" aria-expanded={open} aria-controls={id} onClick={() => setOpen((o) => !o)}>
-        <span className="stitle">{m.title}</span><span className="smeta"><span className={m.late ? "warnish" : ""}>{m.late ? "Late" : claimed ? "Reported reached, awaiting proof" : STAGE_WORD[m.stage] ?? m.stage}</span>{m.target && m.stage !== "reached" ? <span>by {day(m.target)}</span> : null}{m.pressing ? <span className="warnish">{m.pressing}</span> : null}<Progress t={m.progress} /></span><Icon name="alt-arrow-down" size="sm" />
+        <span className="stitle">{m.title}</span><span className="smeta"><span className={m.late ? "warnish" : ""}>{m.late ? "Late" : claimed ? "Reported reached, awaiting proof" : STAGE_WORD[m.stage] ?? m.stage}</span>{m.target && m.stage !== "reached" ? <span>by {day(m.target)}</span> : null}{m.pressing ? <span className="warnish">{m.pressing}</span> : null}<Progress t={m.progress} claimed={claimed} /></span><Icon name="alt-arrow-down" size="sm" />
       </button>
       {open ? <div className="sin" id={id}>
         {m.summary ? <p className="quiet">{m.summary}</p> : null}

@@ -141,9 +141,10 @@ function PickUp({ d }: { d: Shown }) {
 /** What to say to an agent, so nobody has to know a command. */
 function StartAgent({ i, leave, late }: { i: ItemView; leave: string[]; late?: string }) {
   const { toast, viewer } = useApp(), whose = useWhose(), text = `Work on Lattice assignment ${i.id}`, old = i.earlier ? `${whose(i.earlier.actor)} ${i.earlier.actor.split("/")[1]}` : "";
-  return <div className="note-card"><p className="nt"><Icon name="code-square" />Start your agent</p><p>Tell it this. It gets what works, what is next, the files to stay out of and the pages to read.</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div>
+  return <div className="note-card"><p className="nt"><Icon name="code-square" />Start your agent</p>
     {i.earlier ? <div className="stillon"><p><Icon name="history" size="sm" /><span><b>{old} may still be working on this.</b> It was asked to stop and has not confirmed. {leave.length ? <>Until {old} stops, leave <span className="mono">{leave.join(", ")}</span> to it: its last change may not be pushed yet.</> : "It has not changed a file yet, so you can start now."}</span></p>
-      <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{late ? <Do op="request.withdraw" args={{ request: late, again: true }}>Ask again</Do> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? null : <Do op="item.return" args={{ id: i.id }}>Give it back</Do>}</div></div> : null}</div>;
+      <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{late ? <Do op="request.withdraw" args={{ request: late, again: true }}>Ask again</Do> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? null : <Do op="item.return" args={{ id: i.id }}>Give it back</Do>}</div></div> : null}
+    <p>Tell it this. It gets what works, what is next, the files to stay out of and the pages to read.</p><div className="copyline"><code>{text}</code><button className="btn primary" onClick={() => void copyText(text).then((ok) => toast(ok ? "Copied. Paste it to your agent." : "Could not copy it."))}><Icon name="copy" size="sm" />Copy</button></div></div>;
 }
 
 const WAYS: Array<[string, string, string]> = [

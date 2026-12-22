@@ -3,7 +3,7 @@ import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import {
   activeProjects, agentOf, ask, automationOn, base, cleanPaths, closeRequests, closeTo, endIntents, filesChanged, filesOf, finish,
-  freeFiles, getItem, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, titleFor, unmetDeps, whoHas,
+  freeFiles, getItem, lastHeard, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, titleFor, unmetDeps, whoHas,
   type Ident,
 } from "../coord";
 import { DAY_MS, EXPIRE_AFTER_TOUCH_MS, QUIET_AFTER_MS } from "../constants";
@@ -287,7 +287,9 @@ export const WORK: Op[] = [
       if (!next) return { ok: true, id: null, passed: over, say: over.length ? "Nothing can start right now. What is left is waiting for something." : "There is nothing left to take." };
       const got = resume ? await takeover(ctx, c, next, { why: "no report for a day", branch: a.branch }) : await begin(ctx, c, next, { branch: a.branch });
       if (!got.ok) return got;
-      return { ...got, passed: over, ...(await packFor(ctx, c, (await getItem(ctx, c.tenant, next.itemId))!)) };
+      // Someone else's work is never taken without saying whose it was.
+      const was = resume ? `${next.ownerLogin} had this, with no report for ${Math.round((c.now - lastHeard(next)) / 3_600_000)} hours. ` : "";
+      return { ...got, ...(was ? { say: was + got.say } : {}), passed: over, ...(await packFor(ctx, c, (await getItem(ctx, c.tenant, next.itemId))!)) };
     },
   }),
   write({

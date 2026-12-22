@@ -60,7 +60,7 @@ export function Shell({
   // Long enough to read, and longer when there is something to press.
   const toast = useCallback((text: string, act?: { label: string; run: () => void }) => {
     setToast({ text, at: Date.now(), act });
-    hideToast(act ? 8000 : Math.max(5000, text.length * 70));
+    hideToast(act ? 20_000 : Math.max(5000, text.length * 70));
   }, [hideToast]);
   // On a phone the message lies over the page; writing needs that room.
   useEffect(() => {
@@ -173,7 +173,7 @@ export function Shell({
               <Icon name="plus" size="sm" /><span>New<span className="d-only"> assignment</span></span><kbd>P</kbd>
             </button>
           </header>
-          <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(3000)} onFocus={() => window.clearTimeout(toastTimer.current)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}<button className="tx" aria-label="Hide this message" onClick={() => setToast(null)}><Icon name="close" size="sm" /></button></div> : null}</div>
+          <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(8000)} onFocus={() => window.clearTimeout(toastTimer.current)} onBlur={() => hideToast(8000)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}<button className="tx" aria-label="Hide this message" onClick={() => setToast(null)}><Icon name="close" size="sm" /></button></div> : null}</div>
           {children}
         </div>
       </div>
@@ -314,7 +314,7 @@ function Palette({
         <input name="workspace-search" data-initial placeholder="Search work, guides, safeguards and people" value={q} aria-label="Search or jump to"
           onChange={e => setQ(e.target.value)} />
         <div className="palette-scroll" key={term} onClick={e => {
-          if ((e.target as Element).closest("a[href]")) onClose();
+          if ((e.target as Element).closest("a[href], .shuts")) onClose();
         }}>
           {searching && (term === query
             ? <Guard label="search results"><AllResults q={query} places={places} /></Guard>

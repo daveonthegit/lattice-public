@@ -62,11 +62,11 @@ interface Person { at: number; login: string; name: string; you: boolean; agents
 export function PersonPage() {
   const { login = "" } = useParams(), r = useSteady(useRead<Person>("people.show", { login })), who = useWho();
   useTitle(r?.ok ? who(r.login, false) : "Person");
-  if (!r) return <main className="wide"><Waiting /></main>;
+  if (!r) return <main className="wide even"><Waiting /></main>;
   if (!r.ok) return <Missing r={r} what="person" />;
   const name = who(r.login, false);
   return (
-    <main className="wide">
+    <main className="wide even">
       <div className="phead row-h"><div className="pface"><Face login={r.login} size="lg" /><div><h1>{name}{r.you ? <span className="quiet"> (you)</span> : null}</h1>
         <p>{r.agents.length ? r.agents.map((a) => `${a.agent}, last seen ${ago(a.seenAt, r.at)}`).join(" · ") : "No agent has reported yet"}</p></div></div>
         {r.you ? null : <Link className="btn" to={`/asks?new=1&to=${r.login}`}><Icon name="chat-round-line" size="sm" />Ask {name}</Link>}</div>
@@ -82,10 +82,10 @@ interface Repo { at: number; repo: string; items: ItemView[]; done: ItemView[]; 
 export function RepoPage() {
   const { repo = "" } = useParams(), { org } = useApp(), r = useSteady(useRead<Repo>("repo.show", { repo }));
   useTitle(repo);
-  if (!r) return <main className="wide"><Waiting /></main>;
+  if (!r) return <main className="wide even"><Waiting /></main>;
   if (!r.ok) return <Missing r={r} what="repository" />;
   return (
-    <main className="wide">
+    <main className="wide even">
       <div className="phead row-h"><div><h1 className="mono">{r.repo}</h1><p className="links">{r.projects.map((p) => <Link key={p.id} className="lnk" to={`/projects/${p.id}`}>{p.name}</Link>)}{r.pages ? <Link className="lnk" to="/knowledge/map">{count(r.pages, "page")}</Link> : null}<Link className="lnk" to={`/safeguards/repos/${r.repo}`}>Safeguards</Link></p></div>
         <div className="btnrow">{r.main ? <Link className="btn" to={pageUrl(r.main)}><Icon name="notebook" size="sm" />How it works</Link> : null}<a className="btn ghost" href={`https://github.com/${org}/${r.repo}`} target="_blank" rel="noreferrer">GitHub<Icon name="square-share-line" size="sm" /></a></div></div>
       <section className="vsec"><h2>Open work{" "}<span className="n">{r.items.length}</span></h2>{r.items.length ? <WorkRows items={r.items} now={r.at} /> : <p className="calm">Nothing is planned here.</p>}</section>

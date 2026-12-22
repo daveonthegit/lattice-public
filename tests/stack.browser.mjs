@@ -181,9 +181,9 @@ try {
       const item = async () => (await read("item.show", { id: seed.ids.flash })).item;
       await until(async () => (await item()).owner === "alex-demo", "the new owner");
       await until(async () => page.evaluate(() => document.activeElement?.classList.contains("dtitle")), "the focus on the title");
-      const warn = await page.getByText("may still be working on this").boundingBox(), begin = await page.locator(".detail").getByText("Start your agent").boundingBox();
-      assert.ok(begin.y < warn.y, "the next step comes first");
-      if (size === "desktop") assert.ok(warn.y < page.viewportSize().height, "and the warning is in view with it");
+      const warn = await page.getByText("may still be working on this").boundingBox(), copy = await page.locator(".detail .copyline").boundingBox();
+      assert.ok(warn.y < copy.y, "the file to leave alone is said before the words to copy");
+      assert.ok(warn.y + warn.height < (size === "desktop" ? page.viewportSize().height : (await page.locator(".toast").boundingBox()).y), "and it is in view, not under the message");
       await page.locator(".toast").getByRole("button", { name: "Undo" }).click();
       await until(async () => (await item()).owner === "sam-demo", "the earlier owner"); assert.equal((await item()).branch, "work/flash"); assert.equal((await item()).agent, "gemini");
     });
@@ -333,6 +333,18 @@ try {
       await button(page, /^Overview/).click(); await page.locator("article code", { hasText: "src/store/articles.ts" }).first().waitFor();
       await page.goto(base + "/safeguards"); const card = page.locator(".ycard.link", { hasText: "Pages never talk to the network" }); await card.getByText("Proposed").waitFor(); await card.getByText("See the evidence and decide").waitFor();
       await page.goto(base + "/"); await page.locator(".grip").nth(3).click(); await button(page, "Move up to #3").waitFor(); await button(page, "Move down to #5").waitFor();
+    });
+    await check("a search with a slip still finds, and one with no result goes on with the words", size, "/", async ({ page }) => {
+      const search = async (q) => { await page.keyboard.press("/"); await page.getByRole("dialog").getByLabel("Search or jump to").fill(q); };
+      await page.locator(".srow").first().waitFor(); await search("ofline"); await page.getByRole("dialog").getByRole("link", { name: /Offline reader/ }).waitFor(); await page.keyboard.press("Escape");
+      await search("zebra crossing"); await page.getByRole("dialog").getByRole("link", { name: /Ask a teammate/ }).waitFor(); await page.getByRole("dialog").getByRole("button", { name: /Add it as an assignment/ }).click();
+      await until(async () => (await page.locator("#n-title").inputValue()) === "zebra crossing", "the words in the form");
+      // Silence would read as "nothing like it".
+      await page.locator("#n-title").fill("Keep reading position across devices"); await page.getByText("Only words are compared").waitFor();
+      const foot = await page.locator(".mfoot").boundingBox(); assert.ok((await page.locator(".mfoot").getByText("It goes to the end of the list").boundingBox()).y > foot.y, "what happens next stands with the button");
+    });
+    await check("a milestone nobody proved does not look finished", size, "/projects/offline-reader", async ({ page }) => {
+      await page.locator(".stone.unproved").first().getByText("2 reported, 0 proved").waitFor();
     });
     await check("letting a safeguard block shows first what that does", size, "/safeguards", async ({ page, read }) => {
       const level = async () => (await read("guard.list")).guards.find((g) => g.title === "Pages never talk to the network").level;
