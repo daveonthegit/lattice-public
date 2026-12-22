@@ -103,7 +103,7 @@ function Row({ i, now, open, viewer, place, total, onGrab, onMove }: { i: ItemVi
   const who = useWho(), { search } = window.location;
   const [menu, setMenu] = useState(false), grip = useRef<HTMLButtonElement>(null), pressed = useRef(0);
   const you = (i.next.who === viewer && ["ask", "settle", "silent", "connect"].includes(i.next.kind)) || i.offer?.to === viewer;
-  const meta = [...i.areas.slice(0, 2)];
+  const meta = i.areas.slice(0, 1);
   return (
     <li className={`srow${open ? " open" : ""}${you ? " you" : ""}`} data-id={i.id}>
       <button ref={grip} className="grip" aria-expanded={menu} aria-label={`${i.title}, ${place} of ${total}. Press up or down to change the order.`} title="Drag to move, or press for choices"
