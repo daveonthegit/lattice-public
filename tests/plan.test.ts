@@ -285,6 +285,52 @@ describe("knowledge of one project", () => {
   });
 });
 
+describe("what the page of a project says about its work", () => {
+  it("shows for each asked part whether evidence proves it, the same in the plan as in the work itself", async () => {
+    const { alex, alexAgent, ids } = await two();
+    await alex.act("item.edit", { id: ids.R1, brief: "- Settings: the size stays\n- Reader: a page opens\n- Home: the list is there" });
+    await alexAgent.act("item.start", { id: ids.R1 });
+    expect(await alexAgent.act("item.report", { id: ids.R1, text: "The size stays", evidence: [{ part: 1, where: "Settings", shows: "Still 120%" }, { part: 2, where: "Home", shows: "The list opens" }] })).toMatchObject({ ok: true });
+    const open = await alex.read("project.open", { project: "reader" }), row = open.plan.find((v: any) => v.id === ids.R1);
+    expect(row.proofs).toEqual(["shown", "wrong_place", "missing"]);
+    expect((await alex.read("item.show", { id: ids.R1 })).parts.map((p: any) => p.state)).toEqual(row.proofs);
+    // Asked for as one thing: there are no parts to count, so none are claimed.
+    expect(open.plan.find((v: any) => v.id === ids.R2)).not.toHaveProperty("proofs");
+  });
+
+  it("calls ready only what somebody could start now", async () => {
+    const { alex, jordanAgent, ids } = await two();
+    await alex.act("item.wait", { id: ids.R2, on: ids.R1 });
+    await jordanAgent.act("ask.send", { to: "alex-demo", text: "Which size is right?", item: ids.R3 });
+    const r = await alex.read("project.plan", { project: "reader", filter: "ready" });
+    expect(r.items.map((v: any) => v.title)).toEqual(["R1"]);
+    expect(r.counts).toMatchObject({ all: 3, ready: 1, free: 3 });
+    expect((await alex.read("project.open", { project: "reader" })).counts).toEqual(r.counts);
+  });
+
+  it("says who last wrote the goal, person or agent, and nothing when nobody is known", async () => {
+    const { t, alex, alexAgent } = await two();
+    expect(await alexAgent.act("project.goal", { project: "reader", goal: "Reading works on a train" })).toMatchObject({ ok: true });
+    const { project, at } = await alex.read("project.open", { project: "reader" });
+    expect(project).toMatchObject({ goal: "Reading works on a train", goalBy: "alex-demo/claude" });
+    expect(project.goalAt).toBeLessThanOrEqual(at);
+    await t.run(async (ctx) => { for (const p of await ctx.db.query("projects").collect()) await ctx.db.patch(p._id, { vision: undefined }); });
+    expect((await alex.read("project.open", { project: "reader" })).project).not.toHaveProperty("goalBy");
+  });
+
+  it("names at most four pages to read first, in the order of the whole list, and none that is closed or replaced", async () => {
+    const { t, alex, jordan } = await two();
+    await connect(t, "reader-app", "reader-app"); await access(t, "reader-app", "alex-demo", "write");
+    await page(t, "reader-app", "old.md", { status: "superseded", supersededBy: "reader-app:a.md" });
+    for (const [n, x] of ["a", "b", "c", "d", "e"].entries()) await page(t, "reader-app", `${x}.md`, { changedAt: 1000 - n, ...(x === "e" ? { kind: "decision", status: "decided" } : {}) });
+    const top = (await alex.read("project.open", { project: "reader" })).knowledge.top, all = (await alex.read("project.knowledge", { project: "reader" })).pages;
+    expect(top.map((p: any) => p.id)).toEqual(["e", "a", "b", "c"].map((x) => `reader-app:${x}.md`));
+    expect(top.map((p: any) => p.id)).toEqual(all.slice(0, 4).map((p: any) => p.id));
+    expect(top[0]).toEqual({ id: all[0].id, title: all[0].title, standing: all[0].standing, says: all[0].says });
+    expect((await jordan.read("project.open", { project: "reader" })).knowledge).toEqual({ total: 0, check: 0, top: [] });
+  });
+});
+
 describe("a large project", () => {
   it("is whole, in order and quick, and the open page stays small", async () => {
     const t = createTestBackend(); await plantLarge(t);

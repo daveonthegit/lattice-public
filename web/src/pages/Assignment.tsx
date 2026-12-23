@@ -1,6 +1,6 @@
 // One assignment, beside the list on a wide screen and on its own on a phone.
 // The top answers three questions: who has it, what works now, what is next.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Agent, ago, count, Do, Empty, Face, file, Fold, Form, ItemLink, PageRow, Stage, Waiting, type Field, type ItemView, type PageRef } from "../bits";
 import { told, useApp, useNamed, useNum, useWho, useWhose } from "../ctx";
@@ -10,6 +10,7 @@ import { foldRuns, isOpen, toggled } from "../groups";
 import { More, useParts } from "../lists";
 import { inline } from "../Markdown";
 import { useRead, useSteady, useTitle } from "../ops";
+import { Proof, Seat, type ShownPart } from "../Proof";
 import { Icon } from "../ui";
 import { Ask, Decide, type Inbox } from "./ForYou";
 import { NextLine } from "./Stack";
@@ -19,7 +20,7 @@ interface Shown {
   at: number; item: ItemView; history: Told[]; historyNext?: string; listed: number;
   files: Array<{ path: string; state: "planned" | "holding" | "waiting"; waitsFor?: string; editedAt?: number; unplanned: boolean }>;
   requests: Array<{ id: string; kind: string; to: string; from: string; text: string; state: string; late: boolean; at: number; answer?: string; mine: boolean; itemId: string }>;
-  prs: Array<{ ref: string; url: string; state: string }>; unresolved?: string[];
+  prs: Array<{ ref: string; url: string; state: string }>; unresolved?: string[]; /** Each thing the request asks for, and what shows it. */ parts?: ShownPart[];
   reading: Array<PageRef & { because: string }>; readingMinutes: number; guards: Array<{ id: string; title: string; remedy: string; level: string }>;
 }
 type Told = { id: string; at: number; by: string; op: string; state?: string; text: string; said?: boolean };
@@ -50,53 +51,89 @@ export function Assignment({ id, onClose, inPlan }: { id: string; onClose: () =>
         <button className="btn ghost icon closebtn" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
       </header>
       <Title ref={head} className="dtitle" tabIndex={-1}>{i.title}</Title>
-      {i.brief ? <div className="brief">{i.brief.split(/\n{2,}/).map((p, n) => <p key={n}>{inline(p, "")}</p>)}</div> : null}
-      <Body d={data} />
+      {inPlan ? <Holder i={i} now={data.at} /> : null}
+      {i.brief && !(inPlan && data.parts) ? <Brief text={i.brief} /> : null}
+      <Body d={data} inPlan={inPlan} />
     </article>
   );
 }
 
+const Brief = ({ text }: { text: string }) => <div className="brief">{text.split(/\n{2,}/).map((p, n) => <p key={n}>{inline(p, "")}</p>)}</div>;
+
+/** Who has it and what was last heard, in one sentence. A report is the only sign of life there is, so nothing here says that an agent runs. */
+function Holder({ i, now }: { i: ItemView; now: number }) {
+  const { viewer } = useApp(), who = useWho(), whose = useWhose(), box = useRef<HTMLDivElement>(null);
+  // The ring in the row grows into this one, so the eye stays on the same thing.
+  useLayoutEffect(() => {
+    const big = box.current?.querySelector<HTMLElement>(".seat"), row = document.querySelector<HTMLElement>(`#i-${CSS.escape(i.id)} .seat`);
+    if (!big || !row?.offsetParent || matchMedia("(prefers-reduced-motion: reduce)").matches || document.querySelector(".planbody:focus-visible")) return;
+    const a = row.getBoundingClientRect(), b = big.getBoundingClientRect();
+    const go = big.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px) scale(${a.width / b.width})` }, { transform: "none" }], { duration: 380, easing: "cubic-bezier(.2,.8,.2,1)" });
+    return () => go.cancel();
+  }, [i.id]);
+  const closed = i.state === "done" || i.state === "dropped", mine = i.owner === viewer, heard = i.heardAt ? ago(i.heardAt, now) : "", helpers = i.helpers.length ? ` ${i.helpers.map((h) => who(h.actor, "you")).join(" and ")} ${i.helpers.length === 1 && i.helpers[0]!.actor.split("/")[0] !== viewer ? "helps" : "help"}.` : "";
+  const [name, says] = closed ? [i.state === "done" ? `Done${i.owner ? `, by ${who(i.owner, "you")}` : ""}` : "Dropped", i.doneAt ? `${ago(i.doneAt, now)}.`.replace(/^./, (c) => c.toUpperCase()) : ""]
+    : !i.owner ? ["Nobody has this", i.next.kind === "free" ? "Any agent can take it, or you can." : ""]
+    : !i.agent ? [`${who(i.owner)} ${mine ? "have" : "has"} this`, "No agent has started on it."]
+    : [`${whose(i.owner)} ${i.agent} has this`, i.presence === "silent" ? `No report for ${heard.replace(" ago", "")}. Work may still be going on.${mine ? "" : " Whoever takes it over gets everything reported so far."}` : heard ? `Last report ${heard}. Whether it runs right now is not known.` : "It has not reported yet."];
+  return <div className="holder" ref={box}><Seat login={i.owner} parts={i.proofs} big /><div><p className="hname">{name}</p>{says || helpers ? <p>{says}{helpers}</p> : null}</div></div>;
+}
+
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{name}</dt><dd>{children}</dd></div>;
 
-function Body({ d }: { d: Shown }) {
+function Body({ d, inPlan }: { d: Shown; inPlan?: boolean }) {
   const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, inbox = useRead<Inbox>("inbox.list");
   const [mode, setMode] = useState<Mode>(null);
   const closed = i.state === "done" || i.state === "dropped";
+  const facts = (
+    <dl className="facts">
+      {inPlan ? null : <Fact name="Responsible">{i.owner ? <><Face login={i.owner} /><b>{who(i.owner)}</b></> : <><Face /><span>Nobody yet</span></>}{i.helpers.length ? <span className="quiet">with {i.helpers.map((h) => who(h.actor, "you")).join(", ")}</span> : null}</Fact>}
+      {!inPlan && i.owner && !closed && !(i.owner === viewer && i.presence === "none") ? <Fact name="Agent"><Agent i={i} now={now} long /></Fact> : null}
+      <Fact name="Stage"><Stage state={i.state} />{i.owner === viewer && !closed && i.presence === "none" ? <span className="quiet">no agent yet</span> : null}</Fact>
+      {i.repo ? <Fact name="Where"><span className="mono">{i.repo}</span>{i.areas.map((a) => <span key={a} className="area">{a}</span>)}</Fact> : null}
+      {i.branch || d.prs.length ? <Fact name={d.prs.length ? "Pull request" : "Branch"}>{d.prs.length ? d.prs.map((p) => <a key={p.url} className="lnk" href={p.url} target="_blank" rel="noreferrer">{p.ref}</a>) : <span className="mono">{i.branch}</span>}</Fact> : null}
+    </dl>
+  );
+  // Whoever just got the work reads on from its top: what exists, and what to do next.
+  const acts = mode ? <ModeForm mode={mode} d={d} done={() => {
+    if (mode === "takeover") requestAnimationFrame(() => {
+      const side = document.querySelector<HTMLElement>(".panelside");
+      if (side && side.scrollHeight > side.clientHeight) side.scrollTop = 0; else document.querySelector(".detail .dtop")?.scrollIntoView({ block: "start" });
+      document.querySelector<HTMLElement>(".detail .dtitle")?.focus({ preventScroll: true });
+    });
+    setMode(null);
+  }} /> : <Actions i={i} setMode={setMode} closed={closed} lead={inPlan} />;
   return (
     <>
-      <dl className="facts">
-        <Fact name="Responsible">{i.owner ? <><Face login={i.owner} /><b>{who(i.owner)}</b></> : <><Face /><span>Nobody yet</span></>}{i.helpers.length ? <span className="quiet">with {i.helpers.map((h) => who(h.actor, "you")).join(", ")}</span> : null}</Fact>
-        {i.owner && !closed && !(i.owner === viewer && i.presence === "none") ? <Fact name="Agent"><Agent i={i} now={now} long /></Fact> : null}
-        <Fact name="Stage"><Stage state={i.state} />{i.owner === viewer && !closed && i.presence === "none" ? <span className="quiet">no agent yet</span> : null}</Fact>
-        {i.repo ? <Fact name="Where"><span className="mono">{i.repo}</span>{i.areas.map((a) => <span key={a} className="area">{a}</span>)}</Fact> : null}
-        {i.branch || d.prs.length ? <Fact name={d.prs.length ? "Pull request" : "Branch"}>{d.prs.length ? d.prs.map((p) => <a key={p.url} className="lnk" href={p.url} target="_blank" rel="noreferrer">{p.ref}</a>) : <span className="mono">{i.branch}</span>}</Fact> : null}
-      </dl>
+      {inPlan ? acts : facts}
       {closed ? <Closed i={i} now={now} onReopen={() => setMode("reopen")} /> : (
         <dl className="facts big">
-          {i.progress || i.owner ? <Fact name="Works now">{i.progress ? <span><b>{i.progress.text}</b><small>{whose(i.progress.by, true)} {i.progress.by.split("/")[1] === "web" ? "note" : i.progress.by.split("/")[1]} · {ago(i.progress.at, now)}</small></span> : <span className="quiet">Nothing reported yet</span>}</Fact> : null}
+          {i.progress || i.owner ? <Fact name={inPlan ? "Last reported" : "Works now"}>{i.progress ? <span><b>{i.progress.text}</b><small>{whose(i.progress.by, true)} {i.progress.by.split("/")[1] === "web" ? "note" : i.progress.by.split("/")[1]} · {ago(i.progress.at, now)}</small></span> : <span className="quiet">Nothing reported yet</span>}</Fact> : null}
           {i.presence === "silent" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : i.next.kind === "free" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : <Fact name="Next"><span className="nextbig"><NextLine i={i} viewer={viewer} /></span></Fact>}
         </dl>
       )}
       {inbox?.ok ? <div className="cards here">{inbox.asks.filter((a) => a.about?.id === i.id).map((a) => <Ask key={a.id} a={a} now={inbox.at} here />)}{inbox.approvals.filter((a) => a.mine && a.itemId === i.id).map((a) => <Decide key={a.id} a={a} now={inbox.at} />)}</div> : null}
-      <Callouts d={d} setMode={setMode} />
-      {mode ? <ModeForm mode={mode} d={d} done={() => {
-        // Whoever just got the work reads on from its top: what exists, and what to do next.
-        if (mode === "takeover") requestAnimationFrame(() => {
-          const side = document.querySelector<HTMLElement>(".panelside");
-          if (side && side.scrollHeight > side.clientHeight) side.scrollTop = 0; else document.querySelector(".detail .dtop")?.scrollIntoView({ block: "start" });
-          document.querySelector<HTMLElement>(".detail .dtitle")?.focus({ preventScroll: true });
-        });
-        setMode(null);
-      }} /> : <Actions i={i} setMode={setMode} closed={closed} />}
+      <Callouts d={d} setMode={setMode} later={inPlan} />
+      {inPlan ? null : acts}
 
+      {d.parts ? <Proof parts={d.parts} now={now} closed={closed} /> : inPlan && !closed ? <OneThing d={d} /> : null}
+      {inPlan ? i.shared.filter((s) => !s.both).map((s) => <SharedCard key={s.path} s={s} i={i} />) : null}
+      {inPlan && d.parts && i.brief ? <section className="dsec folds"><Fold title="The whole request"><Brief text={i.brief} /></Fold></section> : null}
       {d.reading.length && !closed ? <section className="dsec"><h3>Read first <span>{d.readingMinutes} min</span></h3><p className="hint">The agent that takes this gets the same pages.</p>{d.reading.map((p) => <PageRow key={p.id} p={p} because={p.because} />)}</section> : null}
       <Checks d={d} />
+      {inPlan ? <section className="dsec"><h3>Where it is</h3>{facts}</section> : null}
       <section className="dsec folds">
         {d.files.length ? <Fold title="Files" side={d.files.length}>{<ul className="flist">{d.files.map((f) => <li key={f.path}><span className="mono">{f.path}</span><span className="quiet">{f.state === "holding" ? (f.editedAt ? "changing" : "reserved") : f.state === "waiting" ? "waits" : "planned"}{f.unplanned ? ", not planned" : ""}</span></li>)}</ul>}</Fold> : null}
         <Fold title="History" side={`${d.history.length}${d.historyNext ? "+" : ""}`}><History d={d} /></Fold>
       </section>
     </>
   );
+}
+
+/** A request with no list in it has one proof: its merged pull request. */
+function OneThing({ d }: { d: Shown }) {
+  const open = d.prs.filter((p) => p.state === "open");
+  return <section className="proof"><h3>Nothing proves this yet</h3><p className="proofsay">{open.length ? <>{open.map((p, n) => <span key={p.url}>{n ? ", " : ""}<a className="lnk" href={p.url} target="_blank" rel="noreferrer">{p.ref}</a></span>)} {open.length === 1 ? "is" : "are"} open. A merge will prove this.</> : "It was asked for as one thing, so a merged pull request will prove it. None is known yet."}</p></section>;
 }
 
 /** Newest first and back to the beginning. The same line many times in a row is one, and opens to each. */
@@ -113,7 +150,7 @@ function Closed({ i, now, onReopen }: { i: ItemView; now: number; onReopen: () =
 }
 
 /** Cards for the few situations where the plan changed. Each says what happens if nobody acts. */
-function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
+function Callouts({ d, setMode, later }: { d: Shown; setMode: (m: Mode) => void; /** What needs nothing from anybody stands further down. */ later?: boolean }) {
   const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, mine = i.owner === viewer, changed = d.files.filter((f) => f.editedAt && f.state === "holding");
   if (i.state === "done" || i.state === "dropped") return null;
   // The card about the earlier agent already says this one.
@@ -123,11 +160,11 @@ function Callouts({ d, setMode }: { d: Shown; setMode: (m: Mode) => void }) {
     <>
       {i.offer ? <div className="note-card"><p className="nt"><Icon name="users-group-rounded" />{who(i.offer.by, "You")} offered this to {who(i.offer.to, "you")}</p>{i.offer.note ? <p>{i.offer.note}</p> : null}<p className="quiet">It stays with {who(i.owner, "you")} until then. After a day without an answer the offer ends.</p><div className="btnrow">{i.offer.to === viewer ? <><Do op="item.accept" args={{ id: i.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: i.id, pass: true }}>Pass</Do></> : <Do op="item.unoffer" args={{ id: i.id }}>Take the offer back</Do>}</div></div> : null}
       {i.note ? <div className="note-card"><p className="nt"><Icon name="document-text" />Note from {who(i.note.by, "you")}</p><p>{i.note.text}</p></div> : null}
-      {i.presence === "silent" ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take over</button>}</div></div> : null}
+      {i.presence === "silent" && (mine || !later) ? <div className="note-card"><p className="nt"><Icon name="clock-circle" />{i.next.text}</p><p>Work may still be going on. Any agent can pick it up and gets everything reported so far.</p><div className="btnrow">{mine ? <><Do op="item.vouch" args={{ id: i.id }} kind="primary">It is still going</Do><button className="btn" onClick={() => setMode("release")}>Leave it for anyone</button></> : <button className="btn" onClick={() => setMode("takeover")}>Take over</button>}</div></div> : null}
       {begin ? <StartAgent i={i} leave={i.earlier ? changed.map((f) => file(f.path)) : []} late={stop?.late ? stop.id : undefined} /> : null}
       {i.earlier && !begin ? <div className="note-card"><p className="nt"><Icon name="history" />{whose(i.earlier.actor)} {i.earlier.actor.split("/")[1]} may still be working on this</p><p>It was asked to stop and has not confirmed.{mine ? changed.length ? changed.length === d.files.length ? <> Its change to <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> may not be pushed yet. Read what exists now, and change it once the agent has stopped.</> : <> You can start now. Only leave <span className="mono">{changed.map((f) => file(f.path)).join(", ")}</span> until it has stopped, so that no change is lost.</> : " You can start now: it has not changed a file yet." : " The files it changed are left alone until then."}</p>{stop?.late && !mine ? <div className="btnrow"><Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do></div> : null}{i.earlier.actor.startsWith(`${viewer}/`) ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }} kind="primary">It stopped</Do></div> : mine ? <div className="btnrow"><Do op="item.stopped" args={{ id: i.id }}>It has stopped</Do>{stop?.late ? <Do op="request.withdraw" args={{ request: stop.id, again: true }}>Ask again</Do> : null}<Do op="item.return" args={{ id: i.id }}>Give it back</Do></div> : null}</div> : null}
       {mine && i.presence === "none" ? <PickUp d={d} /> : null}
-      {i.shared.map((s) => <SharedCard key={s.path} s={s} i={i} />)}
+      {i.shared.filter((s) => s.both || !later).map((s) => <SharedCard key={s.path} s={s} i={i} />)}
       {i.closeTo.length ? <CloseCard i={i} /> : null}
       {i.waitsOn.length ? <div className="note-card"><p className="nt"><Icon name="hourglass" />{i.waitsOn.some((r) => r.dropped) ? "It waits for work that was dropped" : `Starts by itself when ${i.waitsOn.length === 1 ? "this is" : "these are"} done`}</p><ul className="plain">{i.waitsOn.map((r) => <li key={r.id}><ItemLink r={r} /><Do op="item.unwait" args={{ id: i.id, on: r.id }} undo={{ op: "item.wait", args: { id: i.id, on: r.id } }} kind="ghost sm">Do not wait</Do></li>)}</ul></div> : null}
       {i.holdingUp.length ? <div className="note-card slim"><p className="nt"><Icon name="routing-2" />{count(i.holdingUp.length, "assignment starts", "assignments start")} when this is done</p><ul className="plain">{i.holdingUp.map((r) => <li key={r.id}><ItemLink r={r} /></li>)}</ul></div> : null}
@@ -184,7 +221,7 @@ function CloseCard({ i }: { i: ItemView }) {
   return <div className="note-card"><p className="nt"><Icon name="link-minimalistic" />This may be the same work as another</p><p><ItemLink r={r} />{r.owner ? `, with ${who(r.owner, "you")}` : ", free"}. Both can go on; nothing is stopped.</p><div className="btnrow"><Do op="item.merge" args={{ id: i.id, into: r.id }}>Same work: fold this into {num(r)}</Do><Do op="item.distinct" args={{ id: i.id, from: r.id }}>Different work</Do></div></div>;
 }
 
-function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => void; closed: boolean }) {
+function Actions({ i, setMode, closed, lead }: { i: ItemView; setMode: (m: Mode) => void; closed: boolean; /** No card below offers to take over silent work. */ lead?: boolean }) {
   const { viewer } = useApp(), mine = i.owner === viewer, [more, setMore] = useState(false), box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!more) return;
@@ -204,7 +241,7 @@ function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => vo
     <div className="acts">
       {!i.owner ? <><Do op="item.give" args={{ id: i.id, to: "me" }} kind="primary" undo={{ op: "item.release", args: { id: i.id } }}>Take it</Do><button className="btn" onClick={() => setMode("give")}>Give it to…</button></>
         : mine ? <><button className="btn" onClick={() => setMode("offer")}>Offer to…</button><button className="btn" onClick={() => setMode("release")}>Release</button></>
-        : <>{i.presence === "silent" ? null : <button className="btn" onClick={() => setMode("takeover")}>Take over</button>}<button className="btn" onClick={() => setMode("join")}>Help</button></>}
+        : <>{i.presence === "silent" && !lead ? null : <button className={`btn${i.presence === "silent" ? " primary" : ""}`} onClick={() => setMode("takeover")}>Take over</button>}<button className="btn" onClick={() => setMode("join")}>Help</button></>}
       <button className="btn" onClick={() => setMode("ask")}>Ask</button>
       <div className="menubox" ref={box}><button className="btn icon" aria-label="More actions" aria-expanded={more} aria-haspopup="menu" onClick={() => setMore((m) => !m)}><Icon name="menu-dots" /></button>
         {more ? <div className={`menu${above ? " above" : ""}${start ? " start" : ""}`} role="menu" onKeyDown={(e) => { if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return; e.preventDefault(); const all = [...e.currentTarget.querySelectorAll("button")], n = all.indexOf(document.activeElement as HTMLButtonElement); all[(n + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length]?.focus(); }}>{list.map(([name, m]) => <button key={name} role="menuitem" className={m === "drop" ? "warn" : ""} onClick={pick(m)}>{name}</button>)}</div> : null}

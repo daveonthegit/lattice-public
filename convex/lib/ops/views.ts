@@ -6,6 +6,7 @@ import { shutRepos } from "../access";
 import {
   activeProjects, agentOf, base, byPlan, byStack, closeTo, lastHeard, openStack, presenceOf, prRef, tenantItems, unmetDeps, type Presence,
 } from "../coord";
+import { coverageOf, type PartState } from "../coverage";
 import { BUILTINS } from "../guards";
 import { isClosedState } from "../projects";
 import { parseActor } from "../sanitize";
@@ -25,6 +26,7 @@ export interface ItemView {
   offer?: Item["offer"]; earlier?: Item["earlier"]; helpers: NonNullable<Item["helpers"]>;
   moved?: { by: string; at: number; from: number }; prs: Array<{ ref: string; url: string }>;
   branch?: string; /** Where the earlier work is, until the new agent has reported from its own branch. */ startFrom?: string; version: number; blockedReason?: string; note?: { text: string; by: string; at: number };
+  /** One for each part that was asked for, in that order: whether evidence shows it. Absent when it was asked for as one thing. */ proofs?: PartState[];
   proof?: Item["proof"]; doneAt?: number; summary?: string; createdBy: string; createdAt: number;
 }
 
@@ -75,6 +77,7 @@ export function refTo(w: World, id: string): Ref | null {
 const refs = (w: World, ids: string[]) => ids.flatMap((id) => refTo(w, id) ?? []);
 
 export function toView(w: World, i: Item, now: number): ItemView {
+  const asked = coverageOf(i).parts;
   const presence = presenceOf(i, now);
   const waitsOn = refs(w, unmetDeps(i, w.states));
   const own = w.files.filter((f) => f.itemId === i.itemId);
@@ -101,7 +104,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
     offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],
     moved: i.movedBy && i.movedAt && i.movedFrom ? { by: i.movedBy, at: i.movedAt, from: i.movedFrom } : undefined,
     prs: i.linkedPrUrls.filter((url) => PR_LINK.test(url)).map((url) => ({ ref: prRef(url), url })), branch: i.branch, startFrom: startFrom(i), version: i.claimVersion,
-    blockedReason: i.blockedReason, proof: i.proof, doneAt: i.completedAt, summary: i.completedSummary,
+    blockedReason: i.blockedReason, ...(asked.length ? { proofs: asked.map((p) => p.state) } : {}), proof: i.proof, doneAt: i.completedAt, summary: i.completedSummary,
     note: i.handoffNote && i.handoffBy && i.handoffAt ? { text: i.handoffNote, by: i.handoffBy, at: i.handoffAt } : undefined,
     createdBy: i.createdBy, createdAt: i.createdAt,
   };

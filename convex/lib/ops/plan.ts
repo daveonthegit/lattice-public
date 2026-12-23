@@ -15,7 +15,7 @@ import { factsOf, firstOf, isFailure, LOOK, matcher, paging, partOf } from "./pa
 import { needsYou } from "./people";
 import { projectOf, stonesOf } from "./roadmap";
 import { fail, ID, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op } from "./types";
-import { loadWorld, toView, wordsIn, type World } from "./views";
+import { loadWorld, nextOf, toView, wordsIn, type World } from "./views";
 import { findItem, finishedBy, inPlan, logRow, readLog } from "./work";
 
 type Item = Doc<"work_items">;
@@ -24,9 +24,10 @@ const PROJECT = str("Project id", 80);
 const noProject = (id: string) => fail(404, "not_found", `There is no project ${id}.`, { choices: [`project.find "${id}"`] });
 const isOpen = (p: Project) => p.status === "active" || p.status === "paused";
 
-const SHOW = { all: () => true, active: (i: Item) => ["in_progress", "in_review", "blocked"].includes(i.state), ready: (i: Item) => i.state === "ready" && !i.ownerLogin, free: (i: Item) => !i.ownerLogin };
+/** Ready is what somebody could start now: not what still waits for other work or for an answer. */
+const SHOW = { all: () => true, active: (i: Item) => ["in_progress", "in_review", "blocked"].includes(i.state), ready: (i: Item, w: World, now: number) => i.state === "ready" && nextOf(w, i, now).kind === "free", free: (i: Item) => !i.ownerLogin };
 const FILTERS = Object.keys(SHOW) as Array<keyof typeof SHOW>;
-const countsOf = (plan: Item[]) => Object.fromEntries(FILTERS.map((k) => [k, plan.filter(SHOW[k]).length])) as Record<keyof typeof SHOW, number>;
+const countsOf = (plan: Item[], w: World, now: number) => Object.fromEntries(FILTERS.map((k) => [k, plan.filter((i) => SHOW[k](i, w, now)).length])) as Record<keyof typeof SHOW, number>;
 
 // ---- what needs this person, project by project ----------------------------------
 
@@ -99,6 +100,8 @@ function knownPage(p: Doc<"vault_pages">, pages: Map<string, Doc<"vault_pages">>
     ...(next ? { replacedBy: { id: next.pageId, title: next.title } } : {}), ...(p.commit ? { commit: p.commit } : {}), ...(p.by ? { by: p.by } : { source: sourceLink(p, sources) }), ...(p.checkedBy ? { checkedBy: p.checkedBy, checkedAt: p.checkedAt } : {}),
   };
 }
+/** What to read first: a disagreement, then what was written for the project itself, then what was decided. */
+const firstToRead = (p: Project) => (x: Doc<"vault_pages">) => (x.status === "superseded" ? 9 : x.conflicts.length ? 0 : x.projectId === p.projectId ? 1 : { decision: 2, setup: 3, architecture: 4, conventions: 5 }[x.kind] ?? 6);
 async function knowledgeOf(ctx: QueryCtx, c: Caller, p: Project) {
   const [{ pages }, sources] = await Promise.all([pagesFor(ctx, c), ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect()]);
   const byId = new Map(pages.map((x) => [x.pageId, x])), own = pages.filter((x) => belongs(x, p));
@@ -189,11 +192,11 @@ export const PLAN: Op[] = [
         return { id: m.milestoneId, title: m.title, target: m.targetDate, reached: m.status === "done", open: left, total: own.length, under: own.some((i) => SHOW.active(i)) };
       });
       return {
-        ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: p.vision?.summary ?? p.summary, lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [] },
-        now: goals.find((g) => !g.reached), goals, counts: countsOf(plan), finished: all.filter((i) => i.state === "done").length,
+        ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: p.vision?.summary ?? p.summary, ...(p.vision && p.visionUpdatedBy ? { goalBy: p.visionUpdatedBy, goalAt: p.visionUpdatedAt } : {}), lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [] },
+        now: goals.find((g) => !g.reached), goals, counts: countsOf(plan, w, c.now), finished: all.filter((i) => i.state === "done").length,
         plan: part.rows.map((i) => toView(w, i, c.now)), ...factsOf(part),
         needs: needsIn(needs, w, p.projectId), changes: await changesIn(ctx, c, w, p.projectId), people: await peopleIn(ctx, c, w, p), repos,
-        knowledge: { total: known.own.length, check: known.own.filter(toCheck).length },
+        knowledge: { total: known.own.length, check: known.own.filter(toCheck).length, top: [...known.own].filter((x) => x.status !== "superseded").sort((x, y) => firstToRead(p)(x) - firstToRead(p)(y) || y.changedAt - x.changedAt || (x.pageId < y.pageId ? -1 : 1)).slice(0, 4).map(known.view).map(({ id, title, standing, says }) => ({ id, title, standing, says })) },
       };
     },
   }),
@@ -203,8 +206,8 @@ export const PLAN: Op[] = [
       const p = await projectOf(ctx, c, a.project);
       if (!p) return noProject(a.project);
       const w = await loadWorld(ctx, c), fits = matcher(a.q), all = (w.plans.get(p.projectId) ?? []).filter((i) => fits(...wordsIn(w, i)));
-      const part = partOf(all.filter(SHOW[(a.filter ?? "all") as "all"]), inPlan, a);
-      return isFailure(part) ? part : { ok: true, at: c.now, open: w.projects.has(p.projectId), items: part.rows.map((i) => toView(w, i, c.now)), counts: countsOf(all), ...factsOf(part) };
+      const part = partOf(all.filter((i) => SHOW[(a.filter ?? "all") as keyof typeof SHOW](i, w, c.now)), inPlan, a);
+      return isFailure(part) ? part : { ok: true, at: c.now, open: w.projects.has(p.projectId), items: part.rows.map((i) => toView(w, i, c.now)), counts: countsOf(all, w, c.now), ...factsOf(part) };
     },
   }),
   read({
@@ -213,8 +216,7 @@ export const PLAN: Op[] = [
       const p = await projectOf(ctx, c, a.project);
       if (!p) return noProject(a.project);
       const known = await knowledgeOf(ctx, c, p), fits = matcher(a.q), hits = known.own.filter((x) => fits(x.title, x.lead, x.path, x.repo, x.kind));
-      const first = (x: Doc<"vault_pages">) => (x.status === "superseded" ? 9 : x.conflicts.length ? 0 : x.projectId === p.projectId ? 1 : { decision: 2, setup: 3, architecture: 4, conventions: 5 }[x.kind] ?? 6);
-      const part = partOf(hits.filter((x) => !a.check || toCheck(x)), (x) => [first(x), -x.changedAt, x.pageId], a, 20);
+      const part = partOf(hits.filter((x) => !a.check || toCheck(x)), (x) => [firstToRead(p)(x), -x.changedAt, x.pageId], a, 20);
       return isFailure(part) ? part : { ok: true, at: c.now, pages: part.rows.map(known.view), counts: { all: hits.length, check: hits.filter(toCheck).length }, ...factsOf(part) };
     },
   }),
@@ -252,7 +254,7 @@ export const PLAN: Op[] = [
       const p = hits[0]!.p, [w, stones, known, repos] = await Promise.all([loadWorld(ctx, c), stonesOf(ctx, c, p.projectId), knowledgeOf(ctx, c, p), reposOf(ctx, c, p)]);
       const plan = w.plans.get(p.projectId) ?? [], now = stones.find((m) => m.status !== "done" && m.status !== "dropped"), missing = repos.filter((r) => r.access !== "read" && r.access !== "write");
       return {
-        ok: true, at: c.now, you, match: { ...candidates[0]!, now: now && { id: now.milestoneId, title: now.title }, aliases: p.aliases ?? [] }, others: hits.length - 1, repos, counts: countsOf(plan), plan: plan.slice(0, 5).map((i) => toView(w, i, c.now)),
+        ok: true, at: c.now, you, match: { ...candidates[0]!, now: now && { id: now.milestoneId, title: now.title }, aliases: p.aliases ?? [] }, others: hits.length - 1, repos, counts: countsOf(plan, w, c.now), plan: plan.slice(0, 5).map((i) => toView(w, i, c.now)),
         setup: known.own.filter((x) => ["setup", "commands", "conventions"].includes(x.kind) && x.status !== "superseded").sort((x, y) => ["setup", "commands", "conventions"].indexOf(x.kind) - ["setup", "commands", "conventions"].indexOf(y.kind) || (x.pageId < y.pageId ? -1 : 1)).slice(0, 6).map(known.view),
         do: [`lattice project open ${p.projectId}`, `lattice next --project ${p.projectId}`],
         say: `“${p.name}” (${p.projectId}): ${hits[0]!.why.slice(0, 1).toLowerCase()}${hits[0]!.why.slice(1)}. ${missing.length ? `Access is not confirmed for ${missing.map((r) => r.repo).join(", ")}. ` : ""}Nothing was started.`,
