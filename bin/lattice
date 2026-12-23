@@ -3,6 +3,7 @@
 # Contract: docs/http-contract.md. Never blocks work: offline => one line, exit 0.
 
 LATTICE_VERSION="0.1.0"
+SELF="${BASH_SOURCE[0]}"
 CONFIG_DIR="${LATTICE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/lattice}"
 CACHE_DIR="${LATTICE_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/lattice}"
 
@@ -40,6 +41,7 @@ usage: lattice <command> [args]
   know show <path> [--json]
   know add <path> [--title T] [--kind K] [--from REF]... [--force] (--file F | - | <text>)
   know lint [--json]              broken links, orphan pages, stale index pages
+  watch --do CMD [--tell CMD] [--every SEC] [--once]   deal with questions sent to you: CMD gets one whole question on stdin
   wait --asks [--timeout SEC]     wait for an ask addressed to you (never blocks work)
   init [--force]                  write LATTICE.md, AGENTS.md stanza and repo hook config
   hooks install                   git pre-push hook (chains to an existing one)
@@ -221,7 +223,7 @@ fail_resp() {
   case "$e" in
     tenant_required) e="$e (this login predates org scoping; run: lattice login --org ${RESOLVED_ORG:-ORG}. The server's org must match; carry on and tell the human once)";;
     tenant_mismatch) e="$e (this repo routes to org '${RESOLVED_ORG:-?}', which is not the server's org. Check the git origin or LATTICE_ORG; do not log in under another name)";;
-    parts_unresolved) e="$e: $(jq -r '(.unresolved // []) | join(" ")' "$BODY_FILE" 2>/dev/null) Give evidence with: lattice item report <id> \"<what works now>\" --evidence '[{\"part\":1,\"where\":\"…\",\"shows\":\"…\"}]'";;
+    needs_person|parts_unresolved) if jq -e '.say' "$BODY_FILE" >/dev/null 2>&1; then e="$(jq -r '.say' "$BODY_FILE")"; else e="$e: $(jq -r '(.unresolved // []) | join(" ")' "$BODY_FILE" 2>/dev/null) Give evidence with: lattice item report <id> \"<what works now>\" --evidence '[{\"part\":1,\"where\":\"…\",\"shows\":\"…\"}]'"; fi;;
   esac
   echo "lattice: error: $e" >&2
   exit 1
@@ -1494,7 +1496,7 @@ hook_prompt() {
   # items: asks addressed to us and overlaps on our intents (line per key)
   local items
   items="$(jq -r "$JQ_WHOLE"'
-    ( .asksForYou[]? | "ask:\(.askId):\(.state)\t\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|whole(280; "lattice ask list --json"))" ),
+    ( .asksForYou[]? | select(.held|not) | "ask:\(.askId):\(.state)\t\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|whole(280; "lattice ask list --json"))" ),
     ( .intents[]? | .intentId as $me | .overlaps[]? | "ov:\($me):\(.otherIntentId)\t!overlap \($me) with \(.otherIntentId): \((.detail // "")|gsub("[\\r\\n\\t]+";" ")|.[0:80]) (\(.reason))" )
   ' "$BODY_FILE" 2>/dev/null)" || exit 0
   # News and requests about assignments. The server says each piece of news once.
@@ -1568,7 +1570,7 @@ hook_git() {
 
 # Asks addressed to us: "[lattice] ..." lines.
 ask_lines() { # $1 = look json file
-  jq -r "$JQ_WHOLE"'.asksForYou[]? | "\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|whole(280; "lattice ask list --json"))"' "$1" 2>/dev/null
+  jq -r "$JQ_WHOLE"'.asksForYou[]? | select(.held|not) | "\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|whole(280; "lattice ask list --json"))"' "$1" 2>/dev/null
 }
 cmd_wait() {
   [ "${1:-}" = --asks ] || die "wait: usage: lattice wait --asks [--timeout SEC]"
@@ -1596,6 +1598,109 @@ cmd_wait() {
     fi
     [ "$(date +%s)" -lt "$end" ] || return 0
     sleep 2
+  done
+}
+
+# One fixed name for this machine, organization and agent, so a restart goes on with the question it had.
+runner_name() {
+  local f="$CONFIG_DIR/runner"
+  [ -s "$f" ] || (umask 077; mkdir -p "$CONFIG_DIR" && od -An -N8 -tx1 /dev/urandom | tr -d ' \n' >"$f.$$" && { ln "$f.$$" "$f" 2>/dev/null; rm -f "$f.$$"; })
+  # With the machine's name, since a settings folder may be copied to another machine.
+  printf '%s-%s' "$(cat "$f")" "$(uname -n | cksum | cut -d' ' -f1)"
+}
+# Runs one action by itself, so that no failure or outage ends the watcher. Prints the answer; fails when there is none.
+quiet_do() { # ACTION ARGS-JSON
+  local out; out="$("$BASH" "$SELF" do "$1" --json --args-json "$2" 2>/dev/null)"
+  printf '%s' "$out" | jq -ce 'select(type=="object" and .error!="offline")' 2>/dev/null
+}
+# Gives a command one question on stdin, never as words of the command. Keeps the question while it runs.
+watch_run() { # COMMAND JSON-FILE ID VERSION
+  LATTICE_ASK="$3" LATTICE_ASK_VERSION="$4" LATTICE_RUNNER="$RUNNER" "$BASH" -c "$1" <"$2" &
+  CHILD=$!
+  local beat=0 every="${LATTICE_BEAT:-300}" got rc
+  while kill -0 "$CHILD" 2>/dev/null; do
+    sleep 1; beat=$((beat+1))
+    if [ -n "$4" ] && [ $((beat % every)) = 0 ]; then
+      got="$(quiet_do ask.report "$(jq -cn --arg a "$3" --arg r "$RUNNER" --argjson v "$4" '{ask:$a,runner:$r,version:$v}')")" || continue
+      # Answered already is fine: the command may be finishing. Held by another is not.
+      [ "$(jq -r '.error // empty' <<<"$got")" != moved_on ] || { echo "lattice: question $3 went to another agent; stopping" >&2; stop_child; return 0; }
+    fi
+  done
+  wait "$CHILD"; rc=$?; CHILD=""; return "$rc"
+}
+stop_child() {
+  [ -n "${CHILD:-}" ] || return 0
+  pkill -TERM -P "$CHILD" 2>/dev/null; kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""
+}
+# Tells the person about each question that needs them, once for all their machines.
+watch_tell() { # COMMAND
+  local after="" page row id ev args
+  while :; do
+    page="$(quiet_do ask.queue "$(jq -cn --arg a "$after" 'if $a=="" then {} else {after:$a} end')")" || return 0
+    while IFS= read -r row; do
+      [ -n "$row" ] || continue
+      id="$(jq -r .id <<<"$row")"; ev="$(jq -r .event <<<"$row")"
+      args="$(jq -cn --arg a "$id" --arg e "$ev" --arg r "$RUNNER" '{ask:$a,event:$e,runner:$r}')"
+      [ "$(quiet_do ask.told "$args" | jq -r '.tell // false')" = true ] || continue
+      printf '%s\n' "$row" >"$TMP/tell.json"
+      # Only a message that was shown counts. A failed one is tried again, here or on another machine.
+      if watch_run "$1" "$TMP/tell.json" "$id" ""; then quiet_do ask.told "$(jq -c '.shown=true' <<<"$args")" >/dev/null
+      else echo "lattice: the --tell command failed for question $id; it is tried again" >&2; fi
+    done < <(jq -c '.asks[]? | select(.tell)' <<<"$page")
+    after="$(jq -r '.next // empty' <<<"$page")"; [ -n "$after" ] || return 0
+  done
+}
+# Takes one question and gives it to the command. Fails when there was nothing to take.
+watch_take() { # COMMAND
+  local got id v rc why text
+  got="$(quiet_do ask.take "$(jq -cn --arg r "$RUNNER" '{runner:$r}')")" || return 1
+  id="$(jq -r '.id // empty' <<<"$got")"; [ -n "$id" ] || return 1
+  v="$(jq -r .version <<<"$got")"
+  printf '%s\n' "$got" >"$TMP/ask.json"
+  echo "lattice: question $id started" >&2
+  watch_run "$1" "$TMP/ask.json" "$id" "$v"; rc=$?
+  # A command that ends is not an answer. If the question is still ours, say so: a person looks, or it is tried again.
+  if [ "$rc" = 0 ]; then why=blocked text="The agent ended without an answer. Check what it did before anyone starts it again."
+  else why=pause text="The agent stopped with an error (code $rc)."; fi
+  got="$(quiet_do ask.handoff "$(jq -cn --arg a "$id" --arg r "$RUNNER" --argjson v "$v" --arg w "$why" --arg t "$text" '{ask:$a,runner:$r,version:$v,why:$w,text:$t}')")"
+  if [ "$(jq -r '.ok // false' <<<"$got" 2>/dev/null)" = true ]; then echo "lattice: question $id was not answered: $(jq -r .say <<<"$got")" >&2; else echo "lattice: question $id finished" >&2; fi
+  # After an error, wait before the next one: the agent itself may be down.
+  [ "$rc" = 0 ]
+}
+cmd_watch() {
+  local run="" tell="" every=60 once=0 n
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --do) [ $# -ge 2 ] || die "$1 requires a value"; run="$2"; shift 2;;
+      --tell) [ $# -ge 2 ] || die "$1 requires a value"; tell="$2"; shift 2;;
+      --every) [ $# -ge 2 ] || die "$1 requires a value"; every="$2"; shift 2;;
+      --once) once=1; shift;;
+      *) die "watch: unknown argument $1";;
+    esac
+  done
+  [ -n "$run$tell" ] || die 'watch: usage: lattice watch --do "<command that starts your agent>" [--tell "<command that shows you a message>"] [--every SEC] [--once]'
+  [[ "$every" =~ ^[1-9][0-9]*$ ]] || die "watch: --every must be seconds"
+  load_config; mktmp
+  RUNNER="$(runner_name)"; CHILD=""
+  # One watcher for each organization and sign-in on a machine: two would run the same question twice.
+  mkdir -p "$CACHE_DIR" || die "watch: cannot write $CACHE_DIR"
+  LOCK="$CACHE_DIR/watch-$(printf '%s' "$CFG" | cksum | cut -d' ' -f1).lock"
+  if ! mkdir "$LOCK" 2>/dev/null; then
+    n="$(cat "$LOCK/pid" 2>/dev/null)"
+    if [ -z "$n" ] || kill -0 "$n" 2>/dev/null; then die "watch: already running here (process ${n:-unknown}; if it is not, remove $LOCK)"; fi
+    rm -rf "$LOCK"; mkdir "$LOCK" 2>/dev/null || die "watch: another one just started"
+  fi
+  echo $$ >"$LOCK/pid"
+  trap 'stop_child; rm -rf "$LOCK"; cleanup' EXIT
+  trap 'exit 143' TERM; trap 'exit 130' INT
+  while :; do
+    [ -z "$tell" ] || watch_tell "$tell"
+    n=0
+    # With --once, what is there now is done, and it ends.
+    if [ -n "$run" ]; then while [ "$n" -lt 50 ] && watch_take "$run"; do n=$((n+1)); done; fi
+    [ -z "$tell" ] || [ "$n" = 0 ] || watch_tell "$tell"
+    [ "$once" = 0 ] || return 0
+    sleep "$every" & wait $!
   done
 }
 
@@ -1645,8 +1750,8 @@ case "$cmd" in
   post) cmd_post "$@";;
   look) cmd_look "$@";;
   land) cmd_land "$@";;
-  # These three are the shared actions. To ask a person with such a login, write @answer.
-  ask) case "${1:-}" in answer|send|list) cmd_group ask "$@";; *) cmd_ask "$@";; esac;;
+  # These are the shared actions. To ask a person with such a login, write @answer.
+  ask) case "${1:-}" in answer|send|list|queue|take|report|handoff|clear|told) cmd_group ask "$@";; *) cmd_ask "$@";; esac;;
   reply) cmd_reply "$@";;
   drop) cmd_drop "$@";;
   project|projects) cmd_project "$@";;
@@ -1658,6 +1763,7 @@ case "$cmd" in
   init) cmd_init "$@";;
   hooks) cmd_hooks "$@";;
   wait) cmd_wait "$@";;
+  watch) cmd_watch "$@";;
   ops) cmd_ops "$@";;
   do) cmd_do "$@";;
   next) detect_repo; case " $* " in *" --repo "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
@@ -1665,7 +1771,7 @@ case "$cmd" in
   stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *)
     # Say what was wrong and the nearest command, not the whole manual.
-    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait ops do next inbox stack request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
+    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
     printf 'lattice: there is no command %s.%s\n  every command: lattice help\n  every action:  lattice ops\n' "$(printf '%q' "$cmd")" "${near:+ Did you mean: lattice $near?}" >&2
     exit 2;;
 esac

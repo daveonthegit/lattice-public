@@ -5,7 +5,9 @@ import {
   appendEvent,
   ensurePersonAndActor,
 } from "./lib/dbHelpers";
+import { begin, bodyOf, refuseAnswer, settled } from "./lib/asks";
 import { MAX_ASK_LENGTH } from "./lib/constants";
+import { getItem, notify } from "./lib/coord";
 import { normalizeLogin, sanitizeOneLine } from "./lib/sanitize";
 
 export const createAsk = internalMutation({
@@ -37,6 +39,13 @@ export const createAsk = internalMutation({
       tenant,
     });
 
+    // A repeat of a question that is still open is that question, not a second one.
+    if (tenant) {
+      const open = await ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", tenant).eq("fromLogin", fromLogin).eq("state", "open")).collect();
+      const same = open.find((x) => x.to === to && x.text === text && x.ref === ref);
+      if (same) return same;
+    }
+
     const askId = await allocateAskId(ctx);
     const docId = await ctx.db.insert("asks", {
       askId,
@@ -44,6 +53,7 @@ export const createAsk = internalMutation({
       fromLogin,
       to,
       text,
+      body: bodyOf(args.text),
       ref,
       tenant,
       state: "open",
@@ -51,6 +61,7 @@ export const createAsk = internalMutation({
       updatedAt: now,
     });
 
+    if (tenant) await begin(ctx, { tenant, login: fromLogin, actor: args.actor, now }, (await ctx.db.get(docId))!);
     const ask = (await ctx.db.get(docId))!;
     await appendEvent(ctx, {
       at: now,
@@ -110,6 +121,9 @@ export const replyAsk = internalMutation({
           ? asker || asked
           : asked || (asker && args.decision === "done");
     if (!allowed) return { refused: "not_recipient" as const };
+    // Only agents come here with “done”; the web page has no such button. The name an agent gives itself proves nothing.
+    const refused = args.decision === "done" && asked && !asker ? refuseAnswer(existing, false, "done") : null;
+    if (refused) return { refused: refused.error as "parts_unresolved" | "needs_person", say: refused.say };
 
     const cleanText = args.text ? sanitizeOneLine(args.text, MAX_ASK_LENGTH) : undefined;
     if (args.decision === "counter" && !cleanText) {
@@ -135,6 +149,14 @@ export const replyAsk = internalMutation({
     }
 
     await ctx.db.patch(existing._id, patch);
+    if (tenant) {
+      const c = { tenant, login, actor: args.actor, now };
+      await settled(ctx, c, existing, args.decision);
+      // An answer reaches whoever waits for it, through this door too.
+      const other = existing.state === "counter" ? existing.repliedBy?.split("/")[0] : existing.fromLogin;
+      const word = { yes: "Yes", no: "No", counter: "Suggests", done: "Done", withdrawn: "" }[args.decision];
+      if (word) await notify(ctx, c, other, { kind: "reply", itemId: existing.ref && (await getItem(ctx, tenant, existing.ref)) ? existing.ref : undefined, needsYou: args.decision === "counter", text: `${login}: ${word}${cleanText ? `, ${cleanText}` : ""} — “${existing.text}”` });
+    }
 
     const updated = (await ctx.db.get(existing._id))!;
     await appendEvent(ctx, {

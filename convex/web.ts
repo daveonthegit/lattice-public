@@ -1264,7 +1264,7 @@ export const createAsk = mutation({
       login: me.login,
       tenant: me.tenant,
       to: toRaw,
-      text,
+      text: args.text, // with its lines, so a list of things stays a list
       ref: args.ref,
     });
     return { ok: true as const, askId: ask.askId };

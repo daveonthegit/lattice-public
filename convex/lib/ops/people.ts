@@ -2,6 +2,7 @@
 // nobody announced.
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
+import { begin, bodyOf, refuseAnswer, settled } from "../asks";
 import { exceptionsFor, sightOf, type Sight } from "./guards";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { DAY_MS, MAX_ASK_LENGTH } from "../constants";
@@ -10,7 +11,7 @@ import { isClosedState } from "../projects";
 import { normalizeLogin, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
 import { openPage, shutRepos } from "../access";
-import { fail, list, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
+import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { findItem, maySee, storyOf } from "./work";
 import { looseBranches } from "./team";
 import { loadWorld, toView } from "./views";
@@ -25,7 +26,7 @@ export function askCan(a: Pick<Ask, "state" | "fromLogin" | "to">, login: string
 }
 const askView = (a: Ask, login: string) => ({ id: a.askId, from: a.fromLogin, to: a.to, text: a.text, itemId: a.ref, state: a.state, reply: a.replyText ?? a.counterText, by: a.repliedBy, at: a.createdAt, can: askCan(a, login) });
 
-async function findAsk(ctx: { db: QueryCtx["db"] }, c: Caller, id: string) {
+export async function findAsk(ctx: { db: QueryCtx["db"] }, c: Caller, id: string) {
   const a = await ctx.db.query("asks").withIndex("by_askId", (q) => q.eq("askId", id)).first();
   return a && a.tenant === c.tenant ? a : null;
 }
@@ -36,9 +37,11 @@ const LEVEL_WORD: Record<string, string> = { observe: "Start counting", advise: 
 /** What a request says, and whether this person may even know about it. */
 export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">, sight: Sight) {
   const args = JSON.parse(a.argsJson) as Record<string, any>;
+  // Whether an agent may carry out a question is decided by the person it was sent to, while it is open.
+  if (a.op === "ask.clear" && (a.byLogin !== c.login || (a.state === "open" && (await findAsk(ctx, c, args.ask))?.state !== "open"))) return null;
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
-  return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || "Agree" };
+  return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : "Agree") };
 }
 
 /** News about a safeguard, a page or a request is closed with the thing it is about. */
@@ -138,14 +141,15 @@ export const PEOPLE: Op[] = [
       if (same) return { ok: true, id: same.askId, say: "Already asked. No answer yet." };
       await ensurePersonAndActor(ctx, { ...c });
       const askId = await allocateAskId(ctx);
-      await ctx.db.insert("asks", { askId, fromActor: c.actor, fromLogin: c.login, to, text, ref: item?.itemId, tenant: c.tenant, state: "open", createdAt: c.now, updatedAt: c.now });
+      const id = await ctx.db.insert("asks", { askId, fromActor: c.actor, fromLogin: c.login, to, text, body: bodyOf(a.text), ref: item?.itemId, tenant: c.tenant, state: "open", createdAt: c.now, updatedAt: c.now });
+      await begin(ctx, c, (await ctx.db.get(id))!);
       await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask", tenant: c.tenant, payload: { askId, to, text, ref: item?.itemId } });
       return { ok: true, id: askId, say: `Asked ${to === "@all" ? "everyone" : to}.` };
     },
   }),
   write({
     name: "ask.answer", title: "Answer a question", core: true, typed: ["ask", "answer", "text"],
-    args: { ask: str("Question id", 40), answer: str("yes, no, or the whole answer in your own words. Also: counter to suggest something else, withdraw to take back your question, reopen to take back your answer", MAX_ASK_LENGTH), text: opt(str("More detail, or your other suggestion", MAX_ASK_LENGTH)) },
+    args: { version: opt(num("The version ask.take answered with; refused when someone else has it now")), ask: str("Question id", 40), answer: str("yes, no, or the whole answer in your own words. Also: counter to suggest something else, withdraw to take back your question, reopen to take back your answer", MAX_ASK_LENGTH), text: opt(str("More detail, or your other suggestion", MAX_ASK_LENGTH)) },
     run: async (ctx, c, a) => {
       const ask = await findAsk(ctx, c, a.ask);
       if (!ask) return fail(404, "not_found", `There is no question ${a.ask}.`);
@@ -155,12 +159,15 @@ export const PEOPLE: Op[] = [
         if (ask.state === "open") return { ok: true, id: ask.askId, state: "open", say: "It is open." };
         if (!mine || ask.state === "withdrawn") return fail(403, "not_your_answer", "Only the person who answered can take the answer back.");
         await ctx.db.patch(ask._id, { state: "open", repliedBy: undefined, replyText: undefined, counterText: undefined, updatedAt: c.now });
+        await begin(ctx, c, (await ctx.db.get(ask._id))!);
         await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: "reopened" } });
         await notify(ctx, c, ask.fromLogin, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, text: `${c.login} took back the answer to “${ask.text}”` });
         return { ok: true, id: ask.askId, state: "open", say: `Taken back. ${ask.fromLogin} was told.` };
       }
+      if (a.version !== undefined && ask.state === "open" && (ask.handling?.state !== "taken" || ask.handling.version !== a.version)) return fail(409, "moved_on", `You no longer have question ${ask.askId}. Stop here.`);
+      const words = !["yes", "no", "counter", "done", "withdraw"].includes(word);
       // Anything that is not one of the five words is the answer itself.
-      if (["yes", "no", "counter", "done", "withdraw"].includes(word)) a = { ...a, answer: word };
+      if (!words) a = { ...a, answer: word };
       else if (askCan(ask, c.login) === "settle") return fail(400, "yes_or_no", "They suggested something else. Say yes or no to it.");
       else a = { ...a, answer: "done", text: [a.answer.trim(), a.text?.trim()].filter(Boolean).join(" ") };
       const state = a.answer === "withdraw" ? "withdrawn" : a.answer;
@@ -170,8 +177,11 @@ export const PEOPLE: Op[] = [
       if (a.answer === "withdraw" ? can !== "withdraw" && can !== "settle" : can === "withdraw") return fail(403, "not_recipient", can === "withdraw" ? "You asked this. You can withdraw it, not answer it." : `${ask.fromLogin} asked this. Only they can withdraw it.`);
       if (a.answer === "counter" && !a.text?.trim()) return fail(400, "text_needed", "Say what you suggest instead.");
       if (a.answer === "counter" && can === "settle") return fail(409, "answer_the_suggestion", "They already suggested something else. Say yes or no to it.");
+      const no = can === "answer" && a.answer === "done" ? refuseAnswer(ask, c.person, words ? "words" : "done") : null;
+      if (no) { const { error, say, ...more } = no; return fail(409, error, say, more); }
       const text = a.text ? sanitizeOneLine(a.text, MAX_ASK_LENGTH) : undefined;
       await ctx.db.patch(ask._id, { state, repliedBy: c.actor, updatedAt: c.now, ...(a.answer === "counter" ? { counterText: text } : text ? { replyText: text } : {}) });
+      await settled(ctx, c, ask, state);
       await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: state, text } });
       const other = can === "settle" ? (ask.repliedBy ?? "").split("/")[0] : ask.fromLogin;
       if (state !== "withdrawn") await notify(ctx, c, other, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, needsYou: state === "counter", text: `${c.login}: ${state === "done" && text ? text : ({ yes: "Yes", no: "No", counter: "Suggests", done: "Done" } as Record<string, string>)[state] + (text ? `, ${text}` : "")} — “${ask.text}”` });

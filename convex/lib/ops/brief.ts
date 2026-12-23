@@ -71,6 +71,13 @@ const SHORT: Record<string, (r: any) => Short> = {
     say: r.asks.length ? `${some(r.asks.length, "question")}.` : "No questions.",
     lines: r.asks.map((a: any) => cut(`${a.id} · ${a.from} to ${a.to === "@all" ? "everyone" : a.to} · ${a.text}${a.reply ? ` · answer: ${a.reply}` : ""} · [${a.can === "answer" ? "waits for you" : a.can === "settle" ? "you decide" : a.state === "open" || a.state === "counter" ? "waits" : a.state}, ${ago(a.at, r.at)}]`, 320)),
   }),
+  "ask.queue": (r) => ({
+    say: r.total ? `${some(r.total, "question")} to deal with.${r.on ? "" : " Handling them automatically is switched off."}` : "No question waits.",
+    lines: [
+      ...r.asks.map((a: any) => cut(`${a.id} from ${a.from} · ${a.state === "person" ? `for a person: ${a.whyText}` : a.state === "taken" ? `${a.takenBy} is on it` : a.late ? "free, nobody has started" : "free"} · ${a.text.length > 140 ? `${cut(a.text, 120)} [cut; all of it: lattice ask queue --json]` : cut(a.text)}`, 420)),
+      ...(r.next ? [`more: lattice ask queue --after ${r.next}`] : []),
+    ],
+  }),
   "inbox.list": (r) => {
     const news = r.notices.filter((n: any) => !n.read);
     return {

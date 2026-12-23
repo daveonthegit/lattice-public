@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalQuery, type QueryCtx } from "./_generated/server";
 import { DAY_MS, UNANNOUNCED_GRACE_MS } from "./lib/constants";
 import { shutRepos } from "./lib/access";
+import { handlingOf, held } from "./lib/asks";
 import type { LookAsk, LookData, LookIntent } from "./lib/lookRenderer";
 import { normalizeLogin, normalizeRepo } from "./lib/sanitize";
 import { requireTenant } from "./lib/tenantScope";
@@ -204,6 +205,7 @@ export async function buildLook(
       repliedBy: a.repliedBy,
       ref: a.ref,
       createdAt: a.createdAt,
+      ...(a.state === "open" && held(handlingOf(a), now) ? { held: true } : {}),
     });
   }
   const asksForYou = [...askMap.values()].sort(

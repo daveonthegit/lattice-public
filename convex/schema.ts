@@ -98,6 +98,12 @@ export const projectVisionValidator = v.object({
   successMeasures: v.optional(v.array(v.string())),
 });
 
+/** What proves one part of a request. */
+const evidenceValidator = v.object({
+  part: v.string(), place: v.optional(v.string()), where: v.string(), shows: v.string(),
+  ref: v.optional(v.string()), left: v.optional(v.string()), by: v.string(), at: v.number(),
+});
+
 export default defineSchema({
   ...coordTables,
 
@@ -227,9 +233,29 @@ export default defineSchema({
     fromLogin: v.string(),
     to: v.string(), // login or "@all"
     text: v.string(),
+    /** The same text with its lines, when it had more than one. */
+    body: v.optional(v.string()),
     ref: v.optional(v.string()),
     tenant: v.optional(v.string()),
     state: askStateValidator,
+    /** Who deals with it, and how far that is. Absent on older rows: see lib/asks.ts. */
+    handling: v.optional(v.object({
+      state: v.union(v.literal("free"), v.literal("taken"), v.literal("person")),
+      /** Whose agents have it, or who decides. */
+      login: v.optional(v.string()),
+      runner: v.optional(v.string()), actor: v.optional(v.string()), until: v.optional(v.number()),
+      /** Goes up each time it changes hands, so an old claim is refused. */
+      version: v.number(),
+      lapses: v.number(), nudges: v.number(),
+      why: v.optional(v.array(v.string())), note: v.optional(v.string()), approvalId: v.optional(v.string()),
+      report: v.optional(v.object({ text: v.string(), by: v.string(), at: v.number() })),
+      evidence: v.optional(v.array(evidenceValidator)),
+      cleared: v.optional(v.object({ by: v.string(), at: v.number(), note: v.optional(v.string()) })),
+      told: v.optional(v.array(v.object({ event: v.string(), login: v.string(), runner: v.string(), at: v.number(), shown: v.boolean() }))),
+      over: v.optional(v.boolean()),
+    })),
+    /** When someone has to look again. */
+    dueAt: v.optional(v.number()),
     replyText: v.optional(v.string()),
     counterText: v.optional(v.string()),
     repliedBy: v.optional(v.string()),
@@ -242,7 +268,9 @@ export default defineSchema({
     .index("by_fromLogin_state", ["fromLogin", "state"])
     .index("by_tenant_state", ["tenant", "state"])
     .index("by_tenant_to_state", ["tenant", "to", "state"])
-    .index("by_tenant_fromLogin_state", ["tenant", "fromLogin", "state"]),
+    .index("by_tenant_fromLogin_state", ["tenant", "fromLogin", "state"])
+    .index("by_tenant_ref", ["tenant", "ref"])
+    .index("by_state_dueAt", ["state", "dueAt"]),
 
   gh_activity: defineTable({
     repo: v.string(),
@@ -420,12 +448,7 @@ export default defineSchema({
       v.object({ actor: v.string(), branch: v.optional(v.string()), /** Where the work was, when that branch had nothing of its own yet. */ from: v.optional(v.string()), at: v.number(), stopped: v.boolean() }),
     ),
     /** What proves each part of the request, kept with the words of that part (lib/coverage). */
-    evidence: v.optional(
-      v.array(v.object({
-        part: v.string(), place: v.optional(v.string()), where: v.string(), shows: v.string(),
-        ref: v.optional(v.string()), left: v.optional(v.string()), by: v.string(), at: v.number(),
-      })),
-    ),
+    evidence: v.optional(v.array(evidenceValidator)),
     proof: v.optional(
       v.object({ kind: v.union(v.literal("merged"), v.literal("said")), ref: v.optional(v.string()), at: v.number() }),
     ),

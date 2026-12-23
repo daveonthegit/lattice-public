@@ -282,6 +282,8 @@ reply: lattice reply a12x yes|no|counter "<text>" | more: lattice look --all
 }
 ```
 
+An open ask that an agent has taken carries `"held": true`; leave it to that agent.
+
 ---
 
 ### `POST /api/landings` (`lattice land`)
@@ -331,6 +333,8 @@ Opens an ask directed to a login or `@all`, scoped to the caller's authenticated
 - `text` (string, required; up to 2,000 characters. Longer text is refused with `400 text_too_long`, never cut)
 - `ref` (string, optional; assignment ID, intent ID, landing ID, or PR URL)
 
+The same open question from the same person to the same person is one question: a repeat returns the first. To take, report on or hand over a question, use the shared actions `ask.queue`, `ask.take`, `ask.report`, `ask.handoff` and `ask.told` ([actions.md](actions.md#questions-are-dealt-with-not-only-shown)).
+
 **Response (`200`):**
 ```json
 {
@@ -357,6 +361,8 @@ Answers an ask within the caller's authenticated organization (`tenant`). Requir
 - `askId` (string, required)
 - `decision` (`"yes" | "no" | "counter" | "done" | "withdrawn"`, required)
 - `text` (string, required for `"counter"`, optional otherwise)
+
+`done` claims that the work happened, so an agent gets `409` with `say` when it cannot be claimed: `parts_unresolved` when the question has several parts without evidence, `needs_person` when a person has to decide first. The person who asked is told of every answer.
 
 **Response (`200`):**
 ```json

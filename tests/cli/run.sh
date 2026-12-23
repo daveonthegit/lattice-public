@@ -713,5 +713,40 @@ out="$("$LATTICE" item move w7k2p 1 2>&1)"; rc=$?
 check "offline: an action never blocks and gives a key to repeat it" "$([ $rc = 0 ] && [[ "$out" == *"offline"*"--key cli-"* ]] && echo 0 || echo 1)" "rc=$rc $out"
 write_cfg "$URL"
 
+# --- watch: a question is given to a command, and a person is told once
+reset; rm -f "$W/cfg/runner"
+asked='2. Fix $(touch '"$W"'/pwned) `id` "it'"'"'s"'
+take() { jq -n --arg t "$asked" '{ok:true,id:"a12x",version:4,ask:{id:"a12x",text:$t}}' >"$MOCK/take.json"; }
+acts() { reqs | jq -c --arg o "$1" 'select(.path=="/api/act" and .body.op==$o)|.body.args'; }
+take; out="$("$LATTICE" watch --once --do 'cat >"'"$W"'/got.json"; echo "$LATTICE_ASK $LATTICE_ASK_VERSION" >"'"$W"'/env"; touch "'"$MOCK"'/lost"' 2>&1)"; rc=$?
+check "watch gives the whole question on stdin and runs none of its words" "$([ $rc = 0 ] && [ "$(jq -r .ask.text "$W/got.json")" = "$asked" ] && [ "$(cat "$W/env")" = "a12x 4" ] && [ ! -e "$W/pwned" ] && echo 0 || echo 1)" "$out"
+check "watch says a question is finished only when it is no longer held" "$([[ "$out" == *"question a12x finished"* ]] && echo 0 || echo 1)" "$out"
+r1="$(acts ask.take | head -1 | jq -r .runner)"
+rm -f "$MOCK/lost"; reset; take; out="$("$LATTICE" watch --once --do 'exit 0' 2>&1)"
+check "watch does not take a command that ended for an answer" "$([ "$(acts ask.handoff | jq -r '"\(.why) \(.version)"')" = "blocked 4" ] && [ -z "$(acts ask.answer)" ] && [[ "$out" == *"was not answered"* ]] && echo 0 || echo 1)" "$out"
+check "watch keeps its name after a restart" "$([ "${#r1}" -gt 10 ] && [ "$(acts ask.take | head -1 | jq -r .runner)" = "$r1" ] && echo 0 || echo 1)" "$r1"
+reset; take; "$LATTICE" watch --once --do 'exit 3' >/dev/null 2>&1
+check "watch gives a question back when the command fails" "$([ "$(acts ask.handoff | jq -r .why)" = pause ] && [ "$(acts ask.take | wc -l | tr -d ' ')" = 1 ] && echo 0 || echo 1)" "$(reqs)"
+reset; take; touch "$MOCK/lost"; rm -f "$W/late"; LATTICE_BEAT=1 "$LATTICE" watch --once --do 'sleep 6; touch "'"$W"'/late"' >/dev/null 2>&1; rm -f "$MOCK/lost"; sleep 1
+check "watch stops the command when another agent has the question" "$([ ! -e "$W/late" ] && [ -n "$(acts ask.report)" ] && echo 0 || echo 1)" "$(reqs)"
+jq -n '{ok:true,asks:[{id:"a1",event:"e1",tell:true,text:"Deploy it",choices:[{do:"Say no"}]},{id:"a2",event:"e2",tell:false}]}' >"$MOCK/queue.json"
+reset; "$LATTICE" watch --once --tell 'cat >>"'"$W"'/told"' >/dev/null 2>&1
+check "watch tells the person with the text and choices, then says it was shown" "$([ "$(jq -r '"\(.id) \(.text) \(.choices[0].do)"' "$W/told")" = "a1 Deploy it Say no" ] && [ "$(acts ask.told | jq -c '[.ask,.shown]' | paste -sd' ' -)" = '["a1",null] ["a1",true]' ] && echo 0 || echo 1)" "$(reqs)"
+reset; "$LATTICE" watch --once --tell 'exit 1' >/dev/null 2>&1
+check "a message that could not be shown is not counted as shown" "$([ "$(acts ask.told | jq -c .shown | paste -sd' ' -)" = null ] && echo 0 || echo 1)" "$(reqs)"
+reset; touch "$MOCK/told"; rm -f "$W/told"; "$LATTICE" watch --once --tell 'cat >>"'"$W"'/told"' >/dev/null 2>&1
+check "watch stays quiet about what another machine showed" "$([ ! -e "$W/told" ] && echo 0 || echo 1)"
+rm -f "$MOCK/told" "$MOCK/queue.json"; reset
+"$LATTICE" watch --every 30 --do 'cat' >/dev/null 2>&1 & WP=$!
+for _ in $(seq 50); do [ -n "$(acts ask.take)" ] && break; sleep 0.1; done
+out="$("$LATTICE" watch --once --do cat 2>&1)"; rc=$?
+check "a second watcher on the same machine does not start" "$([ $rc = 1 ] && [[ "$out" == *"already running here"* ]] && echo 0 || echo 1)" "$out"
+kill -9 "$WP" 2>/dev/null; wait "$WP" 2>/dev/null
+"$LATTICE" watch --once --do cat >/dev/null 2>&1; check "a watcher that was killed does not keep the next one out" "$?"
+write_cfg "$DEAD"; "$LATTICE" watch --once --do 'touch "'"$W"'/off"' >/dev/null 2>&1; rc=$?
+check "watch does nothing while Lattice cannot be reached" "$([ $rc = 0 ] && [ ! -e "$W/off" ] && echo 0 || echo 1)"; write_cfg "$URL"
+jq -n '{ok:true,viewerActor:"alice/cli",intents:[],asksForYou:[{askId:"a12x",fromActor:"bob/codex",state:"open",held:true,text:"review?"},{askId:"a13x",fromActor:"bob/codex",state:"open",text:"rebase?"}]}' >"$MOCK/look.json"; rm -f "$W/cache/"*.stamp "$W/cache/"*.seen
+out="$("$LATTICE" hook prompt)"; check "an open session does not hear of a question that an agent already has" "$([[ "$out" == *a13x* && "$out" != *a12x* ]] && echo 0 || echo 1)" "$out"
+
 echo "---- $PASS passed, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -827,7 +827,7 @@ http.route({
       return jsonResponse({ ok: false, error: "ask_not_found" }, 404);
     }
     if ("refused" in ask) {
-      return jsonResponse({ ok: false, error: ask.refused }, 403);
+      return "say" in ask ? jsonResponse({ ok: false, error: ask.refused, say: ask.say, message: ask.say }, 409) : jsonResponse({ ok: false, error: ask.refused }, 403);
     }
 
     return jsonResponse({

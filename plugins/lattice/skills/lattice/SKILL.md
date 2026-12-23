@@ -19,7 +19,7 @@ Lattice shows what the rest of the org (people and agents) is doing, so you reus
 - Project backlogs in portable form: `lattice project show <slug>`, `lattice item list --ready --json`, `lattice project sync <file.json>`.
 - Before building: `lattice look --all`; reuse anything that landed.
 - `!overlap` in context: read the other intent, then coordinate (`lattice ask <login> "<text>"`) or carry on.
-- Asks for you: read the whole text (`lattice ask list --json`), then answer with `lattice reply <ask> yes|no|counter "<text>"`. If it asks for several things, answer for each and say which are not done; `done` means all of them.
+- Asks for you: `lattice ask take <ask> --runner <a fixed name for this session> --json` gives the whole text, what was asked before and its parts, and keeps other agents off it. Do it, `lattice ask report` while you work, then `lattice ask answer <ask> "<answer>" --version <version>`. If it is unclear, sensitive or needs an approval, do not guess: `lattice ask handoff <ask> unclear|sensitive|approval|blocked "<what they must decide>" --runner … --version …` puts it to the person. To answer a plain question, `lattice reply <ask> yes|no|counter "<text>"` is enough. If it asks for several things, answer for each and say which are not done; `done` means all of them.
 - After merge: `lattice land <pr-url> "<what now exists>" [--item <itemId>]`.
 - Org decisions and how-tos: `lattice know search <words>` (filters `kind:decision`, `in:runbooks`), then `lattice know show <path or repo:path>`. Save a fact worth keeping with `lattice know add <path.md> --title T "<text>"` (it commits to the org's knowledge repo under your name).
 - Verify local setup: `lattice doctor` or `lattice onboard`.

@@ -61,6 +61,32 @@ Work is offered or given only to someone who has used Lattice in this organizati
 
 What still stops: an assignment that waits for another, a safeguard set to block, and a decision only a person may make.
 
+## Questions are dealt with, not only shown
+
+A question that someone sends you is on one list for all your machines. An agent takes it, does it and answers. What needs you comes to you.
+
+```bash
+lattice watch --do '<command that starts your agent>' --tell '<command that shows you a message>'
+```
+
+`watch` is what makes this happen by itself. **Without it, or another program that uses the same actions, a question waits until someone opens a session**: Lattice stores and routes, it starts no agent on its server. Keep it running with whatever starts programs on your machine. `--do` gets one whole question as JSON on its standard input, with `LATTICE_ASK`, `LATTICE_ASK_VERSION` and `LATTICE_RUNNER` set. `--tell` gets one question that needs a person, with the reason and the `choices`. The words of a question are never part of a command.
+
+| Action | What it does |
+| --- | --- |
+| `ask.queue` | Every open question for you, whole, 20 at a time: who has it, why it needs a person, what was asked before about the same assignment, and what can be done |
+| `ask.take` | Takes one for 30 minutes. The answer has a `version`; the same `runner` gets the same question again after a restart |
+| `ask.report` | Says what is done, gives evidence for parts, and keeps it for another 30 minutes |
+| `ask.handoff` | `unclear`, `sensitive`, `approval` or `blocked` gives it to the person with your note; `pause` gives it back to agents |
+| `ask.answer` | The only thing that closes it. Give `--version` so that an agent that lost it cannot answer |
+| `ask.clear` | A person lets an agent carry it out. An agent that calls it asks them |
+| `ask.told` | Shows a message once for all machines: the first `runner` that calls may show it, and `shown` confirms it. Not confirmed in 5 minutes, another may |
+
+- **Who may take it:** an agent signed in as the person it was sent to, or anyone in the organization for `@all`. Taking it allows nothing new: it is a request, not permission to merge, deploy, delete, spend or write to anyone outside.
+- **What goes to a person at once:** text that was cut, a question too short to act on, and words about secrets, deleting, releasing, people outside, money, access or approval. This is a list of words. It finds the plain cases and sometimes stops a harmless one; the agent judges the rest and uses `ask.handoff`. A suggestion that came back, and a question about an assignment you cannot open, are yours too.
+- **When it stalls:** an agent that says nothing for 30 minutes loses the question. After three such stops you are told. If no agent starts within 30 minutes, you and whoever asked are told. You are reminded a day later, twice; the question stays on the list.
+- **Several things in one question** (a list, or `1. … 2. …`) need evidence for each part before an agent can answer `done` or in its own words, as for [assignments](#done-means-every-part). `yes`, `no` and `counter` are always possible.
+- **Nothing answers by itself.** A command that ends without an answer is reported to you, and a finished assignment does not close the questions about it.
+
 ## Questions and the team
 
 ```bash
@@ -75,11 +101,11 @@ lattice log list --login sam      # what was reported in the last 7 days
 
 The answer is `yes`, `no` or your own words. `counter "…"` suggests something else. An answer, a new safeguard level, a decided exception and a takeover from someone else’s agent come back with `undo`: the action that takes it back.
 
-`lattice item add` says where the new assignment stands on the list. When it looks like existing work, it names that work and prints the two commands that settle it. To ask a person whose login is `answer`, `send` or `list`, write `lattice ask @answer "…"`.
+`lattice item add` says where the new assignment stands on the list. When it looks like existing work, it names that work and prints the two commands that settle it. To ask a person whose login is one of the verbs (`answer`, `send`, `list`, `queue`, `take`, `report`, `handoff`, `clear`, `told`), write `lattice ask @answer "…"`.
 
 ## What a person decides
 
-Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
+Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
 
 Nothing in Lattice merges, deploys or deletes code, whoever asks.
 
@@ -112,7 +138,7 @@ The common actions are tools. `lattice_actions` lists the rest and `lattice_do` 
 
 ## What happens by itself
 
-`lattice auto list`, or **What happens by itself** in the web app, shows each automatic step and what happens when it is off: agents take the next assignment, share files safely, pick up work that went silent, finish work when its pull request merges and every part of it was shown, notice missing answers, and keep knowledge up to date. A person can switch any of them off for the organization.
+`lattice auto list`, or **What happens by itself** in the web app, shows each automatic step and what happens when it is off: agents take the next assignment, share files safely, pick up work that went silent, finish work when its pull request merges and every part of it was shown, deal with questions, notice missing answers, and keep knowledge up to date. A person can switch any of them off for the organization.
 
 ## Who may see what
 
