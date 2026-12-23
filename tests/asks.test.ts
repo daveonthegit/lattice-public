@@ -5,7 +5,7 @@ import { internal } from "../convex/_generated/api";
 import { ASK_LATE_MS, ASK_LEASE_MS, MAX_LAPSES, personReasons, TELLING_MS } from "../convex/lib/asks";
 import { MAX_ASK_LENGTH } from "../convex/lib/constants";
 import { createAuthedUser } from "./helpers";
-import { agent, team, type Hand } from "./team";
+import { agent, person, team, type Hand } from "./team";
 
 const T0 = 1_797_000_000_000, MIN = 60_000, HOUR = 60 * MIN;
 const PLAIN = "Rename the settings label to Reading size";
@@ -125,6 +125,25 @@ describe("what needs a person", () => {
     expect(await jordan.act("ask.clear", { ask: id })).toMatchObject({ ok: false });
     expect(await alex.act("approval.decide", { approval: asked.asked, answer: "agree", note: "Only that branch" })).toMatchObject({ ok: true });
     expect(await take()).toMatchObject({ id, ask: { cleared: { by: "alex-demo", note: "Only that branch" } } });
+  });
+
+  it("lets no agent agree, and nobody else it could have gone to", async () => {
+    const { t, send, take, row, alex, alexAgent, jordanAgent, samAgent } = await desk();
+    const sam = await person(t, "sam"), state = async (id: string) => (await row(id)).handling;
+    const own = await send("Merge the margins branch when it is green"), { approvals: [a] } = await alex.read("inbox.list");
+    for (const h of [alexAgent, jordanAgent, samAgent, sam]) expect(await h.act("approval.decide", { approval: a.id, answer: "agree" }), h.actor).toMatchObject({ ok: false });
+    expect(await sam.act("ask.clear", { ask: own })).toMatchObject({ ok: false, status: 404 });
+    expect(await state(own)).toMatchObject({ state: "person", login: "alex-demo" });
+    // Sent to everyone, but alex-demo has it: sam could have taken it, and still may not decide.
+    const all = await send(PLAIN, { to: "@all" }), got = await take("mac-1", all);
+    expect(await alexAgent.act("ask.handoff", { ask: all, runner: "mac-1", version: got.version, why: "approval", text: "Is this the agreed name?" })).toMatchObject({ ok: true, state: "person" });
+    expect(await sam.act("ask.clear", { ask: all })).toMatchObject({ ok: false, status: 403, error: "not_yours" });
+    await samAgent.act("ask.clear", { ask: all });
+    for (const p of (await sam.read("inbox.list")).approvals) expect(await sam.act("approval.decide", { approval: p.id, answer: "agree" })).toMatchObject({ ok: false });
+    expect(await state(all)).toMatchObject({ state: "person", login: "alex-demo" });
+    expect((await state(all))!.cleared).toBeUndefined();
+    expect(await alex.act("ask.clear", { ask: all })).toMatchObject({ ok: true });
+    expect(await state(all)).toMatchObject({ state: "free", cleared: { by: "alex-demo" } });
   });
 
   it("stays open when the person refuses, and closes the request when they answer instead", async () => {
