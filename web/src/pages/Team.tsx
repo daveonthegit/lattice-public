@@ -180,8 +180,8 @@ export function DonePage() {
 
 const DID: Record<string, (n: number) => string> = { "item.finished": (n) => `marked ${n} assignments done`, "item.done": (n) => `finished ${n} assignments`, "project.item.created": (n) => `added ${n} assignments`, "project.item.updated": (n) => `changed the details of ${n} assignments`, "item.move": (n) => `moved ${n} assignments`, "item.plan": (n) => `planned files for ${n} assignments`, landing: (n) => `merged ${n} pull requests` };
 export function LogPage() {
-  const [params, setParams] = useSearchParams(), login = params.get("by") ?? "", look = useLook(), days = Number(params.get("days") ?? 7), { names = {} } = useApp(), who = useWho(), whose = useWhose(), named = useNamed();
-  const p = useParts<LogEntry>("log.list", { days, ...(login ? { login } : {}), ...(look.q ? { q: look.q } : {}) }, (r) => r.log as LogEntry[]), r = p.first, [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const [params, setParams] = useSearchParams(), login = params.get("by") ?? "", look = useLook(), days = Number(params.get("days") ?? 7), project = params.get("project") ?? "", { names = {} } = useApp(), who = useWho(), whose = useWhose(), named = useNamed();
+  const p = useParts<LogEntry>("log.list", { days, ...(project ? { project } : {}), ...(login ? { login } : {}), ...(look.q ? { q: look.q } : {}) }, (r) => r.log as LogEntry[]), r = p.first, [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   useTitle("Activity");
   const put = (k: string, v: string) => setParams((o) => { if (v) o.set(k, v); else o.delete(k); return o; }, { replace: true });
   // One heading for each day. The parts are joined first, so the end of one never splits what belongs together.
@@ -192,7 +192,7 @@ export function LogPage() {
   const fold = (rows: LogEntry[], on: boolean, closed: string) => <button className="more inline" aria-expanded={on} onClick={() => setOpen((o) => toggled(o, rows))}>{on ? "Show less" : closed}</button>;
   return (
     <main className="wide even">
-      <div className="phead row-h"><div><h1>Activity</h1><p>What people, agents and GitHub reported, newest first.</p></div>
+      <div className="phead row-h"><div><h1>Activity</h1><p>What people, agents and GitHub reported, newest first.{project ? <> Only <Link className="lnk" to={`/p/${project}`}>this project</Link>. <button className="lnk0" onClick={() => put("project", "")}>Show every project</button></> : null}</p></div>
         <div className="filters" role="group" aria-label="How far back">{[1, 7, 30, 0].map((d) => <button key={d} aria-pressed={days === d} onClick={() => put("days", d === 7 ? "" : String(d))}>{d === 0 ? "All" : d === 1 ? "1 day" : `${d} days`}</button>)}</div></div>
       <div className="tools"><Look look={look} label="Search activity" /><Pick label="Whose" value={login} options={[["", "Everyone"], ...Object.keys(names).map((l): [string, string] => [l, who(l)]), ["lattice", "Lattice"]]} onPick={(v) => put("by", v)} /></div>
       {!r ? <Waiting /> : !r.ok ? <Failed say={r.say} /> : !sections.length ? p.more ? <p className="calm">Nothing {look.q ? `with “${look.q}” ` : ""}since {day(p.last!.readTo as number)}. There is older activity.</p> : look.q ? <NoMatch q={look.q} onClear={() => look.set("")} /> : <Empty title="Nothing was reported"><p>No report does not mean nothing happened.</p></Empty> : sections.map((g) => (

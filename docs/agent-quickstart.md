@@ -31,6 +31,8 @@ lattice project list --json
 
 Verify `"contract": "lattice-project/1"` and inspect `.capabilities` before writing.
 
+Know only a name, or have no clone yet? Set `LATTICE_ORG=<github-org>` and run `lattice project find "<name>"`. It answers with one project, or with the ones that may be meant. See [Find a project before you have its code](actions.md#find-a-project-before-you-have-its-code).
+
 ## 3. Read Shared Project Vision & Backlog
 
 ```bash

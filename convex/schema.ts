@@ -350,6 +350,8 @@ export default defineSchema({
     projectId: v.string(), // lowercase slug, e.g. platform-v2
     name: v.string(),
     summary: v.optional(v.string()),
+    /** Other names people use for it, such as a service or an earlier name. */
+    aliases: v.optional(v.array(v.string())),
     status: projectStatusValidator,
     repos: v.array(v.string()),
     lead: v.optional(v.string()),
@@ -423,6 +425,10 @@ export default defineSchema({
     handoffAt: v.optional(v.number()),
     // One order for the whole team, across projects. Absent until first ranked.
     stackRank: v.optional(v.number()),
+    /** The order inside its own project. Absent until that project gets an order of its own; until then the project follows the list of the team, which this never changes. */
+    planRank: v.optional(v.number()),
+    /** Where it stood before its last move, for Undo. */
+    planBack: v.optional(v.object({ at: v.number(), above: v.optional(v.string()), below: v.optional(v.string()) })),
     movedBy: v.optional(v.string()),
     movedAt: v.optional(v.number()),
     movedFrom: v.optional(v.number()),

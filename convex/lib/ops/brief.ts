@@ -50,6 +50,11 @@ function question(a: any, now: number, whole = false) {
   return `${a.id} · ${a.from} to ${a.to === "@all" ? "everyone" : a.to} · ${cut(a.text, max)}${lost(a)}${a.reply ? ` · answer: ${cut(a.reply, max)}` : ""}${short ? ` [cut; all of it: lattice do ask.show ${a.id}]` : ""} · [${a.can === "answer" ? "waits for you" : a.can === "settle" ? "you decide" : a.state === "open" || a.state === "counter" ? "waits" : a.state}, ${ago(a.at, now)}]`;
 }
 
+/** A plan has its own numbers. They are never the numbers of the list of the team. */
+const planned = (v: ItemView, now: number) => row({ ...v, n: null }, now).replace(/^/, `${v.plan ?? "–"}. `);
+/** Where a page stands comes before what it says. */
+const known = (p: any) => cut(`page ${p.id} · ${p.title} · [${p.says}${p.why ? `: ${p.why}` : ""}]${p.replacedBy ? ` · now: ${p.replacedBy.id}` : ""}`, 320);
+
 export interface Short { say: string; lines: string[] }
 const SHORT: Record<string, (r: any) => Short> = {
   "stack.list": (r) => ({
@@ -69,6 +74,30 @@ const SHORT: Record<string, (r: any) => Short> = {
     say: r.projects.length ? `${some(r.total, "project")}.` : "No project yet.",
     lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.silent ? `, ${p.silent} without a report` : ""}${p.milestone ? `, now: ${p.milestone.title}${p.milestone.pressing ? ` (${p.milestone.pressing})` : ""}` : ""}`, 260)),
   }),
+  "project.find": (r) => ({
+    say: r.say,
+    lines: [
+      `you: ${r.you.login}${r.you.agent ? `, through ${r.you.agent}` : ""}, in ${r.you.org}`,
+      ...(!r.match ? r.candidates.map((p: any) => cut(`${p.id} · ${p.name}${p.status === "active" ? "" : ` · [${p.status}]`}${p.goal ? ` · ${p.goal}` : ""} · ${p.why}`, 300)) : [
+        ...(r.match.goal ? [cut(`goal: ${r.match.goal}`, 400)] : []), ...(r.match.now ? [cut(`now: ${r.match.now.title}`)] : []),
+        ...r.repos.map((x: any) => cut(`repository ${x.repo} · ${x.access === "write" ? "you may change it" : x.access === "read" ? "you may read it" : "access not confirmed"}${x.clone ? ` · git clone ${x.clone}` : x.say ? ` · ${x.say}` : ""}`, 300)),
+        ...r.setup.map(known), ...r.plan.map((v: ItemView) => planned(v, r.at)), ...r.do.map((x: string) => `then: ${x}`),
+      ]),
+    ],
+  }),
+  "project.open": (r) => ({
+    say: `“${r.project.name}”: ${some(r.counts.all, "assignment")} in the plan, ${r.counts.active} active, ${r.counts.ready} ready. ${r.needs.count ? `${some(r.needs.count, "thing")} for you.` : "Nothing waits for you."}`,
+    lines: [
+      ...(r.project.goal ? [cut(`goal: ${r.project.goal}`, 400)] : []), ...(r.now ? [cut(`now: ${r.now.title} · ${r.now.total - r.now.open} of ${r.now.total} done`)] : []),
+      ...r.plan.map((v: ItemView) => planned(v, r.at)), ...(r.total > r.plan.length ? [`and ${r.total - r.plan.length} more: lattice project plan ${r.project.id}`] : []),
+      ...r.needs.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text}`, 320)), ...r.needs.asks.map((a: any) => question(a, r.at)),
+      ...r.changes.rows.map((x: any) => cut(`changed: ${x.item ? `${x.item.title} · ` : ""}${x.text} (${ago(x.at, r.at)})`, 260)),
+      ...(r.knowledge.total ? [`knowledge: ${some(r.knowledge.total, "page")}, ${r.knowledge.check} to check (lattice project knowledge ${r.project.id})`] : []),
+    ],
+  }),
+  "project.plan": (r) => ({ say: r.items.length ? `${some(r.total, "assignment")}, in the order of the project.` : "Nothing in this part of the plan.", lines: r.items.map((v: ItemView) => planned(v, r.at)) }),
+  "project.knowledge": (r) => ({ say: r.pages.length ? `${some(r.total, "page")}, ${r.counts.check} to check.` : "Nothing is written down here yet.", lines: r.pages.map(known) }),
+  "project.mine": (r) => ({ say: r.projects.length ? `${some(r.total, "project")}, yours first.` : "No open project.", lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.open} open, ${p.active} active${p.needs ? ` · ${some(p.needs, "thing")} for you` : ""}`, 260)) }),
   "project.roadmap": (r) => ({
     say: `“${r.project.name}”: ${r.progress.done} of ${r.progress.total} done, ${r.progress.proved} proved by a merge, ${r.blockers.filter((b: any) => b.kind !== "silent").length} held up${r.blockers.some((b: any) => b.kind === "silent") ? `, ${r.blockers.filter((b: any) => b.kind === "silent").length} without a report` : ""}.`,
     lines: [
@@ -117,7 +146,7 @@ const SHORT: Record<string, (r: any) => Short> = {
 };
 
 /** Where each list keeps its rows. */
-const ROWS: Record<string, string> = { "stack.list": "items", "done.list": "items", "project.list": "projects", "repo.list": "repos", "ask.list": "asks" };
+const ROWS: Record<string, string> = { "stack.list": "items", "done.list": "items", "project.list": "projects", "repo.list": "repos", "ask.list": "asks", "project.plan": "items", "project.knowledge": "pages", "project.mine": "projects" };
 
 /** Undefined where the full answer is already the short one. */
 export function briefly(op: string, r: Outcome): Short | undefined {

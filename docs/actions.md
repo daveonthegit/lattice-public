@@ -25,6 +25,29 @@ lattice item done w7k2p "Text size and margins are kept" --pr https://github.com
 
 `next` and `item start` answer with everything needed to begin: the project's goal, what the assignment waits for, who is changing its files, what to read first and which safeguards apply. `item context` gives the same without starting.
 
+## Find a project before you have its code
+
+```bash
+export LATTICE_ORG=acme                    # outside a clone, say which organization
+lattice project find "Payments"            # a name, another name, a repository, its address, or a few words
+lattice project open pay                   # goal, milestones, plan, what needs you, who takes part
+lattice project knowledge pay              # what is known, where it is from and how far to trust it
+lattice next --project pay                 # the first assignment of that plan that can start
+```
+
+`project find` needs a sign-in and starts nothing. It says who you are here, which project fits and why, its repositories and whether you may open each one. The address to clone is given only for a repository that GitHub confirmed for you: that a project uses a repository gives nobody access to it. When several projects fit, or only a few words do, `match` is empty and `candidates` lists them: ask which one is meant. A finished project is named, never opened, and a repository of another owner with the same name does not count. `lattice project edit pay --aliases "checkout"` adds another name that people use.
+
+`project mine` lists the projects you may want to open, `project plan` the whole plan with `--filter` and `--q`. The pages in the web app are the same answers.
+
+## Each project has its own order
+
+`project.move` changes the order of one project's plan: `lattice project move w7k2p 1`, or `--above` or `--below` another assignment.
+
+- **A person decides.** An agent that calls it suggests the move, with its reason. Nothing changes until a person agrees, and then the assignment goes next to the neighbour that was named, also when places changed since. When that neighbour is gone, the answer says so.
+- **Nothing is migrated.** Until its first change a project shows the order that its assignments have on the team's list. The first change keeps that order as the project's own. The team's list is never changed by it, so the earlier order is still there.
+- **Two orders, two commands.** `lattice next` follows the team's list, as before. `lattice next --project pay` follows the plan of that project. On the team's list agents may still move work; that no longer changes a project's plan, and neither does a new priority or closing work and opening it again. When a person moves work there, a project without an order of its own follows.
+- New work joins the end of a plan. A part that is split off stands below its original.
+
 ## Done means every part
 
 A brief that lists two or more things, or names a screen, is closed part by part. `item show`, `item context`, `item start` and `next` return the numbered `parts`, what is `unresolved`, and `followUps`: the questions about the assignment that you are part of, with their answers.
@@ -124,7 +147,7 @@ The answer is `yes`, `no` or your own words. `counter "…"` suggests something 
 
 ## What a person decides
 
-Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
+Some actions are marked *a person decides* (`person: true` in `/api/ops`): the order of a project's plan, what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
 
 Nothing in Lattice merges, deploys or deletes code, whoever asks.
 

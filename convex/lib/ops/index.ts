@@ -7,6 +7,7 @@ import { GUARDS, sightOf } from "./guards";
 import { HANDLE } from "./handle";
 import { KNOW } from "./know";
 import { approvalView, askForApproval, PEOPLE } from "./people";
+import { PLAN } from "./plan";
 import { ROADMAP } from "./roadmap";
 import { checkArgs, fail, inputSchema, opt, pick, str, usage, write, type Caller, type Op, type Outcome } from "./types";
 import { TEAM } from "./team";
@@ -35,7 +36,7 @@ const DECIDE: Op = write({
   },
 });
 
-export const ALL: Op[] = [...WORK, ...ROADMAP, ...KNOW, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
+export const ALL: Op[] = [...WORK, ...ROADMAP, ...PLAN, ...KNOW, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
 export const OPS = new Map(ALL.map((o) => [o.name, o]));
 
 /** Plain descriptions of every action, for command line help and tool lists. */

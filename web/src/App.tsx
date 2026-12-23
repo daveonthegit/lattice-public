@@ -11,6 +11,7 @@ import { IntentPage } from "./pages/Intent";
 import { KnowledgePage } from "./pages/Knowledge";
 import { KnowledgeDocPage } from "./pages/KnowledgeDoc";
 import { ProjectDetailPage } from "./pages/ProjectDetail";
+import { HomePage, ProjectPage } from "./pages/Project";
 import { ProjectsPage } from "./pages/Projects";
 import { SignInsPage } from "./pages/SignIns";
 import { ChangePage } from "./pages/Changes";
@@ -18,7 +19,6 @@ import { ApprovalPage } from "./pages/ForYou";
 import { ReaderPage } from "./pages/Reader";
 import { ProjectsRoad, RoadmapPage } from "./pages/Roadmap";
 import { AutomationsPage, ChangesPage, ProfilePage, ResultsPage, SafeguardPage, SafeguardsPage } from "./pages/Safeguards";
-import { StackPage } from "./pages/Stack";
 import { StartPage, VaultChanges, VaultHome, VaultMap, VaultPages, VaultSources, VaultYours } from "./pages/Vault";
 
 export function App() {
@@ -40,8 +40,13 @@ export function App() {
           ) : (
             <Shell session={session} org={info.org} viewer={info.login} onSignOut={() => setSession(null)}>
               <Routes>
-                <Route index element={<StackPage />} />
-                <Route path="a/:id" element={<StackPage />} />
+                <Route index element={<HomePage />} />
+                <Route path="work" element={<HomePage list />} />
+                <Route path="p/:projectId" element={<ProjectPage />} />
+                <Route path="p/:projectId/a/:id" element={<ProjectPage />} />
+                <Route path="p/:projectId/knowledge" element={<ProjectPage tab="knowledge" />} />
+                <Route path="p/:projectId/people" element={<ProjectPage tab="people" />} />
+                <Route path="a/:id" element={<HomePage list />} />
                 <Route path="activity" element={<LogPage />} />
                 <Route path="projects" element={<ProjectsRoad />} />
                 <Route path="projects/:projectId" element={<RoadmapPage />} />
@@ -77,7 +82,7 @@ export function App() {
                 <Route path="knowledge/*" element={<KnowledgeDocPage />} />
                 <Route path="signins" element={<SignInsPage />} />
                 <Route path="text" element={<AsText />} />
-                <Route path="*" element={<main className="wide"><div className="phead"><h1>There is no page here</h1><p>The address may be old or mistyped. <a className="lnk" href="/">Back to Now</a></p></div></main>} />
+                <Route path="*" element={<main className="wide"><div className="phead"><h1>There is no page here</h1><p>The address may be old or mistyped. <a className="lnk" href="/work">Back to Now</a></p></div></main>} />
               </Routes>
             </Shell>
           )

@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Agent, ago, Empty, Face, file, Stage, Waiting, type ItemView } from "../bits";
-import { useApp, useWho } from "../ctx";
+import { useApp, useNum, useWho } from "../ctx";
 import { age } from "../format";
+import { teamList } from "../lastProject";
 import { Look, More, NoMatch, useLook, useParts } from "../lists";
 import { useAct, useTitle } from "../ops";
 import { Icon } from "../ui";
@@ -17,8 +18,8 @@ interface Stack { at: number; items: ItemView[]; /** Matching the words, by filt
 const LOOKS = 20;
 const FILTERS: Array<[Filter, string]> = [["all", "All"], ["mine", "Yours"], ["person", "Needs attention"], ["free", "Free"]];
 
-export function StackPage() {
-  const { id } = useParams(), { viewer, openNew, from } = useApp(), nav = useNavigate(), narrow = useAlone();
+export function StackPage({ above }: { above?: React.ReactNode }) {
+  const { id } = useParams(), { org, viewer, openNew, from } = useApp(), nav = useNavigate(), narrow = useAlone();
   const [params, setParams] = useSearchParams(), filter = (FILTERS.find(([k]) => k === params.get("show"))?.[0] ?? "all") as Filter;
   const look = useLook(), rows = useParts<ItemView>("stack.list", { filter, ...(look.q ? { q: look.q } : {}) }, (r) => r.items as ItemView[]), stack = rows.first as (Stack & { ok: boolean; say?: string }) | undefined;
   useTitle(id ? undefined : "Now");
@@ -34,9 +35,9 @@ export function StackPage() {
       setTimeout(() => find(30), 50);
       return;
     }
-    nav({ pathname: "/", search: params.toString() });
+    nav({ pathname: teamList(org, viewer), search: params.toString() });
     requestAnimationFrame(() => document.getElementById(`i-${id}`)?.focus({ preventScroll: true }));
-  }, [nav, params, id, from]);
+  }, [nav, params, id, from, org, viewer]);
   useEffect(() => {
     if (!id) return;
     const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("dialog[open]")) close(); };
@@ -48,6 +49,7 @@ export function StackPage() {
   return (
     <main className={`two${id ? " has-open" : ""}`}>
       <div className="listside">
+        {above}
         {narrow ? <div className="phone-you"><ForYou compact bare={!!empty} /></div> : null}
         <div className="lhead" id="work"><h1>Active work</h1>
           {empty ? null : <div className="filters" role="group" aria-label="Show">
@@ -163,7 +165,7 @@ function Row({ i, now, open, moved, viewer, place, total, onGrab, onMove }: { i:
 }
 
 /** The same moves without dragging, for a finger, a keyboard or a long list. */
-function MoveMenu({ place, total, title, onMove, onClose, grip }: { place: number; total: number; title: string; onMove: (to: number) => void; onClose: (back: boolean) => void; grip: React.RefObject<HTMLButtonElement> }) {
+export function MoveMenu({ place, total, title, onMove, onClose, grip }: { place: number; total: number; title: string; onMove: (to: number) => void; onClose: (back: boolean) => void; grip: React.RefObject<HTMLButtonElement> }) {
   const box = useRef<HTMLDivElement>(null), [to, setTo] = useState(String(place)), close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -188,7 +190,8 @@ function MoveMenu({ place, total, title, onMove, onClose, grip }: { place: numbe
 
 const ICON: Record<string, string> = { wait: "hourglass", silent: "clock-circle", ask: "chat-round-line", settle: "intersect-minimalistic", connect: "user-circle" };
 export function NextLine({ i, viewer }: { i: ItemView; viewer: string }) {
-  const who = useWho(), n = i.next;
+  const who = useWho(), num = useNum(), { workAt } = useApp(), n = i.next;
+  if (workAt && n.kind === "wait" && i.waitsOn.length && !i.waitsOn.some((r) => r.dropped)) return <><Icon name="hourglass" size="sm" /><b>Waits for {i.waitsOn.map(num).join(", ")}</b></>;
   if (n.kind === "free") return <span className="quiet">{n.text}</span>;
   if (n.kind === "ask") return <><Icon name={ICON.ask!} size="sm" /><b>{n.who ? n.who === viewer ? "Waits for your answer" : `Waits for ${who(n.who, false)}’s answer` : n.text}</b></>;
   if (ICON[n.kind] && !n.step) return <><Icon name={ICON[n.kind]!} size="sm" /><b>{n.text}</b></>;
@@ -216,7 +219,7 @@ function Done({ items, total, now, q }: { items: ItemView[]; total: number; now:
  * Drags one row by its handle. The row stays under the finger from where it was
  * grabbed; the others step aside. Letting go puts it where it would come to rest.
  */
-function useDrag(box: React.RefObject<HTMLOListElement>, ids: string[], drop: (id: string, before: string | null) => void) {
+export function useDrag(box: React.RefObject<HTMLOListElement>, ids: string[], drop: (id: string, before: string | null) => void) {
   const latest = useRef({ ids, drop });
   useLayoutEffect(() => { latest.current = { ids, drop }; });
   return useCallback((e: React.PointerEvent, id: string) => {

@@ -42,7 +42,8 @@ export function Agent({ i, now, long }: { i: ItemView; now: number; long?: boole
 }
 
 export function ItemLink({ r, children }: { r: { id: string; n?: number | null; title: string }; children?: ReactNode }) {
-  return <Link className="ilink" to={`/a/${r.id}`}>{children ?? <>{r.n ? <span className="num">#{r.n}</span> : null} {r.title}</>}</Link>;
+  const { workAt = "/a/" } = useApp();
+  return <Link className="ilink" to={`${workAt}${r.id}`}>{children ?? <>{r.n && workAt === "/a/" ? <span className="num">#{r.n}</span> : null} {r.title}</>}</Link>;
 }
 
 const STATUS: Record<PageRef["status"], [string, string]> = {

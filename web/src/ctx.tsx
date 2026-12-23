@@ -12,6 +12,8 @@ export interface AppCtx {
   names?: Record<string, string>;
   /** Tells the bar above what this page is called. */
   titled?: (title: string) => void;
+  /** Where an assignment opens. Inside a project it stays beside the plan. */
+  workAt?: string;
   /** Where the open assignment was opened, when that was not the list. */
   from?: { to: string; name: string };
 }
@@ -33,6 +35,12 @@ export function useWho() {
     if (l === "lattice") return "Lattice";
     return l === viewer && you ? you : upper(names[l] ?? l);
   };
+}
+
+/** What to call other work: its number in the list of the team, or, inside a project, its name. The plan there has other numbers. */
+export function useNum() {
+  const { workAt } = useApp();
+  return (r: { n?: number | null; title: string }): string => (workAt || !r.n ? `“${r.title}”` : `#${r.n}`);
 }
 
 /** "Your claude", "Jordan’s codex", "Jordan’s note". */

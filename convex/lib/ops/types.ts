@@ -36,7 +36,7 @@ export interface Op {
   /** Only a person decides this. An agent's call is recorded as a request to them. */
   person?: boolean;
   /** The question a person is asked when an agent wants this, and where to read about it. */
-  ask?: (ctx: QueryCtx, c: Caller, a: Args) => Promise<{ text: string; why?: string; link?: string } | null>;
+  ask?: (ctx: QueryCtx, c: Caller, a: Args) => Promise<{ text: string; why?: string; link?: string; /** The same wish in words that still mean the same later. */ args?: Args } | Failure | null>;
   /** Offered to agents by default; the rest are reached through `lattice_do`. */
   core?: boolean;
   write: boolean;

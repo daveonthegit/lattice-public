@@ -18,7 +18,7 @@ def op(name, props, typed, write=True, person=False, need=()):
     return {"name": name, "title": "Title of " + name, "write": write, "core": True, "person": person, "typed": typed,
             "usage": "lattice " + name.replace(".", " ") + "".join(" <%s>" % t for t in typed), "input": {"type": "object", "properties": props, "required": list(need), "additionalProperties": False}}
 S, N, B, L = {"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "array", "items": {"type": "string"}}
-OPS = [op("item.next", {"repo": S, "branch": S}, []), op("item.move", {"id": S, "to": N, "why": S}, ["id", "to"]), op("item.start", {"id": S, "branch": S, "paths": L}, ["id"]),
+OPS = [op("project.find", {"q": S}, ["q"], write=False), op("item.next", {"repo": S, "branch": S}, []), op("item.move", {"id": S, "to": N, "why": S}, ["id", "to"]), op("item.start", {"id": S, "branch": S, "paths": L}, ["id"]),
        op("item.report", {"id": S, "text": S, "evidence": {"type": "array", "items": {"type": "object"}}}, ["id", "text"]),
        op("item.join", {"id": S, "part": S, "leave": B}, ["id", "part"]), op("inbox.list", {}, [], write=False), op("inbox.hear", {}, []), op("stack.list", {"filter": S}, ["filter"], write=False),
        op("know.search", {"q": S}, ["q"], write=False), op("know.read", {"page": S, "depth": S}, ["page", "depth"], write=False),

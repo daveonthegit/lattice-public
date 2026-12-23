@@ -542,8 +542,8 @@ cmd_project() {
     participation) project_participation "$@";;
     export) project_export "$@";;
     sync) project_sync "$@";;
-    roadmap|add|edit|goal) cmd_do "project.$sub" "$@";;
-    *) die "project: usage: lattice project roadmap|goal|edit|capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...";;
+    roadmap|add|edit|goal|find|open|plan|move|knowledge|mine) cmd_do "project.$sub" "$@";;
+    *) die "project: usage: lattice project find|open|plan|move|knowledge|mine|roadmap|goal|edit|capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...";;
   esac
 }
 

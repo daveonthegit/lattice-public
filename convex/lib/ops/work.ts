@@ -3,14 +3,14 @@ import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { shutRepos } from "../access";
 import {
-  activeProjects, agentOf, ask, automationOn, base, cleanPaths, closeRequests, closeTo, endIntents, filesChanged, filesOf, finish,
-  freeFiles, getItem, lastHeard, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, titleFor, unmetDeps, whoHas,
+  activeProjects, agentOf, ask, automationOn, base, cleanPaths, closeMoves, closeRequests, closeTo, endIntents, filesChanged, filesOf, finish,
+  followInPlan, freeFiles, getItem, keepPlan, lastHeard, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, titleFor, unmetDeps, whoHas,
   type Ident,
 } from "../coord";
 import { DAY_MS, EXPIRE_AFTER_TOUCH_MS, QUIET_AFTER_MS } from "../constants";
 import { coverageFor, coverageOf, EVIDENCE_ABOUT, requestFor, some, unshown, withEvidence } from "../coverage";
 import { allocateIntentId, appendEvent, ensurePersonAndActor, recomputeOverlapsForIntent } from "../dbHelpers";
-import { hasDependencyCycle, isClosedState, normalizeDescription } from "../projects";
+import { hasDependencyCycle, isClosedState, normalizeDescription, normalizeSlug } from "../projects";
 import { normalizeLogin, parseActor, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
@@ -24,6 +24,8 @@ type Item = Doc<"work_items">;
 
 /** The order of the list, as something a reader can carry on from. */
 export const inStack = (i: Item): Order => (i.stackRank !== undefined ? [0, i.stackRank, i.priority, i.rank, i.createdAt, i.itemId] : [1, i.priority, i.rank, i.createdAt, i.itemId]);
+/** The order of one project's plan. */
+export const inPlan = (i: Item): Order => (i.planRank !== undefined ? [0, i.planRank, ...inStack(i)] : [1, ...inStack(i)]);
 /** Newest first. Work often finishes in the same minute, so the id decides between equals. */
 export const byFinish = (i: Item): Order => [-(i.completedAt ?? i.updatedAt), i.itemId];
 export const didIt = (i: Item) => (i.completedBy ? i.completedBy.split("/")[0]! : i.ownerLogin);
@@ -32,7 +34,7 @@ export const helps = (i: Item, login: string) => i.ownerLogin !== login && !!i.h
 export const finishedBy = (i: Item, login: string) => didIt(i) === login || i.ownerLogin === login;
 
 /** The record, newest first, read on until enough of it fits. `next` is there as long as anything older is. */
-export async function readLog<T>(ctx: QueryCtx, c: Caller, a: { since?: number; after?: string; limit: number }, keep: (e: Doc<"events">) => T | null): Promise<{ rows: T[]; next?: string; /** How far back this part looked. */ readTo?: number } | null> {
+export async function readLog<T>(ctx: QueryCtx, c: Caller, a: { since?: number; after?: string; limit: number; /** The most entries to read. */ look?: number }, keep: (e: Doc<"events">) => T | null): Promise<{ rows: T[]; next?: string; /** How far back this part looked. */ readTo?: number } | null> {
   const from = a.after ? readCursor(a.after) : undefined;
   if (from === null || (from && (typeof from[0] !== "number" || typeof from[1] !== "number"))) return null;
   const [at, made] = (from ?? []) as number[], rows: T[] = [];
@@ -41,7 +43,7 @@ export async function readLog<T>(ctx: QueryCtx, c: Caller, a: { since?: number; 
   for await (const e of some) {
     if (at !== undefined && e.at === at && e._creationTime >= made!) continue;
     // Something older is left: say where, also when nothing in this stretch fits.
-    if (rows.length >= a.limit || looked >= 4000) return { rows, next: cursorOf([last!.at, last!._creationTime]), readTo: last!.at };
+    if (rows.length >= a.limit || looked >= (a.look ?? 4000)) return { rows, next: cursorOf([last!.at, last!._creationTime]), readTo: last!.at };
     looked++; last = e;
     const row = keep(e);
     if (row) rows.push(row);
@@ -175,11 +177,11 @@ function sayFiles(files: Awaited<ReturnType<typeof takeFiles>>): string {
 }
 
 interface Choice { item: Item; why?: string }
-/** The highest assignment this caller can start now, and why each one above it was passed over. */
+/** The highest assignment this caller can start now, and why each one above it was passed over. One project is read in its own order. */
 export async function chooseNext(ctx: QueryCtx, c: Caller, w: World, f: { project?: string; repo?: string }): Promise<{ pick?: Item; resume: boolean; passed: Choice[] }> {
   const resume = await automationOn(ctx, c.tenant, "resume");
   const passed: Choice[] = [];
-  for (const i of w.stack) {
+  for (const i of f.project ? w.plans.get(f.project) ?? [] : w.stack) {
     if ((f.project && i.projectId !== f.project) || (f.repo && i.repo && i.repo !== f.repo)) continue;
     const mineWaiting = i.ownerLogin === c.login && !agentOf(i.ownerActor);
     const silent = !!i.ownerLogin && presenceOf(i, c.now) === "silent" && i.ownerActor !== c.actor;
@@ -362,9 +364,14 @@ export const WORK: Op[] = [
     args: { project: opt(str("Only from this project")), repo: opt(str("Only in this repository")), branch: opt(str("Branch you will work on")) },
     run: async (ctx, c, a) => {
       if (!(await automationOn(ctx, c.tenant, "next"))) return fail(409, "automation_off", "Taking work automatically is turned off for this team. Wait to be given an assignment, or start one by its id.");
+      if (a.project) {
+        const id = normalizeSlug(a.project) ?? a.project;
+        if (!(await activeProjects(ctx, c.tenant)).has(id)) return fail(404, "not_found", `There is no open project ${a.project}. Look for it with project.find.`);
+        a = { ...a, project: id };
+      }
       const w = await loadWorld(ctx, c);
       // An agent that already has work goes back to it instead of collecting more.
-      const mine = w.stack.find((i) => i.ownerActor === c.actor && i.state === "in_progress" && (!a.repo || i.repo === a.repo) && !unmetDeps(i, w.states).length);
+      const mine = w.stack.find((i) => i.ownerActor === c.actor && i.state === "in_progress" && (!a.repo || i.repo === a.repo) && (!a.project || i.projectId === a.project) && !unmetDeps(i, w.states).length);
       if (mine) return { ok: true, id: mine.itemId, again: true, say: `You are still on “${mine.title}”. Finish or release it first.`, ...(await packFor(ctx, c, mine)) };
       const { pick: next, resume, passed } = await chooseNext(ctx, c, w, a);
       const over = passed.slice(0, 10).map((p) => ({ id: p.item.itemId, title: p.item.title, why: p.why })), more = passed.length > over.length ? { passedTotal: passed.length } : {};
@@ -399,6 +406,8 @@ export const WORK: Op[] = [
       });
       if (a.owner) await notify(ctx, c, normalizeLogin(a.owner), { kind: "given", itemId: item.itemId, text: `${c.login} gave you “${item.title}”. Your agent picks it up when it next asks for work.` });
       if (a.repo && a.paths?.length) await takeFiles(ctx, c, item, a.repo, cleanPaths(a.paths), false);
+      // A place in the list of the team is not a place in the project: new work joins the end of the plan.
+      if (a.at !== undefined && !c.person) await keepPlan(ctx, c.tenant, item.projectId);
       const { to } = await placeInStack(ctx, c, item.itemId, a.at ?? stack.length + 1);
       const similar = a.fresh ? [] : close.map((x) => ({ id: x.item.itemId, title: x.item.title, owner: x.item.ownerLogin, state: x.item.state }));
       return { ok: true, id: item.itemId, n: to, similar, undo: { op: "item.drop", args: { id: item.itemId, why: "Added by mistake" } }, say: `Added “${item.title}” at #${to}.${similar.length ? ` It looks like “${similar[0]!.title}”. Join that, or say it is different.` : ""}` };
@@ -421,6 +430,8 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
+      // The order of a project is for people to decide. An agent that moves work in the list of the team leaves the plan as it is.
+      if (!c.person) await keepPlan(ctx, c.tenant, item.projectId);
       const { from, to } = await placeInStack(ctx, c, item.itemId, a.to);
       if (from === to) return { ok: true, id: item.itemId, from, to, say: `“${item.title}” is already #${to}.` };
       // Putting something back where it just was shows what the list said before; the history keeps both.
@@ -580,6 +591,8 @@ export const WORK: Op[] = [
       const item = await findItem(ctx, c, a.id);
       if (bad(item)) return item;
       if (!isClosedState(item.state)) return fail(409, "not_closed", `“${item.title}” is still open.`);
+      // It loses its place on the list of the team. When an agent opens it, the plan of its project stays as people see it.
+      if (!c.person) await keepPlan(ctx, c.tenant, item.projectId);
       await ctx.db.patch(item._id, { state: "ready", ownerLogin: undefined, ownerActor: undefined, proof: undefined, evidence: undefined, completedAt: undefined, completedBy: undefined, mergedInto: undefined, stackRank: undefined, claimVersion: item.claimVersion + 1, progress: { text: `Opened again: ${sanitizeOneLine(a.why, 120)}`, by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor });
       await record(ctx, c, "item.reopen", { itemId: item.itemId, why: a.why });
       return { ok: true, id: item.itemId, say: `“${item.title}” is open again.` };
@@ -700,6 +713,7 @@ export const WORK: Op[] = [
       await ctx.db.patch(part._id, { splitFrom: item.itemId });
       const stack = openStack(await tenantItems(ctx, c.tenant), await activeProjects(ctx, c.tenant));
       await placeInStack(ctx, c, part.itemId, stack.findIndex((i) => i.itemId === item.itemId) + 2);
+      await followInPlan(ctx, c, part, item);
       if (!a.after) for (const p of paths) await freeFiles(ctx, c, item.itemId, "released", p, "free, it was split off");
       if (paths.length && item.repo) await takeFiles(ctx, c, part, item.repo, paths, false);
       await notify(ctx, c, item.ownerLogin, { kind: "split", itemId: item.itemId, text: `${c.login} split “${part.title}” off “${item.title}”.${paths.length && !a.after ? ` Leave ${paths.map(base).join(", ")} to it.` : ""}` });
@@ -846,6 +860,7 @@ export const WORK: Op[] = [
         await ctx.db.patch(part._id, { splitFrom: item.itemId });
         await ctx.db.insert("item_files", { tenant: c.tenant, repo: mine.repo, path: a.path, itemId: part.itemId, state: "planned", sharedWith: [], at: c.now, by: c.actor });
         await placeInStack(ctx, c, part.itemId, openStack(await tenantItems(ctx, c.tenant), await activeProjects(ctx, c.tenant)).findIndex((i) => i.itemId === item.itemId) + 2);
+        await followInPlan(ctx, c, part, item);
         return { ok: true, id: item.itemId, part: part.itemId, say: `${f} is now a follow-up that starts when “${other.title}” is done. “${item.title}” can finish without it.` };
       }
       if (a.how === "join") {
@@ -936,6 +951,7 @@ async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, in
   else await notify(ctx, c, item.ownerLogin, { kind: "dropped", itemId: item.itemId, text: `${c.login} dropped “${item.title}”: ${why}.` });
   await freeFiles(ctx, c, item.itemId, "released");
   await endIntents(ctx, c, item);
+  await closeMoves(ctx, c, item.itemId);
   await ctx.db.patch(item._id, { state: "dropped", completedAt: c.now, completedBy: c.actor, completedSummary: sanitizeOneLine(why, 280), mergedInto: into, offer: undefined, claimVersion: item.claimVersion + 1, updatedAt: c.now, updatedBy: c.actor });
   // Nothing will ever finish it, so whoever waits for it has to hear that.
   if (!into) for (const i of (await tenantItems(ctx, c.tenant)).filter((x) => !isClosedState(x.state) && x.dependsOn.includes(item.itemId))) {
@@ -981,6 +997,7 @@ export function storyOf(type: string, p: Record<string, any>): string {
     case "item.report": return p.text;
     case "item.plan": return `Planned ${n(p.files, "file")}`;
     case "item.move": return `Moved it from #${p.from} to #${p.to}${p.why ? `: ${p.why}` : ""}`;
+    case "project.move": return `Moved it from ${p.from} to ${p.to} in the plan${p.why ? `: ${p.why}` : ""}`;
     case "item.takeover": return `Took over${p.from ? ` from ${p.from.replace("/", "’s ")}` : ""}${p.why ? `: ${p.why}` : ""}`;
     case "item.done": return p.proof === "merged" ? "Done, merged" : "Reported done";
     case "item.offer": return `Offered it to ${p.to}`;

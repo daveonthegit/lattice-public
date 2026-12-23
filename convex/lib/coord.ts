@@ -132,6 +132,50 @@ export async function placeInStack(ctx: MutationCtx, c: Ident, itemId: string, p
   return { from: from + 1, to: to + 1 };
 }
 
+/** The order inside one project. What has no place of its own yet follows in the order of the team. */
+export function byPlan(a: Item, b: Item): number {
+  if (a.planRank !== undefined && b.planRank !== undefined) return a.planRank - b.planRank || byStack(a, b);
+  if (a.planRank !== undefined) return -1;
+  if (b.planRank !== undefined) return 1;
+  return byStack(a, b);
+}
+export const openPlan = (items: Item[], projectId: string): Item[] => items.filter((i) => i.projectId === projectId && !isClosedState(i.state)).sort(byPlan);
+
+/** Every assignment of a project in the order of its plan. Finished work keeps its place, so that opening it again puts it back there. */
+const wholePlan = async (ctx: MutationCtx, tenant: string, projectId: string): Promise<Item[]> =>
+  (await ctx.db.query("work_items").withIndex("by_tenant_project", (q) => q.eq("tenant", tenant).eq("projectId", projectId)).collect()).sort(byPlan);
+
+/** Keeps a project's present order as its own, so that a change to the list of the team no longer changes it. */
+export async function keepPlan(ctx: MutationCtx, tenant: string, projectId: string): Promise<Item[]> {
+  const plan = await wholePlan(ctx, tenant, projectId);
+  let last = 0;
+  // What has a place keeps its number. The rest stands behind it, in the order it is shown.
+  for (const [n, i] of plan.entries()) {
+    last = i.planRank ?? last + 1024;
+    if (i.planRank === undefined) { await ctx.db.patch(i._id, { planRank: last }); plan[n] = { ...i, planRank: last }; }
+  }
+  return plan;
+}
+
+/** Puts an assignment right above or below another one of its project. Everything else keeps its order. */
+export async function placeInPlan(ctx: MutationCtx, c: Ident, item: Item, where: { above: string } | { below: string }): Promise<void> {
+  const whole = await keepPlan(ctx, c.tenant, item.projectId), was = whole.findIndex((i) => i.itemId === item.itemId), plan = whole.filter((i) => i.itemId !== item.itemId);
+  const anchor = plan.findIndex((i) => i.itemId === ("above" in where ? where.above : where.below));
+  if (anchor < 0) return;
+  const at = "above" in where ? anchor : anchor + 1, before = plan[at - 1]?.planRank, after = plan[at]?.planRank;
+  const mid = before === undefined ? after! - 1024 : after === undefined ? before + 1024 : (before + after) / 2;
+  // Its true neighbour, also when that is finished or hidden from whoever moves it: Undo goes back there.
+  const planBack = { at: c.now, ...(plan[was] ? { above: plan[was]!.itemId } : { below: plan[was - 1]!.itemId }) };
+  if ((before === undefined || mid > before) && (after === undefined || mid < after)) return void (await ctx.db.patch(item._id, { planRank: mid, planBack }));
+  // There is no room left between two numbers.
+  await ctx.db.patch(item._id, { planBack });
+  for (const [n, i] of [...plan.slice(0, at), item, ...plan.slice(at)].entries()) await ctx.db.patch(i._id, { planRank: (n + 1) * 1024 });
+}
+/** A part that was split off stands right below the original, also in a project with an order of its own. */
+export async function followInPlan(ctx: MutationCtx, c: Ident, part: Item, original: Item): Promise<void> {
+  if (original.planRank !== undefined) await placeInPlan(ctx, c, part, { below: original.itemId });
+}
+
 export function agentOf(actor: string | undefined): string | undefined {
   const agent = actor && parseActor(actor).agent;
   // "handoff" marks a named handoff nobody has picked up; "web" is a person.
@@ -308,6 +352,12 @@ export async function closeRequests(ctx: MutationCtx, c: Ident, itemId: string, 
   }
 }
 
+/** A suggested place in the plan is over with the work it was for. */
+export async function closeMoves(ctx: MutationCtx, c: Ident, itemId: string): Promise<void> {
+  const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
+  for (const a of open) if (a.op === "project.move" && JSON.parse(a.argsJson).id === itemId) await ctx.db.patch(a._id, { state: "refused", decidedBy: "lattice", decidedAt: c.now, note: "The assignment was closed first." });
+}
+
 // ---- intents (the older "what I am doing" rows) ---------------------------
 
 export async function endIntents(ctx: MutationCtx, c: Ident, item: Item, actor?: string): Promise<void> {
@@ -356,6 +406,7 @@ export async function finish(
     }
   }
   await closeRequests(ctx, c, item.itemId, "The assignment is done.");
+  await closeMoves(ctx, c, item.itemId);
   await freeFiles(ctx, c, item.itemId, "released", undefined, proof.kind === "merged" ? "free, the other work merged" : "free, the other work is done");
   await endIntents(ctx, c, item);
   const all = await tenantItems(ctx, c.tenant);
