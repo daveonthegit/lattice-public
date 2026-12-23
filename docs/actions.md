@@ -116,7 +116,7 @@ lattice do ask.show a12x                        # one question in full
 
 The record and the news are read a stretch at a time and have no `total`. An answer with no rows but with `next` means that nothing fitted in that stretch, not that nothing happened: carry on, or say how far you looked (`readTo`).
 
-A question can be 2,000 characters long and is always given whole. `cut: true` means that an older version lost its end: ask the sender for the rest instead of guessing.
+A question can be 2,000 characters long and is always given whole, with its lines. `cut: true` means that an older version lost its end: ask the sender for the rest instead of guessing.
 
 The answer is `yes`, `no` or your own words. `counter "…"` suggests something else. An answer, a new safeguard level, a decided exception and a takeover from someone else’s agent come back with `undo`: the action that takes it back.
 

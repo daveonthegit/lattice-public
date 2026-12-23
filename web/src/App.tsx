@@ -50,6 +50,7 @@ export function App() {
                 <Route path="start" element={<StartPage />} />
                 <Route path="automations" element={<AutomationsPage />} />
                 <Route path="approvals" element={<ApprovalPage />} />
+                <Route path="approvals/:id" element={<ApprovalPage />} />
                 <Route path="safeguards" element={<SafeguardsPage />} />
                 <Route path="safeguards/repos" element={<ProfilePage />} />
                 <Route path="safeguards/repos/:repo" element={<ProfilePage />} />

@@ -27,7 +27,7 @@ export function askCan(a: Pick<Ask, "state" | "fromLogin" | "to">, login: string
 }
 /** Older questions were cut at 280 characters when they were stored. The end is gone; saying so is all that is left. */
 export const wasCut = (text: string | undefined) => !!text && text.endsWith("…") && text.length >= 279 && text.length <= 280;
-const askView = (a: Ask, login: string) => ({ ...(wasCut(a.text) ? { cut: true } : {}), ...(wasCut(a.replyText ?? a.counterText) ? { replyCut: true } : {}), id: a.askId, from: a.fromLogin, to: a.to, text: a.text, itemId: a.ref, state: a.state, reply: a.replyText ?? a.counterText, by: a.repliedBy, at: a.createdAt, can: askCan(a, login) });
+const askView = (a: Ask, login: string) => ({ ...(wasCut(a.text) ? { cut: true } : {}), ...(wasCut(a.replyText ?? a.counterText) ? { replyCut: true } : {}), id: a.askId, from: a.fromLogin, to: a.to, text: a.body ?? a.text, itemId: a.ref, state: a.state, reply: a.replyText ?? a.counterText, by: a.repliedBy, at: a.createdAt, can: askCan(a, login) });
 
 const isSettled = (a: Ask) => a.state !== "open" && a.state !== "counter";
 const isParty = (a: Ask, c: Caller) => a.to === c.login || a.to === "@all" || a.fromLogin === c.login;
@@ -46,14 +46,16 @@ const LEVEL_WORD: Record<string, string> = { observe: "Start counting", advise: 
 export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">, sight: Sight) {
   const args = JSON.parse(a.argsJson) as Record<string, any>;
   // Whether an agent may carry out a question is decided by the person it was sent to, while it is open and nobody else has it.
+  let ask: Ask | null = null;
   if (a.op === "ask.clear") {
     if (a.byLogin !== c.login) return null;
-    const ask = a.state === "open" ? await findAsk(ctx, c, args.ask) : null;
+    ask = a.state === "open" ? await findAsk(ctx, c, args.ask) : null;
     if (a.state === "open" && (ask?.state !== "open" || !isTheirs(handlingOf(ask), c.login))) return null;
   }
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
-  return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : "Agree") };
+  // The stored text quotes the beginning. Nobody should agree to something they have not read whole.
+  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : "Agree") };
 }
 
 /** News about a safeguard, a page or a request is closed with the thing it is about. */

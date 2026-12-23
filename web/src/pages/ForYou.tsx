@@ -1,7 +1,7 @@
 // Everything that waits for this person, answered in place. News is below it
 // and never mixed in: a list of things to do is only useful if all of it is.
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { ago, count, Do, Empty, Face, Fold, Waiting } from "../bits";
 import { WordsAnswer, yesOrNo } from "../Answer";
 import { useApp, useNamed, useWho, useWhose } from "../ctx";
@@ -18,7 +18,7 @@ export interface Inbox {
   asks: Array<{ id: string; from: string; to: string; text: string; reply?: string; state: string; can: string; at: number; about: About; cut?: boolean; replyCut?: boolean }>;
   requests: Array<{ id: string; kind: string; text: string; about: About; from: string; late: boolean; at: number }>;
   offers: Array<{ id: string; title: string; note?: string; from: string; at: number }>;
-  approvals: Array<{ id: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number }>;
+  approvals: Array<{ id: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number; /** The question it is about, whole. */ question?: { id: string; from: string; text: string; cut: boolean } }>;
   yours?: Array<{ id: string; n: number | null; title: string; kind: string }>;
   exceptions: Array<{ id: string; guard: string; title: string; repo: string; path: string; why: string; by: string; until: number }>;
   notices: Array<{ id: string; kind: string; text: string; itemId?: string; link?: string; at: number; read: boolean; by: string; needsYou?: boolean }>; newsNext?: string;
@@ -113,10 +113,14 @@ const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => (
   <article className="ycard"><Head by={o.from} verb="offers you this" at={o.at} now={now} /><p className="ctext">{o.title}</p>{o.note ? <p className="cwhy">{o.note}</p> : null}
     <div className="btnrow"><Do op="item.accept" args={{ id: o.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: o.id, pass: true }}>Pass</Do><Link className="btn ghost" to={`/a/${o.id}`}>Open</Link></div></article>
 );
-export const Decide = ({ a, now }: { a: Inbox["approvals"][number]; now: number }) => (
-  <article className="ycard"><Head by={a.byActor} verb={a.yes === "Agree" ? "asks you to decide" : `asks: ${a.yes.toLowerCase()}?`} at={a.at} now={now} /><p className="ctext">{a.text}</p>{a.why ? <p className="cwhy">{a.why}</p> : null}
-    <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">{a.yes}</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div></article>
-);
+export function Decide({ a, now }: { a: Inbox["approvals"][number]; now: number }) {
+  const who = useWho(), q = a.question, answers = <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">{a.yes}</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={q ? `/asks?id=${q.id}` : a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div>;
+  // Agreeing lets an agent carry the question out, so it is here whole, and read before the buttons are there.
+  return (
+  <article className="ycard"><Head by={a.byActor} verb={a.yes === "Agree" ? "asks you to decide" : `asks: ${a.yes.toLowerCase()}?`} at={a.at} now={now} />{q ? <p className="qwas">May an agent carry out this question from {who(q.from, false)}?</p> : null}{a.why ? <p className="cwhy">{a.why}</p> : null}
+      {q ? <><Words text={q.text}>{q.cut ? null : answers}</Words>{q.cut ? <CutOff from={q.from} text={q.text}>{answers}</CutOff> : null}</> : <><p className="ctext">{a.text}</p>{answers}</>}</article>
+  );
+}
 const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {
   const who = useWho();
   return <article className="ycard"><div className="chead"><Face login={e.by.split("/")[0]} /><span><b>{who(e.by)}</b> asks for an exception</span></div><p className="ctext">Let <span className="mono">{e.path.split("/").pop()}</span> break “{e.title}”?</p><p className="cwhy">{e.why}</p>
@@ -163,11 +167,11 @@ function News({ inbox, compact }: { inbox: Inbox; compact?: boolean }) {
 export function ApprovalPage() { return <main className="wide"><Approvals /></main>; }
 type Asked = Inbox["approvals"][number] & { state: string; note?: string };
 function Approvals() {
-  const p = useParts<Asked>("approval.list", {}, (r) => r.approvals as Asked[]), open = p.rows.filter((a) => a.state === "open"), old = p.rows.filter((a) => a.state !== "open"), [some, rest] = useShown(open, 10);
+  const { id } = useParams(), p = useParts<Asked>("approval.list", id ? { id } : {}, (r) => r.approvals as Asked[]), open = p.rows.filter((a) => a.state === "open"), old = p.rows.filter((a) => a.state !== "open"), [some, rest] = useShown(open, 10);
   useTitle("Decisions");
   if (!p.first) return <Waiting />;
   if (!p.first.ok) return <Empty title="The decisions could not be shown"><p>{p.first.say}</p></Empty>;
   return <><div className="phead"><h1>Decisions agents asked for</h1><p>These few things are kept for people. Everything else an agent may do by itself.</p></div>
-    {open.length ? <div className="cards narrow">{some.map((a) => <Decide key={a.id} a={a} now={Date.now()} />)}{rest}</div> : <Empty title="Nothing to decide" />}
+    {open.length ? <div className="cards narrow">{some.map((a) => <Decide key={a.id} a={a} now={Date.now()} />)}{rest}</div> : <Empty title={id ? "This is decided, or no longer needed" : "Nothing to decide"} />}{id ? <Link className="lnk small" to="/approvals">Every decision</Link> : null}
     {old.length ? <Fold title="Decided" side={(p.total ?? 0) - open.length}>{old.map((a) => <p key={a.id} className="quiet">{a.state === "agreed" ? "Agreed" : "Refused"}: {a.text}</p>)}<More p={p} one="decision" /></Fold> : null}</>;
 }

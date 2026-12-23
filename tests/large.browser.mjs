@@ -77,6 +77,7 @@ for (const size of ["desktop", "phone"]) {
     if (size === "phone") await page.getByRole("button", { name: /^Show: Should the nightly import/ }).tap();
     const card = page.locator(".ycard", { hasText: "Should the nightly import" }); await button(card, "Read all of it").click();
     assert.equal(await card.locator(".words").textContent(), LONG_ASK); await button(card, "Copy").waitFor();
+    assert.deepEqual(await card.locator(".words a").evaluateAll((l) => [...new Set(l.map((x) => getComputedStyle(x).display))]), ["inline"], "an address breaks its sentence apart");
   });
 }
 await check("a question whose end was lost says so, and asks for the rest before an answer", "desktop", "/asks", async (page) => {
@@ -129,6 +130,15 @@ await check("asking for the lost end of a question sends one, and taking one bac
   await button(page.locator("#q-lq1"), "Ask Sam for the rest").click(); await page.getByText("Sam was asked for the rest").waitFor();
   assert.equal((await read("ask.list", { side: "waiting" })).asks.filter((a) => a.to === "sam-demo" && a.text.includes("arrived without its end")).length, 1); assert.equal((await read("ask.show", { ask: "lq1" })).ask.state, "open");
   await button(page, "Take it back from Jordan").click(); await until(async () => (await read("ask.show", { ask: "lg0" })).ask.state === "withdrawn", "taken back"); assert.equal((await read("ask.show", { ask: "lg1" })).ask.state, "yes");
+});
+await t.run(async (ctx) => {
+  const now = Date.now(), tenant = "example-org", said = { approvalId: "plong", op: "ask.clear", argsJson: JSON.stringify({ ask: "lp0" }), text: "May an agent carry out this question from jordan-demo? “Should the nightly import… [cut, the whole text is under Questions]”", why: "A person decides because it is about merging, releasing or production.", link: "/asks" };
+  await ctx.db.insert("asks", { askId: "lp0", fromActor: "jordan-demo/codex", fromLogin: "jordan-demo", to: "alex-demo", text: LONG_ASK, tenant, state: "open", createdAt: now, updatedAt: now, handling: { state: "person", login: "alex-demo", version: 1, lapses: 0, nudges: 1, why: ["release"], approvalId: "plong" } });
+  await ctx.db.insert("approvals", { tenant, ...said, byActor: "jordan-demo/codex", byLogin: "alex-demo", state: "open", at: now });
+});
+for (const size of ["desktop", "phone"]) await check("letting an agent carry out a long question needs all of it read, at the address the news leads to", size, "/approvals/plong", async (page) => {
+  const card = page.locator(".ycard"); await button(card, "Read all of it").waitFor(); assert.equal(await card.count(), 1); assert.equal(await button(card, "Let an agent do it").count(), 0, "it can be agreed to unread");
+  await button(card, "Read all of it").click(); assert.equal(await card.locator(".words").textContent(), LONG_ASK); await button(card, "Let an agent do it").waitFor(); await button(card, "Refuse").waitFor();
 });
 await check("a row far down moves by its place in the whole list", "desktop", "/", async (page) => {
   await page.locator(".moreline button").first().click(); await until(async () => (await page.locator(".srow").count()) === 150, "the next part");

@@ -146,6 +146,18 @@ describe("a large workspace", { timeout: 60_000 }, () => {
     expect((await alex.read("ask.show", { ask: sent.id })).ask.cut).toBeFalsy();
     await jordan.act("ask.answer", { ask: sent.id, answer: "withdraw" });
   });
+  test("a question an agent asks to carry out is whole where a person decides about it, with its lines", async () => {
+    const text = `Deploy the import after these checks:\n- ${"the partner file is there and its columns have the names we expect, ".repeat(6)}\n- keep the old address`, sent = await jordan.act("ask.send", { to: "alex-demo", text });
+    const decision = (await alex.read("inbox.list")).approvals.find((x: Row) => x.question?.id === sent.id);
+    expect(decision.text).toContain("[cut"); expect(decision.question).toMatchObject({ from: "jordan-demo", cut: false }); expect(decision.question.text.replace(/ +\n/g, "\n")).toBe(text.replace(/ +\n/g, "\n"));
+    expect((await alex.read("ask.show", { ask: sent.id })).ask.text).toBe(decision.question.text);
+    await jordan.act("ask.answer", { ask: sent.id, answer: "withdraw" });
+  });
+  test("the questions agents deal with come in parts like every other list", async () => {
+    const { rows } = await all(codex, "ask.queue", { limit: 3 }, "asks");
+    expect(rows.map((a) => a.id)).toEqual(expect.arrayContaining(["lq0", "lq1", `lq${LARGE.asks - 1}`]));
+    expect(await codex.read("ask.queue", { after: "nowhere" })).toMatchObject({ ok: false, error: "bad_argument" });
+  });
   test("what an agent reads as text says where the rest of a list is", async () => {
     const r = await codex.read("stack.list", { limit: 2, q: "in reports-api" }), text = briefly("stack.list", r as never)!.lines.join("\n");
     expect(text).toContain(`1–2 of ${r.total}`); expect(text).toContain(`--after ${r.next}`);
