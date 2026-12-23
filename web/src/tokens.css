@@ -17,7 +17,7 @@
   --mine: #f0f6ff; --mine-strong: #dcebfe; --mine-line: #b5d3f8; --mine-fg: #46546a; --mine-btn: #ffffff; --mine-btn-line: #c4d6ee; --mine-btn-hover: #e6f0fd;
   --btn: #ffffff; --btn-hover: #f3f3f7; --fill: #ededf1; --track: #e7e7ec; --thumb: #ffffff; --well: #f6f6f9; --switch: #8a8a92; --knob: #ffffff; --meter: #8d93a3; --stage-past: #7fb4f0;
   --pop: #ffffff; --pop-hover: #eef4fd; --note-bg: #ffeeb0; --note-line: #c99400; --select: #0062cc; --key-on: rgba(0, 0, 0, .18);
-  --av-1: #d7f0e2; --av-1-fg: #175c3a; --av-2: #e7defb; --av-2-fg: #54329a; --av-3: #fde4cf; --av-3-fg: #8a3f0a;
+  --av-1: #cfeaf1; --av-1-fg: #11566b; --av-2: #e7defb; --av-2-fg: #54329a; --av-3: #fde4cf; --av-3-fg: #8a3f0a;
   --tile-1: #2a62c9; --tile-2: #a84a14; --tile-3: #1f7a4d; --tile-4: #6b45b8; --tile-5: #a3295f; --on-tile: #ffffff;
   --mark: #0071e3; --mark-line: #ffffff;
   --scrim: rgba(20, 22, 30, .34); --fade: rgba(30, 34, 50, .1);
@@ -39,7 +39,7 @@
     --mine: #203048; --mine-strong: #28446c; --mine-line: #41689c; --mine-fg: #bdcade; --mine-btn: #2c4263; --mine-btn-line: #4f73a3; --mine-btn-hover: #365077;
     --btn: #35353b; --btn-hover: #404047; --fill: #36363c; --track: #3d3d44; --thumb: #56565f; --well: #18181b; --switch: #6a6a74; --meter: #858c9e; --stage-past: #3f7fc4;
     --pop: #323238; --pop-hover: #45454d; --note-bg: #5a4a12; --note-line: #ecc452; --select: #1f5fae; --key-on: rgba(0, 0, 0, .2);
-    --av-1: #1f5a40; --av-1-fg: #c9f4de; --av-2: #4c3a80; --av-2-fg: #e6dcff; --av-3: #74431f; --av-3-fg: #ffe1c9;
+    --av-1: #1c5366; --av-1-fg: #c9eefa; --av-2: #4c3a80; --av-2-fg: #e6dcff; --av-3: #74431f; --av-3-fg: #ffe1c9;
     --tile-1: #2a62c9; --tile-2: #a84a14; --tile-3: #1f7a4d; --tile-4: #6b45b8; --tile-5: #a3295f; --on-tile: #ffffff;
     --mark: #2b8bf2;
     --scrim: rgba(0, 0, 0, .55); --fade: rgba(0, 0, 0, .3);

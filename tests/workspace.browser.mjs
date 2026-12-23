@@ -58,6 +58,43 @@ for (const size of ["desktop", "phone"]) {
     await page.getByLabel("Ask about Offline reader").fill("How does offline reading work?"); await button(page, "Ask").click(); await page.getByRole("region", { name: "Answer" }).getByRole("link").first().waitFor();
   });
 }
+for (const size of ["desktop", "phone"]) {
+  await check("a request with parts shows which are proved, in the plan and in the work", size, "/", async ({ page, seed, agent, t }) => {
+    const as = (actor, op, args) => t.mutation(app.internal.ops.actAs, { tenant: "example-org", login: actor.split("/")[0], actor, op, args }), id = seed.ids.margins;
+    await as("alex-demo/web", "item.edit", { id, brief: "- Settings: the size stays\n- Settings: the margins stay\n- Reader: a page opens with both" });
+    const r = await agent("item.report", { id, text: "The size stays", evidence: [{ part: 1, where: "Settings", shows: "Still 120% after a restart", ref: "https://github.com/example-org/reader-app/pull/58" }, { part: 3, where: "Home", shows: "The list uses it", ref: "javascript:alert(1)" }] }); assert.ok(r.ok, r.say);
+    await page.goto(`${app.base}/p/offline-reader`); const row = page.locator(`#i-${id}`); await row.waitFor();
+    assert.match(await row.innerText(), /In progress, 1 of 3 shown/); assert.deepEqual(await row.locator(".ring1 path").evaluateAll((l) => l.map((x) => x.getAttribute("class"))), ["is-shown", "is-missing", "is-unsure"]);
+    await row.click(); const proof = page.locator(".proof"); await proof.getByRole("heading", { name: "1 of 3 parts shown" }).waitFor(); assert.equal(await proof.locator("ol > li").count(), 3);
+    assert.equal(await proof.getByRole("link", { name: "reader-app#58" }).getAttribute("href"), "https://github.com/example-org/reader-app/pull/58");
+    assert.equal(await proof.getByRole("link").count(), 1, "what is not a pull request is text"); await proof.getByText("which is not where it was asked for").waitFor();
+  });
+  await check("the whole project says what is reported and never that an agent is running", size, "/p/offline-reader", async ({ page }) => {
+    await page.locator(".planbody").first().waitFor(); const seen = [await page.locator("main").innerText()];
+    await page.goto(`${app.base}/p/offline-reader/people`); await page.locator(".folks").waitFor(); seen.push((await page.locator("main").innerText()).replace("not whether it is running", ""));
+    for (const text of seen) assert.doesNotMatch(text, /\b(available|online|running|working now|live)\b/i); assert.match(seen[0], /last report/);
+  });
+  await check("a silent assignment is taken over in one place, and says that the earlier agent has not confirmed", size, "/p/offline-reader", async ({ page, read }) => {
+    const silent = (await read("project.plan", { project: "offline-reader" })).items.find((i) => i.presence === "silent"), row = page.locator(`#i-${silent.id}`); await row.waitFor(); assert.match(await row.innerText(), /No report for \d+h/);
+    await row.click(); await page.locator(".detail").getByText("Work may still be going on").waitFor(); assert.equal(await button(page.locator(".detail"), "Take over").count(), 1, "one way to do it");
+    await button(page.locator(".detail"), "Take over").click(); await page.locator(".modeform .btn.primary").click();
+    await until(async () => (await read("item.show", { id: silent.id })).item.owner === "alex-demo", "the new owner"); await page.keyboard.press("Escape"); await until(async () => /Handing over/.test(await row.innerText()), "the row says so");
+  });
+  await check("without a goal or a plan the page says so and offers the first step", size, "/", async ({ page, t }) => {
+    await t.run(async (c) => { for (const p of await c.db.query("projects").collect()) if (p.projectId === "offline-reader") await c.db.patch(p._id, { vision: undefined, summary: undefined }); for (const i of await c.db.query("work_items").collect()) if (i.projectId === "offline-reader") await c.db.delete(i._id); });
+    await page.goto(`${app.base}/p/offline-reader`); await page.getByText("No goal yet").waitFor(); await page.getByRole("heading", { name: "Nothing in the plan yet" }).waitFor();
+    assert.equal(await page.locator(".planlist .goalrow").count(), 4, "the milestones are still there"); await button(page, "Add the first thing").click(); await page.locator("dialog[open]").waitFor(); await page.keyboard.press("Escape");
+    await page.getByRole("link", { name: "Write the goal" }).click(); await page.waitForURL("**/projects/offline-reader");
+  });
+}
+await check("the plan is walked, opened and changed from the keyboard, and closing goes back to the row", "desktop", "/p/offline-reader", async ({ page, plan }) => {
+  const on = () => page.evaluate(() => document.activeElement.querySelector(".what")?.textContent), before = await plan(); await page.locator(".planbody").nth(4).waitFor();
+  assert.equal(await page.locator('.planlist :is(.planbody, .grip)[tabindex="0"]').count(), 2, "one row is in the tab order");
+  await page.locator(".planbody").first().focus(); await page.keyboard.press("ArrowDown"); await page.keyboard.press("ArrowDown"); assert.equal(await on(), before[2]);
+  await page.keyboard.press("End"); assert.equal(await on(), before.at(-1)); await page.keyboard.press("Home"); assert.equal(await on(), before[0]); await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter"); await page.locator(".dtitle").waitFor(); await page.keyboard.press("Escape"); await until(async () => (await on()) === before[1], "back on the row");
+  await page.keyboard.press("Alt+ArrowDown"); await until(async () => (await plan())[2] === before[1], "one place down"); assert.equal(await on(), before[1], "the keyboard stays on it");
+});
 await check("a dragged row moves in its project only, and the arrow keys do the same", "desktop", "/p/offline-reader", async ({ page, plan, read }) => {
   await page.locator(".planbody").nth(4).waitFor(); const before = await plan(), team = (await read("stack.list")).items.map((i) => i.title);
   const from = await page.locator(".planlist .grip").nth(4).boundingBox(), to = await page.locator(".planlist .srow").nth(1).boundingBox();

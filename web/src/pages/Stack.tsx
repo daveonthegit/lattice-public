@@ -215,6 +215,12 @@ function Done({ items, total, now, q }: { items: ItemView[]; total: number; now:
   return <section className="done-today"><h2>Done in the last day{" "}<span>{total}</span></h2>{items.length ? <ul>{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`} title={i.summary ?? i.title}><Icon name="check-circle" size="sm" /><span className="what">{i.summary ?? i.title}</span><span className="quiet">{who(i.owner)}{i.proof?.kind === "merged" ? " · merged" : " · no proof yet"} · {i.doneAt ? age(i.doneAt, now) : ""}</span></Link></li>)}</ul> : null}<Link className="lnk small" to={`/done${q ? `?q=${encodeURIComponent(q)}` : ""}`}>{total > items.length ? `${total - items.length} more, and everything finished before` : "Everything finished before"}</Link></section>;
 }
 
+/** What moves when a row is dragged to the edge: the list's own pane, or the page. */
+export const scrollerOf = (el: Element): { top: () => number; by: (d: number) => void; edges: () => [number, number] } => {
+  const own = el.closest<HTMLElement>(".ownscroll");
+  return own && own.scrollHeight > own.clientHeight + 1 && getComputedStyle(own).overflowY !== "visible" ? { top: () => own.scrollTop, by: (d) => { own.scrollTop += d; }, edges: () => { const b = own.getBoundingClientRect(); return [b.top, b.bottom]; } }
+    : { top: () => window.scrollY, by: (d) => window.scrollBy(0, d), edges: () => [0, innerHeight] };
+};
 /**
  * Drags one row by its handle. The row stays under the finger from where it was
  * grabbed; the others step aside. Letting go puts it where it would come to rest.
@@ -226,11 +232,11 @@ export function useDrag(box: React.RefObject<HTMLOListElement>, ids: string[], d
     if (e.button !== 0 || !box.current) return;
     const handle = e.currentTarget as HTMLElement, list = box.current, order = latest.current.ids;
     const rows = order.map((x) => list.querySelector<HTMLElement>(`[data-id="${x}"]`)!), me = order.indexOf(id), row = rows[me]!;
-    const boxes = rows.map((r) => ({ top: r.offsetTop, h: r.offsetHeight })), start = e.clientY, scroll0 = window.scrollY, h = boxes[me]!.h;
+    const boxes = rows.map((r) => ({ top: r.offsetTop, h: r.offsetHeight })), start = e.clientY, view = scrollerOf(list), scroll0 = view.top(), h = boxes[me]!.h;
     let live = false, y = 0, at = me, timer = 0, pointer = e.clientY;
     handle.setPointerCapture(e.pointerId);
     const place = () => {
-      y = pointer - start + window.scrollY - scroll0;
+      y = pointer - start + view.top() - scroll0;
       const min = boxes[0]!.top - boxes[me]!.top, max = boxes.at(-1)!.top + boxes.at(-1)!.h - boxes[me]!.top - h;
       const soft = y < min ? min - (min - y) * 0.25 : y > max ? max + (y - max) * 0.25 : y;
       row.style.transform = `translateY(${soft}px)`;
@@ -239,7 +245,7 @@ export function useDrag(box: React.RefObject<HTMLOListElement>, ids: string[], d
       boxes.forEach((b, n) => { if (n < me && mid < b.top + b.h / 2) at = Math.min(at, n); if (n > me && mid > b.top + b.h / 2) at = Math.max(at, n); });
       rows.forEach((r, n) => { if (n !== me) r.style.transform = n >= at && n < me ? `translateY(${h}px)` : n <= at && n > me ? `translateY(${-h}px)` : ""; });
     };
-    const edge = () => { const d = pointer < 110 ? pointer - 110 : pointer > innerHeight - 110 ? pointer - innerHeight + 110 : 0; if (d) { window.scrollBy(0, d / 7); place(); } timer = requestAnimationFrame(edge); };
+    const edge = () => { const [top, bottom] = view.edges(), d = pointer < top + 110 ? pointer - top - 110 : pointer > bottom - 110 ? pointer - bottom + 110 : 0; if (d) { view.by(d / 7); place(); } timer = requestAnimationFrame(edge); };
     const go = (m: PointerEvent) => {
       pointer = m.clientY;
       // A small slip of a finger is still a press.
