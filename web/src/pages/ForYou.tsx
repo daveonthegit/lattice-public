@@ -18,7 +18,7 @@ export interface Inbox {
   asks: Array<{ id: string; from: string; to: string; text: string; reply?: string; state: string; can: string; at: number; about: About; cut?: boolean; replyCut?: boolean }>;
   requests: Array<{ id: string; kind: string; text: string; about: About; from: string; late: boolean; at: number }>;
   offers: Array<{ id: string; title: string; note?: string; from: string; at: number }>;
-  approvals: Array<{ id: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number; /** The question it is about, whole. */ question?: { id: string; from: string; text: string; cut: boolean } }>;
+  approvals: Array<{ id: string; /** The work it is about, where it is about work. */ itemId?: string; project?: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number; /** The question it is about, whole. */ question?: { id: string; from: string; text: string; cut: boolean } }>;
   yours?: Array<{ id: string; n: number | null; title: string; kind: string }>;
   exceptions: Array<{ id: string; guard: string; title: string; repo: string; path: string; why: string; by: string; until: number }>;
   notices: Array<{ id: string; kind: string; text: string; itemId?: string; link?: string; at: number; read: boolean; by: string; needsYou?: boolean }>; newsNext?: string;
@@ -39,17 +39,22 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
     <div className={`you${compact ? " compact" : ""}`}>
       <div className="yhead"><h2>For you{n ? <>{" "}<span className="n">{n}</span></> : null}</h2><span className="ylinks">{compact ? <a className="quiet lnk0" href="#work">Active work<Icon name="alt-arrow-down" size="sm" /></a> : null}{Object.keys(names ?? {}).length > 1 ? <Link className="quiet lnk0" to="/asks?new=1">{compact ? "Ask" : "Ask a teammate"}</Link> : null}</span></div>
       {n === 0 ? <p className="calm" tabIndex={-1}><Icon name="check-circle" size="sm" />Nothing waits for you.</p> : null}
-      <Cards one={!!compact} cards={[
-        ...inbox.offers.map((o) => [o.id, o.title, <Offer key={o.id} o={o} now={inbox.at} />] as const),
-        ...inbox.asks.map((a) => [a.id, a.text, <Ask key={a.id} a={a} now={inbox.at} />] as const),
-        ...inbox.requests.map((r) => [r.id, r.text, <Request key={r.id} r={r} now={inbox.at} />] as const),
-        ...mine.map((a) => [a.id, a.text, <Decide key={a.id} a={a} now={inbox.at} />] as const),
-        ...inbox.exceptions.map((e) => [e.id, `Let ${e.path} break “${e.title}”?`, <Exception key={e.id} e={e} />] as const),
-        ...(inbox.yours ?? []).map((y) => [y.id, y.title, <Yours key={y.id} y={y} />] as const),
-      ]} />
+      <InboxCards inbox={inbox} at={inbox.at} one={compact} />
       {compact ? <><div className="pair">{start1}<News inbox={inbox} compact /></div><Branches /></> : <>{start1}<Branches /><News inbox={inbox} /></>}
     </div>
   );
+}
+
+/** Everything that waits for this person, of the whole team or of one project. */
+export function InboxCards({ inbox, at, one }: { inbox: Pick<Inbox, "offers" | "asks" | "requests" | "approvals" | "yours"> & { exceptions?: Inbox["exceptions"] }; at: number; one?: boolean }) {
+  return <Cards one={!!one} cards={[
+    ...inbox.offers.map((o) => [o.id, o.title, <Offer key={o.id} o={o} now={at} />] as const),
+    ...inbox.asks.map((a) => [a.id, a.text, <Ask key={a.id} a={a} now={at} />] as const),
+    ...inbox.requests.map((r) => [r.id, r.text, <Request key={r.id} r={r} now={at} />] as const),
+    ...inbox.approvals.filter((a) => a.mine).map((a) => [a.id, a.text, <Decide key={a.id} a={a} now={at} />] as const),
+    ...(inbox.exceptions ?? []).map((e) => [e.id, `Let ${e.path} break “${e.title}”?`, <Exception key={e.id} e={e} />] as const),
+    ...(inbox.yours ?? []).map((y) => [y.id, y.title, <Yours key={y.id} y={y} />] as const),
+  ]} />;
 }
 
 /** On a small screen one card is open at a time, so the list below stays in reach. */
@@ -76,7 +81,7 @@ function Head({ by, verb, at, now }: { by: string; verb: string; at: number; now
   const who = useWho(), whose = useWhose(), agent = by.split("/")[1];
   return <div className="chead"><Face login={by.split("/")[0]} /><span><b>{agent && agent !== "web" ? `${whose(by)} ${agent}` : who(by)}</b> {verb}</span><time>{ago(at, now)}</time></div>;
 }
-const About = ({ a }: { a: About }) => (a ? <Link className="cabout" to={`/a/${a.id}`}>{a.title}<Icon name="alt-arrow-right" size="sm" /></Link> : null);
+const About = ({ a }: { a: About }) => { const { workAt = "/a/" } = useApp(); return a ? <Link className="cabout" to={`${workAt}${a.id}`}>{a.title}<Icon name="alt-arrow-right" size="sm" /></Link> : null; };
 
 export function Ask({ a, now, here }: { a: Inbox["asks"][number]; now: number; here?: boolean }) {
   const act = useAct(), [busy, run] = useBusy(), [own, setOwn] = useState(false), [text, setText] = useState("");
@@ -109,10 +114,10 @@ function Request({ r, now }: { r: Inbox["requests"][number]; now: number }) {
   );
 }
 
-const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => (
+const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => { const { workAt = "/a/" } = useApp(); return (
   <article className="ycard"><Head by={o.from} verb="offers you this" at={o.at} now={now} /><p className="ctext">{o.title}</p>{o.note ? <p className="cwhy">{o.note}</p> : null}
-    <div className="btnrow"><Do op="item.accept" args={{ id: o.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: o.id, pass: true }}>Pass</Do><Link className="btn ghost" to={`/a/${o.id}`}>Open</Link></div></article>
-);
+    <div className="btnrow"><Do op="item.accept" args={{ id: o.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: o.id, pass: true }}>Pass</Do><Link className="btn ghost" to={`${workAt}${o.id}`}>Open</Link></div></article>
+); };
 export function Decide({ a, now }: { a: Inbox["approvals"][number]; now: number }) {
   const who = useWho(), q = a.question, answers = <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">{a.yes}</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={q ? `/asks?id=${q.id}` : a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div>;
   // Agreeing lets an agent carry the question out, so it is here whole, and read before the buttons are there.
@@ -129,10 +134,10 @@ const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {
 
 /** Your own work that stands still until you do something. */
 const YOURS: Record<string, [string, string]> = { connect: ["No agent is on it yet", "Start your agent"], silent: ["Your agent went quiet", "Look at it"] };
-const Yours = ({ y }: { y: NonNullable<Inbox["yours"]>[number] }) => (
-  <article className="ycard"><div className="chead"><Icon name={y.kind === "silent" ? "clock-circle" : "code-square"} /><span><b>{y.n ? `#${y.n} ` : ""}is yours</b> {YOURS[y.kind]?.[0].toLowerCase()}</span></div><p className="ctext">{y.title}</p>
-    <div className="btnrow"><Link className="btn primary" to={`/a/${y.id}`}>{YOURS[y.kind]?.[1] ?? "Open"}</Link></div></article>
-);
+const Yours = ({ y }: { y: NonNullable<Inbox["yours"]>[number] }) => { const { workAt } = useApp(); return (
+  <article className="ycard"><div className="chead"><Icon name={y.kind === "silent" ? "clock-circle" : "code-square"} /><span><b>{workAt ? "This" : y.n ? `#${y.n}` : ""} is yours</b> {YOURS[y.kind]?.[0].toLowerCase()}</span></div><p className="ctext">{y.title}</p>
+    <div className="btnrow"><Link className="btn primary" to={`${workAt ?? "/a/"}${y.id}`}>{YOURS[y.kind]?.[1] ?? "Open"}</Link></div></article>
+); };
 
 /** A branch of yours nobody announced: which assignment is it? */
 function Branches() {

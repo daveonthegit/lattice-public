@@ -15,7 +15,7 @@ import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op
 import { findItem, logRow, maySee, readLog } from "./work";
 import { looseBranches } from "./team";
 import { badCursor, cursorOf, factsOf, isFailure, LOOK, matcher, paging, partOf, readCursor, sizeOf } from "./page";
-import { loadWorld, nextOf } from "./views";
+import { loadWorld, nextOf, type World } from "./views";
 
 type Ask = Doc<"asks">;
 type Can = "answer" | "settle" | "withdraw" | "none";
@@ -52,10 +52,19 @@ export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">
     ask = a.state === "open" ? await findAsk(ctx, c, args.ask) : null;
     if (a.state === "open" && (ask?.state !== "open" || !isTheirs(handlingOf(ask), c.login))) return null;
   }
+  // Which work a suggestion is about is work itself. Without all of it in view, nothing is said, not even that there is one.
+  let project: string | undefined;
+  if (a.op === "project.move") for (const id of [args.id, args.above, args.below]) {
+    if (!id) continue;
+    const item = await getItem(ctx, c.tenant, id);
+    if (!item || (item.repo && !sight.repo(item.repo))) return null;
+    if ( a.state === "open" && id === args.id && isClosedState(item.state)) return null;
+    project = item.projectId;
+  }
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
   // The stored text quotes the beginning. Nobody should agree to something they have not read whole.
-  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : "Agree") };
+  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: args.id as string } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : "Agree") };
 }
 
 /** News about a safeguard, a page or a request is closed with the thing it is about. */
@@ -72,9 +81,10 @@ async function newsOpen(ctx: QueryCtx, c: Caller, sight: Sight, link?: string): 
 
 const noticeView = (n: Doc<"notices">, c: Caller) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined || (c.person && n.actor === c.actor), by: n.actor, ...(n.needsYou ? { needsYou: true } : {}) });
 
-export async function needsYou(ctx: QueryCtx, c: Caller) {
+/** `seen` is the work as this caller sees it, where that was loaded already. */
+export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
   const [items, asks, mineAsks, requests, open, latest, shut, sight] = await Promise.all([
-    tenantItems(ctx, c.tenant),
+    seen?.items ?? tenantItems(ctx, c.tenant),
     ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
     ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "counter")).collect(),
     ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect(),
@@ -97,7 +107,7 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
   const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a, sight)))).filter((a) => a !== null);
   const recent = latest.slice(0, 60), notices = await news(recent);
   // A person's own work that stands still until they do something. An agent hears of it when it asks for work.
-  const w = c.person ? await loadWorld(ctx, c) : null;
+  const w = c.person ? seen ?? await loadWorld(ctx, c) : null;
   const yours = w?.stack.filter((i) => i.ownerLogin === c.login).flatMap((i) => { const { kind } = nextOf(w, i, c.now); return kind === "connect" || kind === "silent" ? [{ id: i.itemId, n: w.place.get(i.itemId) ?? null, title: i.title, kind }] : []; });
   return {
     ...(yours?.length ? { yours } : {}),
@@ -364,13 +374,16 @@ export const PEOPLE: Op[] = [
 
 /** Records an agent's call to a person-only action, once. */
 export async function askForApproval(ctx: MutationCtx, c: Caller, op: Op, args: Record<string, unknown>) {
-  const argsJson = JSON.stringify(args);
   const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
-  const same = open.find((x) => x.op === op.name && x.argsJson === argsJson && x.byLogin === c.login);
-  if (same) return { ok: true as const, asked: same.approvalId, say: `Already asked ${c.login}. Not decided yet.` };
+  const asked = (json: string) => { const x = open.find((o) => o.op === op.name && o.argsJson === json && o.byLogin === c.login); return x && { ok: true as const, asked: x.approvalId, say: `Already asked ${c.login}. Not decided yet.` }; };
+  const before = asked(JSON.stringify(args));
+  if (before) return before;
   const question = op.ask ? await op.ask(ctx, c, args) : { text: `${op.title}?` };
   // Nobody should be asked to decide about something that is not there.
   if (!question) return fail(404, "not_found", "That does not exist, or you cannot open it.");
+  if ("ok" in question) return question;
+  const argsJson = JSON.stringify(question.args ?? args), same = asked(argsJson);
+  if (same) return same;
   const approvalId = newId("p"), text = sanitizeOneLine(question.text, 300);
   await ctx.db.insert("approvals", { tenant: c.tenant, approvalId, op: op.name, argsJson, text, why: question.why && sanitizeOneLine(question.why, 600), link: question.link, byActor: c.actor, byLogin: c.login, state: "open", at: c.now });
   await notify(ctx, c, c.login, { kind: "approval", needsYou: true, evenSelf: true, link: `/approvals/${approvalId}`, text: `Your agent asks you to decide: ${text}` });

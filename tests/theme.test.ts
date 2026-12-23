@@ -22,6 +22,7 @@ const TEXT: Array<[string, string[]]> = [
   ["warn", ["bg", "panel", "raised", "sel"]], ["warn-fg", ["warn-bg"]], ["good-fg", ["good-bg"]],
   ["bad", ["bg", "panel", "raised"]], ["bad-fg", ["bad-bg", "pop"]], ["fg", ["bad-bg", "good-bg", "warn-bg", "note-bg"]],
   ["av-1-fg", ["av-1"]], ["av-2-fg", ["av-2"]], ["av-3-fg", ["av-3"]],
+  ["on-tile", ["tile-1", "tile-2", "tile-3", "tile-4", "tile-5"]],
 ];
 
 describe("the look", () => {
@@ -33,7 +34,7 @@ describe("the look", () => {
     const own = names(second.split("@media")[0]!);
     expect(TEXT.flatMap(([ink, grounds]) => [ink, ...grounds]).filter((n) => !own[n] && n !== "on-accent")).toEqual([]);
   });
-  it.each(["lattice.css", "stack.css", "app.css", "theme.css"])("%s names colours by their job", (file) => {
+  it.each(["lattice.css", "stack.css", "app.css", "theme.css", "project.css"])("%s names colours by their job", (file) => {
     // Black in a mask is a shape, not a colour.
     const rest = css(file).replace(/(-webkit-)?mask(-image)?:[^;}]*/g, "").replace(/url\("[^"]*"\)/g, "");
     expect(rest.match(/#[0-9a-f]{3,8}\b(?![^{}]*\{)|rgba?\(/gi) ?? []).toEqual([]);

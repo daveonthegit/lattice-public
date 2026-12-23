@@ -107,6 +107,15 @@ describe("what a safeguard may do", () => {
     expect((await h.alex.read("guard.show", { guard: id })).guard.level).toBe("proposed");
   });
 
+  it("does not take one change of a repository's profile for the answer to another", async () => {
+    const h = await setup(), waiting = async () => (await h.alex.read("inbox.list")).approvals.length;
+    await h.alexAgent.act("guard.set", { repo: REPO, check: "bounds", level: "advise" });
+    await h.alex.act("guard.set", { repo: REPO, commands: ["npm test"] });
+    expect(await waiting()).toBe(1);
+    await h.alex.act("guard.set", { repo: REPO, check: "bounds", level: "advise" });
+    expect(await waiting()).toBe(0);
+  });
+
   it("closes an agent's request once a person has done the same thing directly", async () => {
     const h = await setup(), id = await proposed(h), waiting = async () => (await h.alex.read("inbox.list")).approvals.length;
     await h.alexAgent.act("guard.level", { guard: id, level: "observe" });

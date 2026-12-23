@@ -102,13 +102,13 @@ export const TEAM: Op[] = [
     },
   }),
   read({
-    name: "log.list", title: "See what everyone did", typed: ["login"], args: { login: opt(str("Only this person", 80)), days: opt(num("How far back; 7 days if left out, 0 for everything")), q: LOOK, ...paging() },
+    name: "log.list", title: "See what everyone did", typed: ["login"], args: { login: opt(str("Only this person", 80)), days: opt(num("How far back; 7 days if left out, 0 for everything")), q: LOOK, project: opt(str("Only this project", 80)), ...paging() },
     run: async (ctx, c, a) => {
       const since = a.days === 0 ? 0 : c.now - Math.max(1, a.days ?? 7) * DAY_MS, only = a.login && normalizeLogin(a.login), shut = await shutRepos(ctx, c), fits = matcher(a.q);
       const items = new Map((await tenantItems(ctx, c.tenant)).filter((i) => !i.repo || !shut.has(i.repo)).map((i) => [i.itemId, i]));
       const log = await readLog(ctx, c, { since, after: a.after, limit: sizeOf(a.limit) }, (e) => {
         if (only && e.actor.split("/")[0] !== only) return null;
-        const item = items.get((JSON.parse(e.payloadJson) as Record<string, any>).itemId), row = item && logRow(e, item);
+        const item = items.get((JSON.parse(e.payloadJson) as Record<string, any>).itemId), row = item && (!a.project || item.projectId === a.project) && logRow(e, item);
         return item && row && fits(row.text, item.title, item.repo, e.actor) ? { ...row, projectId: item.projectId, item: { id: item.itemId, title: item.title } } : null;
       });
       if (!log) return badCursor();

@@ -307,6 +307,7 @@ export const GUARDS: Op[] = [
   write({
     name: "guard.set", title: "Change what a repository expects", person: true, typed: ["repo"],
     args: { repo: opt(str("Repository name; the organization’s defaults if left out", 100)), check: opt(pick("A built-in check", BUILTINS.map((b) => b.id))), level: opt(pick("How much it may do", ["observe", "advise", "block"])), commands: opt(list("Commands that must pass", 300)), bounds: opt(rows("Boundaries: {from, never, why}")), risk: opt(rows("Risky places: {path, why}")), debt: opt(list("Known debt, in plain words", 300)) },
+    settles: async (_ctx, _c, asked, did) => ["repo", "check", "level", "commands", "bounds", "risk", "debt"].every((k) => JSON.stringify(asked[k]) === JSON.stringify(did[k])),
     ask: async (ctx, c, a) => a.repo && (await shutRepos(ctx, c)).has(normalizeRepo(a.repo)) ? null : ({ text: a.check ? `Should “${BUILTINS.find((b) => b.id === a.check)!.name}” ${({ observe: "only count", advise: "advise", block: "block" } as Record<string, string>)[a.level] ?? "change"} in ${a.repo || "every repository without its own choice"}?` : `Should what ${a.repo || "every repository"} expects be changed?`, why: a.commands ? `Commands that must pass: ${a.commands.join(", ")}` : undefined, link: `/safeguards/repos/${a.repo ?? ""}` }),
     run: async (ctx, c, a) => {
       const repo = a.repo ? normalizeRepo(a.repo) : "";

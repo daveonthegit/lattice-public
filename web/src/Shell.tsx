@@ -3,6 +3,8 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
 import { BY_NAME } from "./lists";
+import { teamList } from "./lastProject";
+import { Tile } from "./pages/Project";
 import { AllResults, Guard, type Place } from "./Search";
 import { Ctx, useWho } from "./ctx";
 import { NewAssignment, type NewDefaults } from "./NewAssignment";
@@ -11,7 +13,8 @@ import { ignoreShortcut } from "./keyboard";
 import { Icon, Kbd, Mark } from "./ui";
 
 const TITLES: Array<[RegExp, string]> = [
-  [/^\/(a\/.+)?$/, "Now"],
+  [/^\/(a\/.+|work)?$/, "Now"],
+  [/^\/p\//, "Projects"],
   [/^\/activity/, "Activity"],
   [/^\/backlogs/, "Projects"],
     [/^\/projects/, "Projects"],
@@ -88,7 +91,7 @@ export function Shell({
         return;
       }
       if (e.metaKey || e.ctrlKey) return;
-      if (e.key === "p") { e.preventDefault(); setFresh({}); }
+      if (e.key === "p") { e.preventDefault(); const at = /^\/p\/([^/]+)/.exec(window.location.pathname)?.[1]; setFresh(at ? { project: decodeURIComponent(at) } : {}); }
       else if (e.key === "a") { e.preventDefault(); nav("/asks?new=1"); }
       else if (e.key === "/") { e.preventDefault(); setPalette(true); }
     };
@@ -102,16 +105,16 @@ export function Shell({
   const own = named?.at === loc.pathname ? named.title : undefined;
   // An assignment closes to where it was opened.
   const last = useRef({ path: loc.pathname, to: "", name: "" }), from = useRef<{ to: string; name: string }>();
-  const work = loc.pathname.startsWith("/a/");
+  const work = loc.pathname.startsWith("/a/"), inProject = /^\/p\/([^/]+)/.exec(loc.pathname)?.[1], list = teamList(org, viewer);
   if (!work) from.current = undefined;
-  else if (last.current.path !== "/" && !last.current.path.startsWith("/a/")) from.current = { to: last.current.to, name: last.current.name };
+  else if (last.current.path !== "/" && last.current.path !== "/work" && !last.current.path.startsWith("/a/")) from.current = { to: last.current.to, name: last.current.name };
   const title = TITLES.find(([re]) => re.test(loc.pathname))?.[1] ?? "Lattice";
   last.current = { path: loc.pathname, to: loc.pathname + loc.search, name: own ?? title };
 
   const cameFrom = useRef(loc.pathname);
   useLayoutEffect(() => {
     // On a wide screen an assignment opens beside the list, and the list stays where it is.
-    const list = (p: string) => p === "/" || p.startsWith("/a/"), beside = list(cameFrom.current) && list(loc.pathname) && matchMedia("(min-width: 1241px)").matches;
+    const list = (p: string) => (p === "/" || p === "/work" || p.startsWith("/a/") ? "team" : /^\/p\/[^/]+(?=\/a\/|$)/.exec(p)?.[0]), beside = !!list(loc.pathname) && list(cameFrom.current) === list(loc.pathname) && matchMedia("(min-width: 1241px)").matches;
     cameFrom.current = loc.pathname;
     if (!beside) window.scrollTo(0, 0);
     // A message belongs to the page it was about, unless the action itself led here.
@@ -123,6 +126,10 @@ export function Shell({
   const names = useMemo(() => Object.fromEntries((s?.people ?? []).map((p) => [p.login, p.name])), [s?.people]);
   const [, area = "", opened = ""] = loc.pathname.split("/").map(decodeURIComponent);
   const people = few(s?.people, (p) => area === "people" && p.login === opened), projects = few(s?.projects, (p) => area === "projects" && p.projectId === opened), repos = few(s?.repos, (x) => area === "repos" && x.name === opened);
+  // Where projects are many, only the nearest stand here: what needs this person first, then their own. The rest is one press away.
+  const mine = useQuery(api.ops.read, { session, op: "project.mine", args: { limit: projects.long ? 4 : BY_NAME } }) as { ok: boolean; projects?: Array<{ id: string; name: string; needs: number }> } | undefined;
+  // By name: a list to press on must not change its order while someone reaches for it.
+  const listed = [...(mine?.ok ? mine.projects ?? [] : [])].sort((a, b) => a.name.localeCompare(b.name)), here = inProject && !listed.some((p) => p.id === inProject) ? s?.projects?.find((p) => p.projectId === inProject) : undefined, near = here ? [...listed, { id: here.projectId, name: here.name, needs: 0 }] : listed;
   const waiting = inbox?.ok ? inbox.count ?? 0 : 0;
   const rules = inbox?.ok ? (inbox.approvals ?? []).filter((a) => a.mine && a.op.startsWith("guard.")).length + (inbox.exceptions?.length ?? 0) : 0;
 
@@ -134,7 +141,7 @@ export function Shell({
   };
 
   return (
-    <Ctx.Provider value={{ session, org, viewer, toast, openNew, names, titled, from: from.current }}>
+    <Ctx.Provider value={{ session, org, viewer, toast, openNew, names, titled, from: from.current, ...(inProject ? { workAt: `/p/${inProject}/a/` } : {}) }}>
       <a className="skip" href="#content" onClick={(e) => { e.preventDefault(); const m = document.querySelector<HTMLElement>("main"); m?.setAttribute("tabindex", "-1"); m?.focus(); }}>Skip to the page</a>
       <div className="shell">
         <aside className="side" aria-label="Sidebar">
@@ -142,7 +149,7 @@ export function Shell({
           <button className="search" onClick={() => setPalette(true)} aria-label="Search or jump to">
             <Icon name="magnifer" size="sm" />Search or jump to<kbd>⌘</kbd><kbd>K</kbd>
           </button>
-          <Link className="it" to="/" aria-current={loc.pathname === "/" || loc.pathname.startsWith("/a/") ? "page" : undefined}><Icon name="widget-4" />Now{waiting ? <span className="n hot" aria-label={`${waiting} for you`}>{waiting}</span> : null}</Link>
+          <Link className="it" to={list} aria-current={loc.pathname === "/" || loc.pathname === "/work" || loc.pathname.startsWith("/a/") ? "page" : undefined}><Icon name="widget-4" />Now{waiting ? <span className="n hot" aria-label={`${waiting} for you`}>{waiting}</span> : null}</Link>
           <NavLink className="it" to="/projects"><Icon name="checklist-minimalistic" />Projects{s && s.projectCount > 0 ? <span className="n">{s.projectCount}</span> : null}</NavLink>
           <NavLink className="it" to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
           <NavLink className="it" to="/safeguards"><Icon name="shield-check" />Safeguards{rules ? <span className="n hot" aria-label={`${rules} to decide`}>{rules}</span> : null}</NavLink>
@@ -151,17 +158,18 @@ export function Shell({
           <NavLink className="it" to="/activity"><Icon name="history" />Activity</NavLink>
           {s && s.unannounced ? <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Unlinked branches<span className="n">{s.unannounced}</span></NavLink> : null}
           {/* Everything above stays in reach. Only the lists of the team scroll, and they are short. */}
-          <div className="sidescroll" role="group" aria-label="People, projects and repositories">
+          <div className="sidescroll" role="group" aria-label="Projects, people and repositories">
+            {near.length ? <div className="lbl">{projects.long ? "Your projects" : "Projects"}</div> : null}
+            {near.map((p) => (
+              <Link key={p.id} className="it" to={`/p/${p.id}`} title={p.name} aria-current={inProject === p.id ? "page" : undefined}>
+                <Tile id={p.id} name={p.name} /><span className="cut">{p.name}</span>{p.needs ? <span className="n hot" aria-label={`${p.needs} for you`}>{p.needs}</span> : null}
+              </Link>
+            ))}
+            {near.length ? <div className="lbl">People and repositories</div> : null}
             {people.long ? <NavLink className="it" to="/people" end><Icon name="users-group-rounded" />People<span className="n">{people.all}</span></NavLink> : null}
             {people.rows.map((p) => (
               <NavLink key={p.login} className={`it${people.long ? " sub" : ""}`} to={`/people/${p.login}`}>
                 <span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span><span className="cut">{who(p.login)}</span>
-              </NavLink>
-            ))}
-            {projects.rows.length ? <div className="lbl">{projects.long ? "Open project" : "Projects"}</div> : null}
-            {projects.rows.map((p) => (
-              <NavLink key={p.projectId} className="it" to={`/projects/${p.projectId}`} title={p.name}>
-                <Icon name="checklist-minimalistic" size="sm" /><span className="cut">{p.name}</span><span className="n">{p.open} open</span>
               </NavLink>
             ))}
             {repos.long ? <NavLink className="it" to="/repos" end><Icon name="folder-code" />Repositories<span className="n">{repos.all}</span></NavLink> : repos.rows.length ? <div className="lbl">Repositories</div> : null}
@@ -176,7 +184,7 @@ export function Shell({
             <span className="crumb"><span className="m-only"><Mark /></span>{own && own !== title && loc.pathname !== "/" && !work ? <><span className="up">{ROOTS[title] ? <Link to={ROOTS[title]!}>{title}</Link> : title}</span><span className="sep" aria-hidden="true">/</span><b>{own}</b></> : <b>{title}</b>}</span>
             <span className="spacer" />
             <button className="btn ghost icon m-only" aria-label="Search or jump to" onClick={() => setPalette(true)}><Icon name="magnifer" /></button>
-            <button className="btn barcta" onClick={() => setFresh({})}>
+            <button className={`btn barcta${inProject ? " inproj" : ""}`} onClick={() => setFresh(inProject ? { project: inProject } : {})}>
               <Icon name="plus" size="sm" /><span>New<span className="d-only"> assignment</span></span><kbd>P</kbd>
             </button>
           </header>
@@ -185,8 +193,8 @@ export function Shell({
         </div>
       </div>
       <nav className="tabbar" aria-label="Main">
-        <NavLink to="/" end className={({ isActive }) => (isActive || loc.pathname.startsWith("/a/") ? "active" : "")}><Icon name="widget-4" />Now{waiting ? <span className="count ask" aria-label={`${waiting} for you`}>{waiting}</span> : null}</NavLink>
-        <NavLink to="/projects"><Icon name="checklist-minimalistic" />Projects</NavLink>
+        <NavLink to={list} end className={({ isActive }) => (isActive || loc.pathname === "/work" || loc.pathname.startsWith("/a/") ? "active" : "")}><Icon name="widget-4" />Now{waiting ? <span className="count ask" aria-label={`${waiting} for you`}>{waiting}</span> : null}</NavLink>
+        <NavLink to="/projects" className={({ isActive }) => (isActive || inProject ? "active" : "")}><Icon name="checklist-minimalistic" />Projects</NavLink>
         <NavLink to="/knowledge"><Icon name="notebook" />Knowledge</NavLink>
         <NavLink to="/safeguards"><Icon name="shield-check" />Safeguards{rules ? <span className="count ask" aria-label={`${rules} to decide`}>{rules}</span> : null}</NavLink>
         <button aria-haspopup="dialog" onClick={() => setMore(true)}><Icon name="hamburger-menu" />More</button>
@@ -206,7 +214,7 @@ export function Shell({
         </Dialog>
       ) : null}
       {fresh ? <Dialog label="New assignment" onClose={() => setFresh(null)}><NewAssignment defaults={fresh} onClose={() => setFresh(null)} repos={s?.repos.map((r) => r.name) ?? []} projects={s?.projects} /></Dialog> : null}
-      {palette ? <Palette onClose={() => setPalette(false)} shell={s} onNew={() => { setPalette(false); setFresh({}); }} /> : null}
+      {palette ? <Palette onClose={() => setPalette(false)} shell={s} onNew={() => { setPalette(false); setFresh(inProject ? { project: inProject } : {}); }} /> : null}
     </Ctx.Provider>
   );
 }
@@ -286,7 +294,7 @@ function Palette({
     return () => clearTimeout(timer);
   }, [term]);
   const places = useMemo((): Place[] => [
-    { name: "Now", kind: "Page", icon: "widget-4", to: "/", also: "home list work" },
+    { name: "Now", kind: "Page", icon: "widget-4", to: "/work", also: "home list work" },
     { name: "New assignment", kind: "Action", icon: "add-circle", go: onNew, also: "add create task" },
     { name: "Projects and roadmaps", kind: "Page", icon: "checklist-minimalistic", to: "/projects", also: "milestones" },
     { name: "Knowledge", kind: "Page", icon: "notebook", to: "/knowledge", also: "guides docs wiki" },

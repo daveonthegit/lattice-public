@@ -8,6 +8,7 @@ Each org runs its own Convex project for live state (intents, landings, asks, ov
 
 - **One ranked list** of the team's work, with goals, owners, progress, next steps and evidence. People drag it; agents take from the top.
 - **Work that keeps moving.** Agents join, split, hand over and take over without waiting for an owner. Only the shared file waits, not the whole assignment.
+- **Projects that open first**, each with a plan in its own order, what needs you, who takes part and what is known. Agents suggest a new order; a person decides.
 - **Project roadmaps** with milestones and progress counted from finished work.
 - **One body of knowledge** read from connected repositories, limited to what GitHub lets each reader open, with sources, freshness and conflicts.
 - **Safeguards** that turn repeated corrections into checks. They start by counting only, and a person decides each step up.
@@ -31,7 +32,7 @@ Signed webhook receiver (`/github/webhook`), manifest-flow setup (`/github/setup
 
 ## Phase 5: Web UI
 
-A live React UI (`web/`) with GitHub App sign-in and org-member-only access: the ranked list with requests beside it, assignments, roadmaps, the knowledge reader, safeguards, questions, activity, unlinked branches, people and repositories. See [docs/web-ui.md](docs/web-ui.md).
+A live React UI (`web/`) with GitHub App sign-in and org-member-only access: each project with its plan, the team's ranked list with requests beside it, assignments, roadmaps, the knowledge reader, safeguards, questions, activity, unlinked branches, people and repositories. See [docs/web-ui.md](docs/web-ui.md).
 
 ## Phase 6: Knowledge
 
@@ -69,6 +70,7 @@ lattice land <pr-url> "<what now exists>" [--intent ID] [--item ID]
 lattice ask <login|@all> "<text>" [--ref ID]
 lattice reply <ask> yes|no|counter "<text>"
 lattice drop <intent>
+lattice project find "<name>" | open|plan|knowledge <project> | move <item> <place> | mine   # one project, also before you have its code
 lattice project capabilities|list|create|show|vision|vision-set|milestone|participation|export|sync ...   # see docs/project-agent-contract.md
 lattice item list|add|update|claim|release|handoff ...
 lattice onboard [project] [--json]

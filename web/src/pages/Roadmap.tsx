@@ -38,7 +38,7 @@ export function ProjectsRoad() {
       {!r.ok ? <Empty title="Projects could not be shown"><p>{r.say}</p></Empty> : look.q && !open.length && !old.length && p2.first ? <NoMatch q={look.q} onClear={() => look.set("")} /> : null}
       {r.ok && none && !adding ? <Empty title="No projects yet"><p>A project gives assignments a goal and an order.</p><div className="btnrow"><button className="btn primary" onClick={() => setAdding(true)}><Icon name="plus" size="sm" />New project</button></div></Empty> : null}
       <ul className="projects">{open.map((p) => (
-        <li key={p.id}><Link to={`/projects/${p.id}`} className="pcard">
+        <li key={p.id}><Link to={`/p/${p.id}`} className="pcard">
           <span className="ptop"><span className="pname">{p.name}{p.status === "paused" ? <span className="quiet"> · paused</span> : null}</span>
           {p.goal ? <span className="pgoal">{p.goal}</span> : null}
           {p.milestone ? <span className="pnow"><span className="quiet">Working towards</span> {p.milestone.title}{p.milestone.pressing ? <span className="warnish"> · {p.milestone.pressing}</span> : null}</span> : null}
@@ -68,7 +68,7 @@ export function RoadmapPage() {
       <header className="roadhead">
         <div><h1>{p.name}</h1>{p.goal ? <p className="goal">{p.goal}</p> : <p className="goal quiet">No goal yet. Say what is true when this is finished.</p>}
           <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <a href="#finished">What awaits proof</a> : null}{held.length ? <a className="warnish" href="#held-up">{held.length} held up</a> : null}{silent.length ? <a href="#check-in">{silent.length} without a report</a> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
-        <div className="btnrow quietrow"><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
+        <div className="btnrow quietrow"><Link className="btn" to={`/p/${p.id}`}>Open the plan</Link><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
       </header>
       {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
       {p.outcomes.length || p.notGoals.length ? <Fold title="What this makes possible" side={p.outcomes.length || undefined}><div className="outcomes"><ul>{p.outcomes.map((o) => <li key={o}>{o}</li>)}</ul>{p.notGoals.length ? <p className="quiet">Not part of this: {p.notGoals.map((x) => x[0]!.toLowerCase() + x.slice(1)).join("; ")}.</p> : null}</div></Fold> : null}

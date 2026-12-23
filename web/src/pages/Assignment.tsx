@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Agent, ago, count, Do, Empty, Face, file, Fold, Form, ItemLink, PageRow, Stage, Waiting, type Field, type ItemView, type PageRef } from "../bits";
-import { told, useApp, useNamed, useWho, useWhose } from "../ctx";
+import { told, useApp, useNamed, useNum, useWho, useWhose } from "../ctx";
 import { MAX_ASK_LENGTH } from "../../../convex/lib/constants";
 import { copyText } from "../format";
 import { foldRuns, isOpen, toggled } from "../groups";
@@ -11,7 +11,7 @@ import { More, useParts } from "../lists";
 import { inline } from "../Markdown";
 import { useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
-import { Ask, type Inbox } from "./ForYou";
+import { Ask, Decide, type Inbox } from "./ForYou";
 import { NextLine } from "./Stack";
 import { ChangeCheck, type Change } from "./Changes";
 
@@ -32,7 +32,7 @@ export function useAlone() {
   return alone;
 }
 
-export function Assignment({ id, onClose }: { id: string; onClose: () => void }) {
+export function Assignment({ id, onClose, inPlan }: { id: string; onClose: () => void; /** Opened beside the plan of its project: its place is the one in there. */ inPlan?: boolean }) {
   const data = useSteady(useRead<Shown>("item.show", { id })), head = useRef<HTMLHeadingElement>(null);
   const { toast, from } = useApp(), Title = useAlone() ? "h1" : "h2";
   useTitle(data?.ok ? data.item.title : "Assignment");
@@ -45,7 +45,7 @@ export function Assignment({ id, onClose }: { id: string; onClose: () => void })
     <article className="detail">
       <header className="dtop">
         {from ? <button className="btn ghost backto" aria-label={`Back to ${from.name}`} onClick={onClose}><Icon name="arrow-left" size="sm" /><span>{from.name}</span></button> : <button className="btn ghost icon backbtn" aria-label="Back to the list" onClick={onClose}><Icon name="arrow-left" /></button>}
-        <span>{i.n ? <><b>#{i.n}</b> of {data.listed || i.n}{from?.to === `/projects/${i.projectId}` ? null : " · "}</> : null}{from?.to === `/projects/${i.projectId}` ? null : <Link className="lnk0" to={`/projects/${i.projectId}`}>{i.project}</Link>}</span>
+        <span>{inPlan ? <>{i.plan ? <><b>{i.plan}</b> in </> : null}{i.project}</> : <>{i.n ? <><b>#{i.n}</b> of {data.listed || i.n}{from?.to === `/projects/${i.projectId}` ? null : " · "}</> : null}{from?.to === `/projects/${i.projectId}` ? null : <Link className="lnk0" to={`/projects/${i.projectId}`}>{i.project}</Link>}</>}</span>
         <button className="idbtn mono" aria-label={`Copy the id ${i.id}`} title="Copy the id" onClick={() => void copyText(i.id).then((ok) => toast(ok ? `Copied ${i.id}` : "Could not copy it"))}>{i.id}<Icon name="copy" size="sm" /></button>
         <button className="btn ghost icon closebtn" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
       </header>
@@ -77,7 +77,7 @@ function Body({ d }: { d: Shown }) {
           {i.presence === "silent" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : i.next.kind === "free" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : <Fact name="Next"><span className="nextbig"><NextLine i={i} viewer={viewer} /></span></Fact>}
         </dl>
       )}
-      {inbox?.ok ? <div className="cards here">{inbox.asks.filter((a) => a.about?.id === i.id).map((a) => <Ask key={a.id} a={a} now={inbox.at} here />)}</div> : null}
+      {inbox?.ok ? <div className="cards here">{inbox.asks.filter((a) => a.about?.id === i.id).map((a) => <Ask key={a.id} a={a} now={inbox.at} here />)}{inbox.approvals.filter((a) => a.mine && a.itemId === i.id).map((a) => <Decide key={a.id} a={a} now={inbox.at} />)}</div> : null}
       <Callouts d={d} setMode={setMode} />
       {mode ? <ModeForm mode={mode} d={d} done={() => {
         // Whoever just got the work reads on from its top: what exists, and what to do next.
@@ -167,11 +167,11 @@ const WAYS: Array<[string, string, string]> = [
   ["both", "Keep both changes", "Whoever merges second puts them together"],
 ];
 function SharedCard({ s, i }: { s: ItemView["shared"][number]; i: ItemView }) {
-  const whose = useWhose(), waits = s.mine === "waiting";
+  const whose = useWhose(), num = useNum(), waits = s.mine === "waiting";
   const other = <ItemLink r={s.other} />;
   return (
     <div className={`note-card${s.both ? " hot" : ""}`}>
-      <p className="nt"><Icon name="intersect-minimalistic" /><span><span className="mono">{file(s.path)}</span>{s.both ? " was changed in both" : waits ? ` waits for #${s.other.n}` : `: #${s.other.n} waits for this`}</span></p>
+      <p className="nt"><Icon name="intersect-minimalistic" /><span><span className="mono">{file(s.path)}</span>{s.both ? " was changed in both" : waits ? ` waits for ${num(s.other)}` : `: ${num(s.other)} waits for this`}</span></p>
       <p>{s.both ? <>This and {other} both changed it. Someone has to choose before either merges.</> : waits ? <>{whose(s.other.owner)} {s.other.agent ?? "agent"} is changing it for {other}. {i.agent ?? "The agent"} works on the other files and gets this one when that merges. Nothing to do.</> : <>{other} leaves it alone until this merges. Nothing to do.</>}</p>
       {s.asked ? <p className="quiet">They were asked. Not confirmed yet.</p> : null}
       <Fold title={s.both ? "Choose what happens" : "Handle it differently"} open={s.both}><div className="ways">{WAYS.filter(([how]) => (waits || s.both) || how !== "first").map(([how, name, does]) => <div key={how}><Do op="file.settle" args={{ id: i.id, path: s.path, how }}>{name}</Do><span className="quiet">{does}</span></div>)}</div></Fold>
@@ -180,8 +180,8 @@ function SharedCard({ s, i }: { s: ItemView["shared"][number]; i: ItemView }) {
 }
 
 function CloseCard({ i }: { i: ItemView }) {
-  const r = i.closeTo[0]!, who = useWho();
-  return <div className="note-card"><p className="nt"><Icon name="link-minimalistic" />This may be the same work as another</p><p><ItemLink r={r} />{r.owner ? `, with ${who(r.owner, "you")}` : ", free"}. Both can go on; nothing is stopped.</p><div className="btnrow"><Do op="item.merge" args={{ id: i.id, into: r.id }}>Same work: fold this into #{r.n}</Do><Do op="item.distinct" args={{ id: i.id, from: r.id }}>Different work</Do></div></div>;
+  const r = i.closeTo[0]!, who = useWho(), num = useNum();
+  return <div className="note-card"><p className="nt"><Icon name="link-minimalistic" />This may be the same work as another</p><p><ItemLink r={r} />{r.owner ? `, with ${who(r.owner, "you")}` : ", free"}. Both can go on; nothing is stopped.</p><div className="btnrow"><Do op="item.merge" args={{ id: i.id, into: r.id }}>Same work: fold this into {num(r)}</Do><Do op="item.distinct" args={{ id: i.id, from: r.id }}>Different work</Do></div></div>;
 }
 
 function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => void; closed: boolean }) {

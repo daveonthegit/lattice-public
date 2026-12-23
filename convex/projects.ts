@@ -52,7 +52,7 @@ import {
   type ProjectVision,
   type WorkItemState,
 } from "./lib/projects";
-import { activeProjects, closeTo, openStack, tenantItems } from "./lib/coord";
+import { activeProjects, closeTo, keepPlan, openStack, tenantItems } from "./lib/coord";
 import { shutRepos } from "./lib/access";
 import {
   normalizeLogin,
@@ -2110,6 +2110,8 @@ export async function changeItemCore(
     ...(args.addLandingIds ?? []),
   ]);
 
+  // A new priority sorts the list of the team. The project keeps the order its people see.
+  if (nextPriority !== item.priority || (args.rank !== undefined && args.rank !== item.rank)) await keepPlan(ctx, tenant, item.projectId);
   await ctx.db.patch(item._id, {
     title: nextTitle,
     description:
@@ -3236,6 +3238,7 @@ export async function syncProjectCore(
   // 3. Upsert items (preserving active claims by other actors unless forceOwners: true)
   let nextRank =
     projectItems.reduce((mx, r) => Math.max(mx, r.rank), 0) + 100;
+  if (mode !== "create_only" && plannedEntries.some(({ input: it, existing: cur }) => cur && ((it.priority !== undefined && normalizePriority(it.priority) !== cur.priority) || (it.rank !== undefined && it.rank !== cur.rank)))) await keepPlan(ctx, tenant, projectSlug);
   for (const entry of plannedEntries) {
     const it = entry.input;
     const extKey = normalizeExternalKey(it.externalKey);

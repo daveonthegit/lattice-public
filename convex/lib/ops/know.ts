@@ -14,6 +14,7 @@ import { pageRef, readingFor } from "./context";
 import { factsOf, isFailure, LOOK, matcher, paging, partOf } from "./page";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { byFinish, findItem } from "./work";
+import { projectOf } from "./roadmap";
 import { loadWorld, toView } from "./views";
 
 type Page = Doc<"vault_pages">;
@@ -39,7 +40,7 @@ async function setRead(ctx: MutationCtx, c: Caller, p: Page, patch: Partial<Doc<
 }
 
 /** Where a repository page lives on GitHub, at the exact revision that was read. */
-function sourceLink(p: Page, sources: Doc<"vault_sources">[]) {
+export function sourceLink(p: Page, sources: Doc<"vault_sources">[]) {
   const s = sources.find((x) => x.repo === p.repo);
   return s ? `https://github.com/${s.owner}/${s.repo}/blob/${p.commit ?? s.headSha ?? "HEAD"}/${p.path}` : undefined;
 }
@@ -126,11 +127,15 @@ async function changesFor(ctx: QueryCtx, c: Caller, since: number, pages: Page[]
     .map((p) => ({ ...pageRef(p), at: Math.max(p.changedAt, p.checkedAt ?? 0), what: p.status === "stale" ? "May be out of date" : p.status === "superseded" ? "Replaced" : (p.checkedAt ?? 0) > p.changedAt ? `Checked by ${p.checkedBy}` : p.kind === "decision" ? "Decision" : reads.has(p.pageId) ? "Changed since you read it" : "New or changed", readBefore: reads.has(p.pageId) }));
 }
 
+/** A page belongs to a project when it was written for it, or when it describes only repositories of that project. */
+export const belongs = (page: Pick<Page, "projectId" | "repo" | "citeRepos">, p: Pick<Doc<"projects">, "projectId" | "repos">) =>
+  page.projectId ? page.projectId === p.projectId : page.repo ? p.repos.includes(page.repo) : page.citeRepos.length > 0 && page.citeRepos.every((r) => p.repos.includes(r));
+
 const SHELVES: Record<string, { title: string; kinds: string[] }> = {
   start: { title: "Start working", kinds: ["setup", "commands", "conventions"] }, how: { title: "How it works", kinds: ["architecture", "guide", "article"] },
   why: { title: "Why it is this way", kinds: ["decision"] }, team: { title: "The team and what it learned", kinds: ["handbook", "owners", "lesson"] },
 };
-const toCheck = (p: Page) => p.status === "stale" || p.status === "proposed" || p.conflicts.length > 0;
+export const toCheck = (p: Page) => p.status === "stale" || p.status === "proposed" || p.conflicts.length > 0;
 
 export const KNOW: Op[] = [
   read({
@@ -215,13 +220,15 @@ export const KNOW: Op[] = [
     },
   }),
   write({
-    name: "know.ask", title: "Ask about the code or the team", core: true, typed: ["text"], args: { text: str("The question", 400), page: opt(PAGE), quote: opt(str("The words it is about", 600)) },
+    name: "know.ask", title: "Ask about the code or the team", core: true, typed: ["text"], args: { text: str("The question", 400), page: opt(PAGE), quote: opt(str("The words it is about", 600)), project: opt(str("Only from what belongs to this project", 80)) },
     run: async (ctx, c, a) => {
       const near = a.page ? await openPage(ctx, c, a.page) : null;
       if (a.page && !near) return noPage(a.page);
       // A question like "why?" only means something with the words it points at.
       const asked = a.quote && words(a.text).size < 4 ? `${a.text} ${a.quote}` : a.text;
-      const hits = await searchPages(ctx, c, asked, undefined, 14);
+      const p = a.project ? await projectOf(ctx, c, a.project) : null;
+      if (a.project && !p) return fail(404, "not_found", `There is no project ${a.project}.`);
+      const hits = (await searchPages(ctx, c, asked, undefined, p ? Infinity : 14)).filter((h) => !p || belongs(h.page, p)).slice(0, 14);
       const bodies = hits.filter((h) => h.page.status !== "superseded").flatMap((h) => lengths(h.page, h.text));
       if (near && !bodies.some((b) => b.pageId === near.pageId)) bodies.push(...lengths(near, await textOf(ctx, c.tenant, near.pageId)));
       const found = passagesFor(asked, bodies, near?.pageId).filter((x) => !a.quote || !a.quote.includes(x.text)).slice(0, 3);

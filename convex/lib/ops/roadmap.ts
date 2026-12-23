@@ -11,14 +11,14 @@ import { pageRef } from "./context";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { factsOf, firstOf, inOrder, isFailure, LOOK, matcher, paging, partOf, type Order } from "./page";
 import { loadWorld, toView, type ItemView, type World, wordsIn } from "./views";
-import { byFinish, inStack } from "./work";
+import { byFinish, inPlan } from "./work";
 
 type Milestone = Doc<"milestones">;
 const PROJECT = str("Project id", 80), STONE = str("Milestone id", 80);
 
-const projectOf = (ctx: { db: QueryCtx["db"] }, c: Caller, id: string) =>
+export const projectOf = (ctx: { db: QueryCtx["db"] }, c: Caller, id: string) =>
   ctx.db.query("projects").withIndex("by_tenant_projectId", (q) => q.eq("tenant", c.tenant).eq("projectId", normalizeSlug(id) ?? id)).first();
-const stonesOf = async (ctx: { db: QueryCtx["db"] }, c: Caller, projectId: string) =>
+export const stonesOf = async (ctx: { db: QueryCtx["db"] }, c: Caller, projectId: string) =>
   (await ctx.db.query("milestones").withIndex("by_tenant_project", (q) => q.eq("tenant", c.tenant).eq("projectId", projectId)).collect()).sort((a, b) => a.order - b.order);
 
 export interface Tally { total: number; done: number; proved: number; working: number; percent: number }
@@ -42,8 +42,8 @@ export function pressing(m: Pick<Milestone, "targetDate" | "status">, t: Pick<Ta
 
 /** How many rows of one milestone come with the roadmap; project.items has the rest. */
 const SHOWN = 20;
-/** Open work in the order of the list, then what finished last. */
-const inProject = (w: World) => (i: Doc<"work_items">): Order => (w.place.has(i.itemId) ? [0, ...inStack(i)] : [1, ...byFinish(i)]);
+/** Open work in the order of the project's plan, then what finished last. */
+const inProject = (w: World) => (i: Doc<"work_items">): Order => (w.place.has(i.itemId) ? [0, ...inPlan(i)] : [1, ...byFinish(i)]);
 
 function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
   const own = w.items.filter((i) => i.projectId === m.projectId && i.milestoneId === m.milestoneId);
@@ -88,7 +88,7 @@ export const ROADMAP: Op[] = [
       const out = await Promise.all(part.rows.map(async (p) => {
         const items = w.items.filter((i) => i.projectId === p.projectId), stones = await stonesOf(ctx, c, p.projectId);
         const now = stones.find((m) => m.status !== "done" && m.status !== "dropped");
-        const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.n ?? 1e9) - (y.n ?? 1e9));
+        const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.plan ?? 1e9) - (y.plan ?? 1e9));
         const stuck = blockersOf(open), next = movable(open)[0], reached = stones.filter((m) => m.status === "done");
         return {
           id: p.projectId, name: p.name, goal: p.vision?.summary ?? p.summary, status: p.status, lead: p.lead, target: p.targetDate, repos: p.repos,
@@ -122,7 +122,7 @@ export const ROADMAP: Op[] = [
       const milestones = stones.map((m) => stoneView(w, c, m, stones));
       const known = new Set(stones.map((m) => m.milestoneId));
       const loose = firstOf(items.filter((i) => (!i.milestoneId || !known.has(i.milestoneId)) && i.state !== "dropped"), inProject(w), SHOWN);
-      const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.n ?? 1e9) - (y.n ?? 1e9));
+      const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.plan ?? 1e9) - (y.plan ?? 1e9));
       const proof = items.filter((i) => i.state === "done").sort((x, y) => (y.completedAt ?? 0) - (x.completedAt ?? 0)).slice(0, 12)
         .map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, at: i.completedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref }));
       return {
@@ -142,13 +142,14 @@ export const ROADMAP: Op[] = [
     },
   }),
   write({
-    name: "project.edit", title: "Change a project", typed: ["project"], args: { project: PROJECT, name: opt(str("Name", 120)), status: opt(pick("Status", ["active", "paused", "done", "archived"])), repos: opt(list("Repository names", 100)), lead: opt(str("Lead")), target: opt(str("Target date, YYYY-MM-DD", 10)) },
+    name: "project.edit", title: "Change a project", typed: ["project"], args: { project: PROJECT, name: opt(str("Name", 120)), status: opt(pick("Status", ["active", "paused", "done", "archived"])), repos: opt(list("Repository names", 100)), lead: opt(str("Lead")), target: opt(str("Target date, YYYY-MM-DD", 10)), aliases: opt(list("Other names people use for it, such as a service or an earlier name", 80)) },
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);
       if (!p) return fail(404, "not_found", `There is no project ${a.project}.`);
       const open = (await tenantItems(ctx, c.tenant)).filter((i) => i.projectId === p.projectId && !isClosedState(i.state));
       if (a.status === "done" && open.length) return workLeft(ctx, c, open, ` in ${p.name}`);
       const r = await upsertProjectCore(ctx, { ...c, projectId: p.projectId, name: a.name ?? p.name, summary: p.summary, status: a.status ?? p.status, repos: a.repos ?? p.repos, lead: a.lead ?? p.lead, targetDate: a.target ?? p.targetDate });
+      if (r.ok && a.aliases) await ctx.db.patch(p._id, { aliases: [...new Set((a.aliases as string[]).map((x) => sanitizeOneLine(x, 80)).filter(Boolean))].slice(0, 20) });
       return r.ok ? { ok: true, id: p.projectId, say: `Changed ${a.name ?? p.name}.` } : fail(r.status, r.error, `It could not be changed (${r.error.replace(/_/g, " ")}).`);
     },
   }),

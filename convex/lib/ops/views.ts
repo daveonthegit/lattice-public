@@ -4,7 +4,7 @@ import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { shutRepos } from "../access";
 import {
-  activeProjects, agentOf, base, byStack, closeTo, lastHeard, openStack, presenceOf, prRef, tenantItems, unmetDeps, type Presence,
+  activeProjects, agentOf, base, byPlan, byStack, closeTo, lastHeard, openStack, presenceOf, prRef, tenantItems, unmetDeps, type Presence,
 } from "../coord";
 import { BUILTINS } from "../guards";
 import { isClosedState } from "../projects";
@@ -17,7 +17,7 @@ export interface Next { text: string; who?: string; kind: "do" | "wait" | "settl
 export interface SharedFile { path: string; mine: "holding" | "waiting"; other: Ref; both: boolean; asked?: boolean }
 
 export interface ItemView {
-  id: string; n: number | null; title: string; brief?: string;
+  id: string; n: number | null; /** Its place in the plan of its own project. */ plan: number | null; title: string; brief?: string;
   projectId: string; project: string; milestoneId?: string; repo?: string; areas: string[]; size?: string;
   state: Item["state"]; owner?: string; agent?: string; presence: Presence; heardAt: number | null; nextStep?: string;
   progress?: { text: string; by: string; at: number }; next: Next;
@@ -30,6 +30,7 @@ export interface ItemView {
 
 export interface World {
   items: Item[]; byId: Map<string, Item>; /** Every assignment's state, also of those the viewer may not see: they still hold others up. */ states: Map<string, Pick<Item, "state">>; stack: Item[]; place: Map<string, number>;
+  /** Open work of each project in the project's own order, and each one's place in it. */ plans: Map<string, Item[]>; planPlace: Map<string, number>;
   projects: Map<string, Doc<"projects">>;
   /** Open work that waits for each assignment, in the order of the list. */ waiting: Map<string, Item[]>;
   files: Doc<"item_files">[]; requests: Doc<"coord_requests">[]; asks: Doc<"asks">[]; prs: Map<string, Doc<"pull_requests">>;
@@ -55,9 +56,13 @@ export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: strin
     Promise.all(stack.filter((i) => i.ownerLogin || i.earlier).map((i) =>
       ctx.db.query("coord_requests").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", i.itemId)).collect())),
   ]);
+  const plans = new Map<string, Item[]>();
+  for (const i of stack) { const plan = plans.get(i.projectId); if (plan) plan.push(i); else plans.set(i.projectId, [i]); }
+  for (const plan of plans.values()) plan.sort(byPlan);
   const waiting = new Map<string, Item[]>();
   for (const i of items.filter((o) => !isClosedState(o.state)).sort(byStack)) for (const d of new Set(i.dependsOn)) waiting.set(d, [...(waiting.get(d) ?? []), i]);
   return {
+    plans, planPlace: new Map([...plans.values()].flatMap((plan) => plan.map((i, n): [string, number] => [i.itemId, n + 1]))),
     waiting, items, byId: new Map(items.map((i) => [i.itemId, i])), states: new Map(all.map((i) => [i.itemId, { state: i.state }])), stack, place: new Map(stack.map((i, n) => [i.itemId, n + 1])),
     projects, files, asks, requests: requests.flat().filter((r) => r.state === "open"), prs: new Map(prs.filter((p) => !shut.has(p.repo)).map((p) => [p.url, p])),
   };
@@ -87,7 +92,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
     }];
   });
   return {
-    id: i.itemId, n: w.place.get(i.itemId) ?? null, title: i.title, brief: i.description, projectId: i.projectId,
+    id: i.itemId, n: w.place.get(i.itemId) ?? null, plan: w.planPlace.get(i.itemId) ?? null, title: i.title, brief: i.description, projectId: i.projectId,
     project: w.projects.get(i.projectId)?.name ?? i.projectId, milestoneId: i.milestoneId, repo: i.repo, areas: i.labels, size: i.size,
     state: i.state, owner: i.ownerLogin, agent: agentOf(i.ownerActor), presence, heardAt: agentOf(i.ownerActor) ? lastHeard(i) : null,
     nextStep: i.nextStep, progress: i.progress, next: nextOf(w, i, now), waitsOn, shared,
