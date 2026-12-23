@@ -133,7 +133,8 @@ export const coordTables = {
     decidedAt: v.optional(v.number()),
   })
     .index("by_approvalId", ["tenant", "approvalId"])
-    .index("by_state", ["tenant", "state", "at"]),
+    .index("by_state", ["tenant", "state", "at"])
+    .index("by_state_op", ["tenant", "state", "op", "argsJson"]),
 
   automations: defineTable({
     tenant: v.string(),

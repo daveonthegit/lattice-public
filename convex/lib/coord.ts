@@ -46,6 +46,7 @@ export const AUTOMATIONS = {
   files: ["Share files safely", "An agent starts on the files nobody else has, and leaves a shared one until the other work merges.", "Shared files are only pointed out, never held."],
   resume: ["Pick up work that went silent", "When an agent has not reported for a day, another can carry on. The responsible person is told, not asked.", "Silent work waits until someone moves it."],
   close: ["Finish work when it merges", "When GitHub says the pull request merged and every part of the request was shown, the assignment is done and whatever waited for it can start.", "Someone marks each one done."],
+  asks: ["Deal with questions", "A running agent takes a question sent to you, does it and answers. What needs a person is brought to you with the whole text.", "Every question waits for a person."],
   chase: ["Notice missing answers", "If a request is not confirmed in 30 minutes, whoever asked is told.", "Requests stay open until someone looks."],
   vault: ["Keep knowledge up to date", "Connected repositories are read again when they change.", "Pages stay as they were last read."],
 } as const;

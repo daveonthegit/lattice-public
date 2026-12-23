@@ -76,6 +76,7 @@ lattice doctor [--json]
 lattice know search <words> | show <path> | add <path.md> ... | lint   # org knowledge, see docs/knowledge.md
 lattice init [--force]            # LATTICE.md, AGENTS.md stanza, .claude/settings.json + .codex/hooks.json hooks
 lattice hooks install             # git pre-push hook; chains an existing one; refuses when core.hooksPath is set
+lattice watch --do CMD [--tell CMD] # an agent deals with questions sent to you; what needs you is shown to you
 lattice wait --asks [--timeout S] # wait for an ask addressed to you
 lattice hook session-start|prompt|git|stop [--json]   # internal, for hooks (Phase 3)
 ```

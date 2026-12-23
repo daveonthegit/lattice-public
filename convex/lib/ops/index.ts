@@ -4,6 +4,7 @@ import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { notify } from "../coord";
 import { sha256Hex } from "../ids";
 import { GUARDS, sightOf } from "./guards";
+import { HANDLE } from "./handle";
 import { KNOW } from "./know";
 import { approvalView, askForApproval, PEOPLE } from "./people";
 import { ROADMAP } from "./roadmap";
@@ -34,7 +35,7 @@ const DECIDE: Op = write({
   },
 });
 
-export const ALL: Op[] = [...WORK, ...ROADMAP, ...KNOW, ...GUARDS, ...PEOPLE, ...TEAM, DECIDE];
+export const ALL: Op[] = [...WORK, ...ROADMAP, ...KNOW, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
 export const OPS = new Map(ALL.map((o) => [o.name, o]));
 
 /** Plain descriptions of every action, for command line help and tool lists. */

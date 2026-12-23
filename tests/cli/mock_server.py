@@ -23,6 +23,8 @@ OPS = [op("item.next", {"repo": S, "branch": S}, []), op("item.move", {"id": S, 
        op("item.join", {"id": S, "part": S, "leave": B}, ["id", "part"]), op("inbox.list", {}, [], write=False), op("inbox.hear", {}, []), op("stack.list", {"filter": S}, ["filter"], write=False),
        op("know.search", {"q": S}, ["q"], write=False), op("know.read", {"page": S, "depth": S}, ["page", "depth"], write=False),
        op("ask.answer", {"ask": S, "answer": {**S, "description": "yes, no, or your own words"}, "text": S}, ["ask", "answer", "text"]), op("ask.list", {"closed": B}, [], write=False),
+       op("ask.queue", {"after": S}, [], write=False), op("ask.take", {"ask": S, "runner": S}, ["ask"]), op("ask.told", {"ask": S, "event": S, "runner": S, "shown": B}, []),
+       op("ask.report", {"ask": S, "text": S, "runner": S, "version": N}, ["ask", "text"]), op("ask.handoff", {"ask": S, "why": S, "text": S, "runner": S, "version": N}, ["ask", "why", "text"]),
        op("guard.level", {"guard": S, "level": S}, ["guard", "level"], person=True)]
 
 class H(BaseHTTPRequestHandler):
@@ -67,6 +69,14 @@ class H(BaseHTTPRequestHandler):
             if body.get("op") == "inbox.hear":
                 hf = os.path.join(D, "hear.json")
                 return self._send(200, open(hf).read() if os.path.exists(hf) else {"ok": True, "news": [], "requests": []})
+            # Questions: <dir>/queue.json is the list, <dir>/take.json the one to take, once. <dir>/lost says another agent has it.
+            qf, tf = os.path.join(D, "queue.json"), os.path.join(D, "take.json")
+            if body.get("op") == "ask.queue": return self._send(200, open(qf).read() if os.path.exists(qf) else {"ok": True, "asks": []})
+            if body.get("op") == "ask.told": return self._send(200, {"ok": True, "tell": not body["args"].get("shown") and not os.path.exists(os.path.join(D, "told"))})
+            if body.get("op") == "ask.take":
+                if not os.path.exists(tf): return self._send(200, {"ok": True, "id": None})
+                got = open(tf).read(); os.remove(tf); return self._send(200, got)
+            if body.get("op") in ("ask.report", "ask.handoff") and os.path.exists(os.path.join(D, "lost")): return self._send(409, {"ok": False, "error": "moved_on", "say": "You no longer have it."})
             if body.get("op") == "item.start" and body["args"].get("id") == "taken":
                 return self._send(409, {"ok": False, "status": 409, "error": "already_claimed", "say": "sam has it.", "choices": ["item.join taken", "item.takeover taken"]})
             if body.get("op") == "stack.list" and body.get("brief"):

@@ -51,6 +51,8 @@ export interface LookAsk {
   repliedBy?: string;
   ref?: string;
   createdAt: number;
+  /** An agent has it now: others leave it. */
+  held?: boolean;
 }
 
 export interface LookData {

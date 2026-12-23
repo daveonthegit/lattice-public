@@ -4,6 +4,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ACCESS_TTL_MS } from "./lib/access";
+import { sweepAsks } from "./lib/asks";
 import { automationOn, notify, OFFER_TTL_MS } from "./lib/coord";
 import { DAY_MS } from "./lib/constants";
 import { Refused, runRead, runWrite } from "./lib/ops";
@@ -62,7 +63,7 @@ export const actAs = internalMutation({
 export const sweep = internalMutation({
   args: { now: v.optional(v.number()) },
   handler: async (ctx, a) => {
-    const now = a.now ?? Date.now(), done = { late: 0, offers: 0, receipts: 0, access: 0 };
+    const now = a.now ?? Date.now(), done = { late: 0, offers: 0, receipts: 0, access: 0, asks: 0 };
     const auto = (tenant: string) => ({ tenant, login: "lattice", actor: "lattice/auto", now });
     const due = await ctx.db.query("coord_requests").withIndex("by_state_due", (q) => q.eq("state", "open").lt("dueAt", now)).take(200);
     for (const r of due) {
@@ -80,7 +81,9 @@ export const sweep = internalMutation({
     for (const r of await ctx.db.query("op_receipts").withIndex("by_at", (q) => q.lt("at", now - 7 * DAY_MS)).take(500)) { await ctx.db.delete(r._id); done.receipts++; }
     // Deleting an old answer makes open pages close too, not only the next load.
     // A refusal is kept, and read apart, so old refusals never stand in the way of old permissions.
-    let more = false;
+    const asks = await sweepAsks(ctx, now);
+    done.asks = asks.lapsed + asks.told;
+    let more = asks.more;
     for (const level of ["read", "write", "maintain", "admin"] as const) {
       const old = await ctx.db.query("repo_access").withIndex("by_level_checkedAt", (q) => q.eq("level", level).lte("checkedAt", now - ACCESS_TTL_MS)).take(500);
       for (const r of old) { await ctx.db.delete(r._id); done.access++; }

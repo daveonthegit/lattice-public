@@ -195,6 +195,7 @@ describe("text that does not fit", () => {
     expect((await (await post({ to: "jordan-demo", text })).json()).ask.text).toBe(text);
     expect((await post({ to: "jordan-demo", text: "x".repeat(MAX_ASK_LENGTH + 1) })).status).toBe(400);
     expect(await t.mutation(api.web.createAsk, { session: alex.session, to: "jordan-demo", text: "x".repeat(MAX_ASK_LENGTH + 1) })).toMatchObject({ ok: false, error: "text_too_long" });
+    expect(await t.mutation(api.web.createAsk, { session: alex.session, to: "jordan-demo", text: `a${"\n".repeat(MAX_ASK_LENGTH)}b` })).toMatchObject({ ok: false, error: "text_too_long" });
     expect((await jordanAgent.read("ask.list")).asks[0].text).toBe(text);
     const look = async () => renderLookText(await t.query(internal.look.getLook, { viewerActor: "jordan-demo/codex", viewerLogin: "jordan-demo", tenant: "acme" }));
     expect(await look()).toContain("… is cut, read all first: lattice ask list --json");
