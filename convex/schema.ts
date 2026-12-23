@@ -419,6 +419,13 @@ export default defineSchema({
     earlier: v.optional(
       v.object({ actor: v.string(), branch: v.optional(v.string()), /** Where the work was, when that branch had nothing of its own yet. */ from: v.optional(v.string()), at: v.number(), stopped: v.boolean() }),
     ),
+    /** What proves each part of the request, kept with the words of that part (lib/coverage). */
+    evidence: v.optional(
+      v.array(v.object({
+        part: v.string(), place: v.optional(v.string()), where: v.string(), shows: v.string(),
+        ref: v.optional(v.string()), left: v.optional(v.string()), by: v.string(), at: v.number(),
+      })),
+    ),
     proof: v.optional(
       v.object({ kind: v.union(v.literal("merged"), v.literal("said")), ref: v.optional(v.string()), at: v.number() }),
     ),

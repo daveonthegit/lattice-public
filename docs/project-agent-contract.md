@@ -114,6 +114,7 @@ Existing endpoints `POST /api/intents` and `POST /api/landings` accept optional 
   - Explicit `force: true` takeover requires `expectedVersion` and writes an audit event.
 - **Release & Handoff**: only the current owner (`ownerLogin === callerLogin`) may `release` or `handoff` without `force: true` (`403 not_owner` otherwise).
 - **Change**: any org member in the tenant can prioritize, edit, or link unassigned items; closing or reassigning another owner's claimed item requires `force: true` (`403 not_owner`). Dependency cycles return `400 dependency_cycle`.
+- **Evidence for every part**: `state: "done"` on an item whose brief lists several things or names a screen is refused with `409 parts_unresolved` and `unresolved` until each part has evidence. A sync leaves such an item in its state and lists its id in `heldOpen`. See [actions.md](actions.md#done-means-every-part).
 - **Portable sync**: preserves active claims by other actors unless `forceOwners: true`, respects `expectedRevision`/`expectedVisionRevision`, and rejects unknown fields (`400 unsupported_fields`).
 
 ## 7. Participation Semantics (Unknown vs Inactive & Org Isolation)

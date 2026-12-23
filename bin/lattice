@@ -221,6 +221,7 @@ fail_resp() {
   case "$e" in
     tenant_required) e="$e (this login predates org scoping; run: lattice login --org ${RESOLVED_ORG:-ORG}. The server's org must match; carry on and tell the human once)";;
     tenant_mismatch) e="$e (this repo routes to org '${RESOLVED_ORG:-?}', which is not the server's org. Check the git origin or LATTICE_ORG; do not log in under another name)";;
+    parts_unresolved) e="$e: $(jq -r '(.unresolved // []) | join(" ")' "$BODY_FILE" 2>/dev/null) Give evidence with: lattice item report <id> \"<what works now>\" --evidence '[{\"part\":1,\"where\":\"…\",\"shows\":\"…\"}]'";;
   esac
   echo "lattice: error: $e" >&2
   exit 1
@@ -1464,6 +1465,8 @@ cmd_group() { # $1=group $2=verb ...
 }
 
 # ---- hooks (always exit 0, a few lines at most) ---------------------------
+# One line of someone's text. What does not fit is said to be cut, and where the rest is.
+JQ_WHOLE='def whole($n; $rest): gsub("[\\r\\n\\t]+";" ") | if length > $n then .[0:$n] + "… [cut; before you act on it, read all of it: \($rest)]" else . end; '
 hook_session_start() {
   load_config; detect_repo
   local q="all=1"; [ -n "$REPO" ] && q="repo=$(enc "$REPO")"
@@ -1490,14 +1493,14 @@ hook_prompt() {
   http_ok || exit 0
   # items: asks addressed to us and overlaps on our intents (line per key)
   local items
-  items="$(jq -r '
-    ( .asksForYou[]? | "ask:\(.askId):\(.state)\t\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|gsub("[\\r\\n\\t]+";" ")|.[0:100])" ),
+  items="$(jq -r "$JQ_WHOLE"'
+    ( .asksForYou[]? | "ask:\(.askId):\(.state)\t\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|whole(280; "lattice ask list --json"))" ),
     ( .intents[]? | .intentId as $me | .overlaps[]? | "ov:\($me):\(.otherIntentId)\t!overlap \($me) with \(.otherIntentId): \((.detail // "")|gsub("[\\r\\n\\t]+";" ")|.[0:80]) (\(.reason))" )
   ' "$BODY_FILE" 2>/dev/null)" || exit 0
   # News and requests about assignments. The server says each piece of news once.
   local told=""
   api POST "/api/act" '{"op":"inbox.hear"}'
-  http_ok && told="$(jq -r '((.requests // [])[] | "req:\(.id)\t\(.id) \(.itemId): \(.text|.[0:220]) (lattice request answer \(.id) done|cannot --note \"…\")"), ((.news // [])|to_entries[] | "news:\(.value.itemId):\(.value.text|.[0:80])\t\(.value.text|.[0:220])")' "$BODY_FILE" 2>/dev/null)"
+  http_ok && told="$(jq -r "$JQ_WHOLE"'((.requests // [])[] | "req:\(.id)\t\(.id) \(.itemId): \(.text|whole(400; "lattice request list --json")) (lattice request answer \(.id) done|cannot --note \"…\")"), ((.news // [])|to_entries[] | "news:\(.value.itemId):\(.value.text|.[0:80])\t\(.value.text|whole(280; "lattice inbox --json"))")' "$BODY_FILE" 2>/dev/null)"
   [ -z "$told" ] || items="${items:+$items$'\n'}$told"
   [ -n "$items" ] || { : >"$seen"; exit 0; }
   touch "$seen"
@@ -1510,6 +1513,7 @@ hook_prompt() {
   done <<<"$items"
   # drop stale keys so a resolved-then-returned item re-notifies
   printf '%s\n' "$items" | cut -f1 >"$seen.new" && mv "$seen.new" "$seen"
+  [ "$n" -le 5 ] || out="$out$NL[lattice] $((n-5)) more not shown: lattice inbox"
   [ -z "$out" ] || printf '%s\n%s\n%s\n' "$FENCE_OPEN" "$out" "$FENCE_CLOSE"
   exit 0
 }
@@ -1564,7 +1568,7 @@ hook_git() {
 
 # Asks addressed to us: "[lattice] ..." lines.
 ask_lines() { # $1 = look json file
-  jq -r '.asksForYou[]? | "\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|gsub("[\\r\\n\\t]+";" ")|.[0:100])"' "$1" 2>/dev/null
+  jq -r "$JQ_WHOLE"'.asksForYou[]? | "\(.askId) from \(.fromActor)\(if .state=="counter" then " (counter)" else "" end): \(((.counterText // .text) // "")|whole(280; "lattice ask list --json"))"' "$1" 2>/dev/null
 }
 cmd_wait() {
   [ "${1:-}" = --asks ] || die "wait: usage: lattice wait --asks [--timeout SEC]"
@@ -1584,7 +1588,12 @@ cmd_wait() {
     api GET "/api/look?me=1&all=1&format=json"
     http_ok || fail_resp
     lines="$(ask_lines "$BODY_FILE")"
-    if [ -n "$lines" ]; then echo "$FENCE_OPEN"; printf '%s\n' "$lines" | head -3 | sed 's/^/[lattice] /'; echo "$FENCE_CLOSE"; return 0; fi
+    if [ -n "$lines" ]; then
+      local many; many="$(printf '%s\n' "$lines" | wc -l | tr -d ' ')"
+      echo "$FENCE_OPEN"; printf '%s\n' "$lines" | head -3 | sed 's/^/[lattice] /'
+      [ "$many" -le 3 ] || echo "[lattice] $((many-3)) more not shown: lattice ask list"
+      echo "$FENCE_CLOSE"; return 0
+    fi
     [ "$(date +%s)" -lt "$end" ] || return 0
     sleep 2
   done

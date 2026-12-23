@@ -72,6 +72,8 @@ lattice land https://github.com/<org>/<repo>/pull/<n> "<what now exists>" --item
 lattice item update <itemId> --state done --completed-summary "Merged PR #<n> with regression tests" --expected-version <N> --json
 ```
 
+If the brief lists several things or names a screen, both ways of finishing need evidence for each part first, or answer `409 parts_unresolved`. See [Done means every part](actions.md#done-means-every-part).
+
 ## 6. Respect Contract Guarantees
 
 - **No silent field loss**: unrecognized fields are rejected with `400 unsupported_fields`.

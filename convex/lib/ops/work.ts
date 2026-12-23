@@ -8,13 +8,14 @@ import {
   type Ident,
 } from "../coord";
 import { DAY_MS, EXPIRE_AFTER_TOUCH_MS, QUIET_AFTER_MS } from "../constants";
+import { coverageFor, coverageOf, EVIDENCE_ABOUT, requestFor, some, unshown, withEvidence } from "../coverage";
 import { allocateIntentId, appendEvent, ensurePersonAndActor, recomputeOverlapsForIntent } from "../dbHelpers";
-import { hasDependencyCycle, isClosedState } from "../projects";
+import { hasDependencyCycle, isClosedState, normalizeDescription } from "../projects";
 import { normalizeLogin, parseActor, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
-import { fail, ID, list, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
+import { fail, ID, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
 import { loadWorld, toView, type World, problemsOf, startFrom, PR_LINK } from "./views";
 
 type Item = Doc<"work_items">;
@@ -254,7 +255,7 @@ export const WORK: Op[] = [
         requests: requests.sort((x, y) => y.createdAt - x.createdAt).map((r) => ({ ...reqView(r), mine: r.toLogin === c.login })),
         prs: prs.map((p) => ({ ref: `${p.repo}#${p.number}`, url: p.url, state: p.state, headSha: p.headSha, reviews: p.reviews, checks: p.checks.filter((k) => k.sha === p.headSha) })),
         checked: await problemsOf(ctx, c, item.itemId),
-        ...(await briefFor(ctx, c, item)),
+        ...(await requestFor(ctx, item, c.login)), ...(await briefFor(ctx, c, item)),
       };
     },
   }),
@@ -429,16 +430,19 @@ export const WORK: Op[] = [
   }),
   write({
     name: "item.report", title: "Report progress", core: true, typed: ["id", "text"],
-    args: { id: ID, text: str("What now works or changed", 160), next: opt(str("Next step", 160)), files: opt(PATHS), branch: opt(str("Branch")), pr: opt(str("Pull request link", 240)), state: opt(pick("Stage", ["in_progress", "in_review", "blocked"])), blocked: opt(str("What it is waiting for", 240)) },
+    args: { id: ID, text: str("What now works or changed", 160), next: opt(str("Next step", 160)), files: opt(PATHS), branch: opt(str("Branch")), pr: opt(str("Pull request link", 240)), state: opt(pick("Stage", ["in_progress", "in_review", "blocked"])), blocked: opt(str("What it is waiting for", 240)), evidence: opt(rows(EVIDENCE_ABOUT)) },
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
       const no = mayReport(item, c) ?? badLink(a.pr);
       if (no) return no;
+      const given = withEvidence(item, a.evidence, c.actor, c.now);
+      if ("wrong" in given) return fail(400, "bad_evidence", given.wrong);
+      const covered = coverageOf({ ...item, evidence: given.evidence });
       const helper = item.ownerActor !== c.actor && !c.person;
       const state = a.blocked ? "blocked" : a.state ?? (a.pr ? "in_review" : item.state === "blocked" || item.state === "ready" || item.state === "backlog" ? "in_progress" : item.state);
       await ctx.db.patch(item._id, {
-        progress: { text: sanitizeOneLine(a.text, 160), by: c.actor, at: c.now },
+        progress: { text: sanitizeOneLine(a.text, 160), by: c.actor, at: c.now }, ...(a.evidence ? { evidence: given.evidence } : {}),
         ...(helper ? {} : { state, blockedReason: a.blocked ? sanitizeOneLine(a.blocked, 240) : undefined }),
         ...(a.next !== undefined ? { nextStep: sanitizeOneLine(a.next, 160) || undefined } : {}), ...(a.branch ? { branch: a.branch } : {}),
         ...(a.pr ? { linkedPrUrls: [...new Set([...item.linkedPrUrls, a.pr as string])] } : {}), updatedAt: c.now, updatedBy: c.actor,
@@ -454,13 +458,13 @@ export const WORK: Op[] = [
       const collisions = a.files?.length && repo ? await filesChanged(ctx, c, item, repo, a.files) : [];
       await record(ctx, c, "item.report", { itemId: item.itemId, text: a.text, files: a.files, pr: a.pr });
       const waiting = (await filesOf(ctx, c.tenant, item.itemId)).filter((f) => f.state === "waiting").map((f) => f.path);
-      return { ok: true, id: item.itemId, version: item.claimVersion, collisions, waiting,
-        say: collisions.length ? `Reported. ${collisions.map((x) => `${base(x.path)} was also changed for “${x.with.title}”`).join("; ")}. Leave that file until it is settled and carry on with the rest.` : "Reported.",
+      return { ok: true, id: item.itemId, version: item.claimVersion, collisions, waiting, ...(covered.unresolved.length ? { unresolved: covered.unresolved } : {}),
+        say: collisions.length ? `Reported. ${collisions.map((x) => `${base(x.path)} was also changed for “${x.with.title}”`).join("; ")}. Leave that file until it is settled and carry on with the rest.` : `Reported.${unshown(covered) ? ` ${some(unshown(covered), covered.parts.length)} still ${unshown(covered) === 1 ? "needs" : "need"} evidence.` : ""}`,
         ...(collisions.length ? { choices: collisions.map((x) => `file.settle ${item.itemId} ${x.path} wait|first|split|join|both`) } : {}) };
     },
   }),
   write({
-    name: "item.done", title: "Mark it done", core: true, typed: ["id", "summary"], args: { id: ID, summary: str("What now exists", 280), pr: opt(str("Pull request link", 240)) },
+    name: "item.done", title: "Mark it done", core: true, typed: ["id", "summary"], args: { id: ID, summary: str("What now exists", 280), pr: opt(str("Pull request link", 240)), evidence: opt(rows(EVIDENCE_ABOUT)) },
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
@@ -471,12 +475,22 @@ export const WORK: Op[] = [
       const shut = await shutRepos(ctx, c);
       const prs = (await Promise.all(urls.map((url) => ctx.db.query("pull_requests").withIndex("by_url", (q) => q.eq("tenant", c.tenant).eq("url", url)).first()))).flatMap((p) => (p && !shut.has(p.repo) ? [p] : []));
       const open = prs.find((p) => p.state === "open");
-      if (open) return fail(409, "not_merged", `${open.repo}#${open.number} is still open on GitHub. This is done when it merges; Lattice marks it by itself.`, { url: open.url });
+      const given = withEvidence(item, a.evidence, c.actor, c.now);
+      if ("wrong" in given) return fail(400, "bad_evidence", given.wrong);
+      const covered = await coverageFor(ctx, { ...item, evidence: given.evidence });
+      const example = `item.report ${item.itemId} "<what works now>" --evidence '[{"part":${covered.parts.find((p) => p.state !== "shown")?.n ?? 1},"where":"<the place it names>","shows":"<what it does there>"}]'`;
+      if (open) return fail(409, "not_merged", `${open.repo}#${open.number} is still open on GitHub. This is done when it merges; Lattice marks it by itself${covered.unresolved.length ? `, once every part has evidence. ${covered.unresolved.join(" ")}` : "."}`, { url: open.url, ...(covered.unresolved.length ? { unresolved: covered.unresolved, choices: [example] } : {}) });
+      // A person may judge the whole for themselves. An agent has to show it.
+      if (covered.unresolved.length && !c.person) return fail(409, "parts_unresolved", `“${item.title}” is not done yet. ${covered.unresolved.join(" ")}`, { unresolved: covered.unresolved, parts: covered.parts, choices: [...(unshown(covered) ? [example] : []), `item.show ${item.itemId}`] });
       const merged = prs.find((p) => p.state === "merged");
-      if (a.pr) await ctx.db.patch(item._id, { linkedPrUrls: urls });
+      await ctx.db.patch(item._id, { ...(a.pr ? { linkedPrUrls: urls } : {}), ...(a.evidence ? { evidence: given.evidence } : {}) });
+      const loose = covered.unresolved.length ? ` You closed it with ${covered.unresolved.length} ${covered.unresolved.length === 1 ? "point" : "points"} unresolved.` : [
+        covered.openQuestions.length && !covered.parts.length ? ` Still open about it: ${covered.openQuestions.join(", ")}.` : "",
+        item.description && !covered.parts.length ? " Its brief has no list of parts, so nothing was checked one by one: compare your work with the whole text." : "",
+      ].join("");
       const can = await maySee(ctx, c), { unblocked: all } = await finish(ctx, c, item, merged ? { kind: "merged", ref: merged.url } : { kind: "said", ref: urls[0] }, a.summary);
       const unblocked = all.filter((u) => can(u.itemId));
-      return { ok: true, id: item.itemId, proof: merged ? "merged" : "said", unblocked: unblocked.map((u) => u.itemId), say: `“${item.title}” is done.${merged ? "" : " Nothing merged was found, so it shows as reported, not proved."}${unblocked.length ? ` ${unblocked.length} can start now.` : ""}` };
+      return { ok: true, id: item.itemId, proof: merged ? "merged" : "said", ...(covered.unresolved.length ? { unresolved: covered.unresolved } : {}), unblocked: unblocked.map((u) => u.itemId), say: `“${item.title}” is done.${merged ? "" : " Nothing merged was found, so it shows as reported, not proved."}${loose}${unblocked.length ? ` ${unblocked.length} can start now.` : ""}` };
     },
   }),
   write({
@@ -485,7 +499,7 @@ export const WORK: Op[] = [
       const item = await findItem(ctx, c, a.id);
       if (bad(item)) return item;
       if (!isClosedState(item.state)) return fail(409, "not_closed", `“${item.title}” is still open.`);
-      await ctx.db.patch(item._id, { state: "ready", ownerLogin: undefined, ownerActor: undefined, proof: undefined, completedAt: undefined, completedBy: undefined, mergedInto: undefined, stackRank: undefined, claimVersion: item.claimVersion + 1, progress: { text: `Opened again: ${sanitizeOneLine(a.why, 120)}`, by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor });
+      await ctx.db.patch(item._id, { state: "ready", ownerLogin: undefined, ownerActor: undefined, proof: undefined, evidence: undefined, completedAt: undefined, completedBy: undefined, mergedInto: undefined, stackRank: undefined, claimVersion: item.claimVersion + 1, progress: { text: `Opened again: ${sanitizeOneLine(a.why, 120)}`, by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor });
       await record(ctx, c, "item.reopen", { itemId: item.itemId, why: a.why });
       return { ok: true, id: item.itemId, say: `“${item.title}” is open again.` };
     },
@@ -630,7 +644,7 @@ export const WORK: Op[] = [
       for (const i of waiting) await ctx.db.patch(i._id, { dependsOn: [...new Set(i.dependsOn.map((d) => (d === item.itemId ? into.itemId : d)))].filter((d) => d !== i.itemId) });
       await ctx.db.patch(into._id, {
         linkedPrUrls: [...new Set([...into.linkedPrUrls, ...item.linkedPrUrls])], updatedAt: c.now, updatedBy: c.actor,
-        description: [into.description, item.description && `Also from “${item.title}”: ${item.description}`].filter(Boolean).join("\n\n").slice(0, 4000) || undefined,
+        description: normalizeDescription([into.description, item.description && `Also from “${item.title}”:\n${item.description}`].filter(Boolean).join("\n\n")),
         ...(item.ownerActor && item.ownerActor !== into.ownerActor && agentOf(item.ownerActor) && into.ownerLogin ? { helpers: [...(into.helpers ?? []).filter((h) => h.actor !== item.ownerActor), { actor: item.ownerActor, part: `From “${item.title}”`.slice(0, 160), at: c.now }] } : {}),
       });
       await dropItem(ctx, c, item, `Same work as “${into.title}”`, into.itemId);
@@ -858,7 +872,7 @@ export async function packFor(ctx: QueryCtx, c: Caller, item: Item) {
   const resume = item.earlier || keepReport(item) ? await resumePack(ctx, c, item) : undefined;
   return {
     item: view, goal: project?.vision?.summary ?? project?.summary, notGoals: project?.vision?.nonGoals ?? [],
-    files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor })), resume, ...(await briefFor(ctx, c, item)),
+    files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor })), resume, ...(await requestFor(ctx, item, c.login)), ...(await briefFor(ctx, c, item)),
   };
 }
 

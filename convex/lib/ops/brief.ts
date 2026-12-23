@@ -2,11 +2,13 @@
 // each thing. It only shortens what the action already returned.
 import type { ItemView } from "./views";
 import type { Outcome } from "./types";
+import type { Coverage, PartState } from "../coverage";
 
 const ago = (at: number, now: number) => { const m = Math.max(1, Math.round((now - at) / 60_000)); return m < 90 ? `${m}m ago` : m < 48 * 60 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`; };
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const cut = (s: string, max = 160) => { const one = s.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
 const STATE: Record<string, string> = { ready: "ready", in_progress: "in progress", in_review: "in review", blocked: "blocked", done: "done", dropped: "dropped" };
+const STATE_OF_PART: Record<PartState, string> = { shown: "shown", missing: "no evidence yet", partial: "partly there", wrong_place: "shown in the wrong place", unclear: "unclear evidence" };
 const state = (s: string) => STATE[s] ?? s.replace(/_/g, " ");
 
 const row = (v: ItemView, now: number) => cut(`${v.n ? `#${v.n} ` : ""}${v.id} · ${v.title} · [${state(v.state)}, ${v.owner ? `${v.owner}${v.agent ? `/${v.agent}` : ""}` : "free"}${v.heardAt ? `, ${ago(v.heardAt, now)}` : ""}] · ${v.next.text}`, 260);
@@ -15,7 +17,10 @@ function item(r: any): Short {
   const v: ItemView = r.item, now: number = r.at, lines: string[] = [];
   const put = (name: string, value?: string | null | false) => { if (value) lines.push(cut(`${name}: ${value}`, 400)); };
   put("project", `${v.project}${v.repo ? `, ${v.repo}` : ""}`);
-  put("done means", v.brief);
+  const whole = `lattice item show ${v.id} --json`, full = (v.brief ?? "").replace(/\s+/g, " ").trim();
+  put("done means", full.length > 380 ? `${full.slice(0, 280)}… [cut; read all of it first: ${whole}]` : full);
+  for (const p of (r.parts ?? []) as Coverage["parts"]) lines.push(`part ${p.n}, ${STATE_OF_PART[p.state]}${p.where ? `, on ${cut(p.where)}` : ""}: ${p.text.length > 400 ? `${cut(p.text, 300)} [cut; read all of it first: ${whole}]` : cut(p.text, 400)}`);
+  for (const u of (r.followUps ?? []) as Array<{ id: string; from: string; state: string; text: string; reply?: string }>) put(`question ${u.id}`, `${u.from}: ${cut(u.text, 180)} [${u.reply ? cut(u.reply, 140) : u.state}]`);
   put("last report", v.progress && `${v.progress.text} (${v.progress.by}, ${ago(v.progress.at, now)})`);
   put("next", v.next.text);
   put("branch", v.branch);

@@ -4,7 +4,7 @@ import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { exceptionsFor, sightOf, type Sight } from "./guards";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
-import { DAY_MS } from "../constants";
+import { DAY_MS, MAX_ASK_LENGTH } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
 import { isClosedState } from "../projects";
 import { normalizeLogin, sanitizeOneLine } from "../sanitize";
@@ -126,14 +126,14 @@ export const PEOPLE: Op[] = [
     },
   }),
   write({
-    name: "ask.send", title: "Ask a teammate", core: true, typed: ["to", "text"], args: { to: str("Login, or @all"), text: str("The question", 280), item: opt(str("The assignment it is about", 40)) },
+    name: "ask.send", title: "Ask a teammate", core: true, typed: ["to", "text"], args: { to: str("Login, or @all"), text: str("The question", MAX_ASK_LENGTH), item: opt(str("The assignment it is about", 40)) },
     run: async (ctx, c, a) => {
       const to = a.to.trim().toLowerCase() === "@all" ? "@all" : normalizeLogin(a.to);
       if (to === c.login) return fail(400, "to_self", "You cannot ask yourself.");
       if (to !== "@all" && !(await loadTenantMembership(ctx, c.tenant, { now: c.now })).authorizedLogins.has(to)) return fail(404, "unknown_person", `${to} has not used Lattice in this organization.`);
       const item = a.item ? await findItem(ctx, c, a.item) : null;
       if (item && "ok" in item) return item;
-      const text = sanitizeOneLine(a.text, 280);
+      const text = sanitizeOneLine(a.text, MAX_ASK_LENGTH);
       const same = (await ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "open")).collect()).find((x) => x.to === to && x.text === text);
       if (same) return { ok: true, id: same.askId, say: "Already asked. No answer yet." };
       await ensurePersonAndActor(ctx, { ...c });
@@ -145,7 +145,7 @@ export const PEOPLE: Op[] = [
   }),
   write({
     name: "ask.answer", title: "Answer a question", core: true, typed: ["ask", "answer", "text"],
-    args: { ask: str("Question id", 40), answer: str("yes, no, or the whole answer in your own words. Also: counter to suggest something else, withdraw to take back your question, reopen to take back your answer", 280), text: opt(str("More detail, or your other suggestion", 280)) },
+    args: { ask: str("Question id", 40), answer: str("yes, no, or the whole answer in your own words. Also: counter to suggest something else, withdraw to take back your question, reopen to take back your answer", MAX_ASK_LENGTH), text: opt(str("More detail, or your other suggestion", MAX_ASK_LENGTH)) },
     run: async (ctx, c, a) => {
       const ask = await findAsk(ctx, c, a.ask);
       if (!ask) return fail(404, "not_found", `There is no question ${a.ask}.`);
@@ -170,7 +170,7 @@ export const PEOPLE: Op[] = [
       if (a.answer === "withdraw" ? can !== "withdraw" && can !== "settle" : can === "withdraw") return fail(403, "not_recipient", can === "withdraw" ? "You asked this. You can withdraw it, not answer it." : `${ask.fromLogin} asked this. Only they can withdraw it.`);
       if (a.answer === "counter" && !a.text?.trim()) return fail(400, "text_needed", "Say what you suggest instead.");
       if (a.answer === "counter" && can === "settle") return fail(409, "answer_the_suggestion", "They already suggested something else. Say yes or no to it.");
-      const text = a.text ? sanitizeOneLine(a.text, 280) : undefined;
+      const text = a.text ? sanitizeOneLine(a.text, MAX_ASK_LENGTH) : undefined;
       await ctx.db.patch(ask._id, { state, repliedBy: c.actor, updatedAt: c.now, ...(a.answer === "counter" ? { counterText: text } : text ? { replyText: text } : {}) });
       await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: state, text } });
       const other = can === "settle" ? (ask.repliedBy ?? "").split("/")[0] : ask.fromLogin;

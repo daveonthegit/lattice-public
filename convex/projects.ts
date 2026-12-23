@@ -7,6 +7,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { UNANNOUNCED_GRACE_MS } from "./lib/constants";
+import { coverageFor } from "./lib/coverage";
 import {
   allocateIntentId,
   allocateMilestoneId,
@@ -1917,6 +1918,8 @@ export async function changeItemCore(
     addAskIds?: string[];
     addLandingIds?: string[];
     externalRef?: string | null;
+    /** A signed-in person, who may close it on their own judgement. */
+    person?: boolean;
     now?: number;
   },
 ) {
@@ -1977,6 +1980,13 @@ export async function changeItemCore(
   const nextState = args.state ?? item.state;
   if (!isWorkItemState(nextState)) {
     return { ok: false as const, status: 400, error: "invalid_state" };
+  }
+  if (nextState === "done" && item.state !== "done" && !args.person) {
+    const description = args.description === undefined ? item.description : normalizeDescription(args.description ?? undefined);
+    const { unresolved } = await coverageFor(ctx, { ...item, title: args.title ?? item.title, description });
+    if (unresolved.length) {
+      return { ok: false as const, status: 409, error: "parts_unresolved", unresolved };
+    }
   }
 
   let nextPriority = item.priority;
@@ -2130,6 +2140,8 @@ export async function changeItemCore(
         : args.completedSummary === null
           ? undefined
           : sanitizeOneLine(args.completedSummary, 240),
+    // Opened again: what was shown before has to be shown again.
+    ...(item.state === "done" && nextState !== "done" ? { evidence: undefined } : {}),
     ownerLogin: nextOwnerLogin,
     ownerActor: nextOwnerActor,
     claimedAt: nextClaimedAt,
@@ -2796,6 +2808,7 @@ export async function syncProjectCore(
     actor: string;
     login: string;
     payload: SyncPayloadInput;
+    person?: boolean;
     now?: number;
   },
 ) {
@@ -3074,6 +3087,18 @@ export async function syncProjectCore(
     }
   }
 
+  // "Done" in a synced file does not stand in for evidence: those stay as they are, and are named.
+  const heldOpen: string[] = [];
+  if (mode === "upsert" && !args.person) {
+    for (const { existing: cur, input } of plannedEntries) {
+      if (!cur || input.state !== "done" || cur.state === "done") continue;
+      const description = input.description !== undefined ? normalizeDescription(input.description) : cur.description;
+      if ((await coverageFor(ctx, { ...cur, title: input.title, description })).unresolved.length) heldOpen.push(cur.itemId);
+    }
+  }
+  const held = heldOpen.length ? { heldOpen } : {};
+  const heldText = heldOpen.length ? `; still open, parts unresolved: ${heldOpen.join(", ")}` : "";
+
   // Compute milestone summary counts
   for (const m of milestonesIn) {
     const msSlug = normalizeSlug(m.milestoneId)!;
@@ -3101,7 +3126,8 @@ export async function syncProjectCore(
       projectId: projectSlug,
       summary,
       itemMap,
-      message: `dry-run ${projectSlug}: +${summary.itemsCreated} ~${summary.itemsUpdated} =${summary.itemsSkipped}`,
+      ...held,
+      message: `dry-run ${projectSlug}: +${summary.itemsCreated} ~${summary.itemsUpdated} =${summary.itemsSkipped}${heldText}`,
     };
   }
 
@@ -3224,7 +3250,7 @@ export async function syncProjectCore(
       const keepActiveClaim =
         Boolean(cur.ownerActor && cur.ownerActor !== args.actor) &&
         !payload.forceOwners;
-      const nextState = keepActiveClaim
+      const nextState = keepActiveClaim || heldOpen.includes(cur.itemId)
         ? cur.state
         : it.state ?? cur.state;
       const nextOwnerLogin = keepActiveClaim
@@ -3377,7 +3403,8 @@ export async function syncProjectCore(
     project: toProjectSummary(finalProject, finalItems),
     summary,
     itemMap,
-    message: `synced ${projectSlug}: +${summary.itemsCreated} ~${summary.itemsUpdated} =${summary.itemsSkipped}`,
+    ...held,
+    message: `synced ${projectSlug}: +${summary.itemsCreated} ~${summary.itemsUpdated} =${summary.itemsSkipped}${heldText}`,
   };
 }
 

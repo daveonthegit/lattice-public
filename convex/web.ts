@@ -11,7 +11,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { shutRepos } from "./lib/access";
-import { DAY_MS, UNANNOUNCED_GRACE_MS } from "./lib/constants";
+import { DAY_MS, MAX_ASK_LENGTH, UNANNOUNCED_GRACE_MS } from "./lib/constants";
 import { appendEvent } from "./lib/dbHelpers";
 import { renderLookText } from "./lib/lookRenderer";
 import { getPageCore, listCore, searchCore, sourceUrl } from "./knowledge";
@@ -1254,7 +1254,8 @@ export const createAsk = mutation({
   handler: async (ctx, args): Promise<MutationResult<{ askId: string }>> => {
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
-    const text = sanitizeOneLine(args.text, 280);
+    const text = sanitizeOneLine(args.text);
+    if (text.length > MAX_ASK_LENGTH) return fail("text_too_long");
     if (!text) return fail("text_required");
     const toRaw = sanitizeOneLine(args.to, 64);
     if (!toRaw) return fail("to_required");
@@ -1663,6 +1664,7 @@ export const updateWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return changeItemCore(ctx, {
+      person: true,
       tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
@@ -1777,6 +1779,7 @@ export const importProject = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return syncProjectCore(ctx, {
+      person: true,
       tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,

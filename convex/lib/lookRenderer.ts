@@ -250,10 +250,11 @@ function renderWithOptions(data: LookData, opts: RenderOptions): string {
 
   // Footer
   const firstAsk = data.asksForYou[0];
+  const cutAsk = data.asksForYou.slice(0, opts.maxAsks).some((a) => sanitizeOneLine((a.state === "counter" && a.counterText) || a.text).length > opts.maxAskLen);
   if (firstAsk) {
     const id = sanitizeOneLine(firstAsk.askId, 8);
     lines.push(
-      `reply: lattice reply ${id} yes|no|counter "<text>" | more: lattice look --all`,
+      `reply: lattice reply ${id} yes|no|counter "<text>" | ${cutAsk ? "… is cut, read all first: lattice ask list --json" : "more: lattice look --all"}`,
     );
   } else {
     lines.push("more: lattice look --all, lattice post \"<what>\"");
