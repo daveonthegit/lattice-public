@@ -9,7 +9,9 @@ import { updateVisionCore, upsertMilestoneCore, upsertProjectCore } from "../../
 import { pagesFor, shutRepos } from "../access";
 import { pageRef } from "./context";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
-import { loadWorld, toView, type ItemView, type World } from "./views";
+import { factsOf, firstOf, inOrder, isFailure, LOOK, matcher, paging, partOf, type Order } from "./page";
+import { loadWorld, toView, type ItemView, type World, wordsIn } from "./views";
+import { byFinish, inStack } from "./work";
 
 type Milestone = Doc<"milestones">;
 const PROJECT = str("Project id", 80), STONE = str("Milestone id", 80);
@@ -38,9 +40,14 @@ export function pressing(m: Pick<Milestone, "targetDate" | "status">, t: Pick<Ta
   return `${days === 0 ? "Due today" : days === 1 ? "1 day left" : `${days} days left`}, ${!t.total ? "nothing planned" : t.done ? `${t.total - t.done} still open` : "none done"}`;
 }
 
+/** How many rows of one milestone come with the roadmap; project.items has the rest. */
+const SHOWN = 20;
+/** Open work in the order of the list, then what finished last. */
+const inProject = (w: World) => (i: Doc<"work_items">): Order => (w.place.has(i.itemId) ? [0, ...inStack(i)] : [1, ...byFinish(i)]);
+
 function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
   const own = w.items.filter((i) => i.projectId === m.projectId && i.milestoneId === m.milestoneId);
-  const views = own.map((i) => toView(w, i, c.now)).sort((a, b) => (a.n ?? 1e9) - (b.n ?? 1e9));
+  const part = firstOf(own, inProject(w), SHOWN), views = inOrder(own, inProject(w)).map((i) => toView(w, i, c.now));
   const waitsFor = (m.after ?? []).flatMap((id) => { const x = all.find((o) => o.milestoneId === id); return x && x.status !== "done" ? [{ id, title: x.title }] : []; });
   const t = tally(own);
   const open = views.filter((v) => v.state !== "done" && v.state !== "dropped");
@@ -49,11 +56,14 @@ function stoneView(w: World, c: Caller, m: Milestone, all: Milestone[]) {
     id: m.milestoneId, title: m.title, summary: m.summary, status: m.status, order: m.order, target: m.targetDate, after: m.after ?? [], waitsFor,
     late: !!m.targetDate && m.status !== "done" && Date.parse(m.targetDate) + 86_400_000 < c.now, pressing: pressing(m, t, c.now),
     stage: m.status === "done" ? "reached" : m.status === "dropped" ? "dropped" : waitsFor.length ? "waiting" : ready ? "ready" : t.working || t.done ? "under way" : "not started",
-    progress: t, items: views, blockers: blockersOf(open), next: open.filter((v) => v.next.kind === "free" || v.next.kind === "do" || v.next.kind === "review" || v.next.kind === "connect").slice(0, 3),
+    progress: t, items: views.slice(0, SHOWN), itemsTotal: views.length, itemsNext: part.next, blockers: blockersOf(open), next: open.filter((v) => v.next.kind === "free" || v.next.kind === "do" || v.next.kind === "review" || v.next.kind === "connect").slice(0, 3),
   };
 }
+const STUCK = ["wait", "settle", "ask", "silent"];
+/** Left out before a few are taken: the first five may all wait while the sixth does not. */
+const movable = (open: ItemView[]) => open.filter((v) => !STUCK.includes(v.next.kind));
 /** What cannot go on, and work nobody has reported on. Silence does not say that it stopped, so it is never counted as held up. */
-const blockersOf = (open: ItemView[]) => open.filter((v) => ["wait", "settle", "ask", "silent"].includes(v.next.kind)).map((v) => ({ id: v.id, n: v.n, title: v.title, kind: v.next.kind, why: v.next.kind === "wait" && v.waitsOn.length && !v.waitsOn.some((r) => r.dropped) ? `Waits for ${v.waitsOn.map((r) => `${r.n ? `#${r.n} ` : ""}“${r.title}”`).join(", ")}` : v.next.text, who: v.next.who, holdingUp: v.holdingUp.length }));
+const blockersOf = (open: ItemView[]) => open.filter((v) => STUCK.includes(v.next.kind)).map((v) => ({ id: v.id, n: v.n, title: v.title, kind: v.next.kind, why: v.next.kind === "wait" && v.waitsOn.length && !v.waitsOn.some((r) => r.dropped) ? `Waits for ${v.waitsOn.map((r) => `${r.n ? `#${r.n} ` : ""}“${r.title}”`).join(", ")}` : v.next.text, who: v.next.who, holdingUp: v.holdingUp.length }));
 
 /** Work in a repository the caller cannot open still holds a project up. That it exists is said, and nothing else about it. */
 async function workLeft(ctx: QueryCtx, c: Caller, open: Doc<"work_items">[], where = "") {
@@ -70,22 +80,36 @@ async function editStone(ctx: MutationCtx, c: Caller, m: Milestone, patch: Parti
 
 export const ROADMAP: Op[] = [
   read({
-    name: "project.list", title: "See projects", core: true, args: { all: opt(yes("Include finished ones")) },
+    name: "project.list", title: "See projects", core: true, args: { all: opt(yes("Include finished ones")), old: opt(yes("Only finished and stored away ones")), q: LOOK, ...paging() },
     run: async (ctx, c, a) => {
-      const [w, rows] = await Promise.all([loadWorld(ctx, c), ctx.db.query("projects").withIndex("by_tenant_projectId", (q) => q.eq("tenant", c.tenant)).collect()]);
-      const out = await Promise.all(rows.filter((p) => a.all || p.status === "active" || p.status === "paused").map(async (p) => {
+      const [w, rows] = await Promise.all([loadWorld(ctx, c), ctx.db.query("projects").withIndex("by_tenant_projectId", (q) => q.eq("tenant", c.tenant)).collect()]), fits = matcher(a.q);
+      const part = partOf(rows.filter((p) => (a.old ? p.status !== "active" && p.status !== "paused" : a.all || p.status === "active" || p.status === "paused") && fits(p.name, p.projectId, p.summary, p.vision?.summary, p.lead, ...p.repos)), (p) => [p.projectId], a);
+      if (isFailure(part)) return part;
+      const out = await Promise.all(part.rows.map(async (p) => {
         const items = w.items.filter((i) => i.projectId === p.projectId), stones = await stonesOf(ctx, c, p.projectId);
         const now = stones.find((m) => m.status !== "done" && m.status !== "dropped");
         const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.n ?? 1e9) - (y.n ?? 1e9));
-        const stuck = blockersOf(open), reached = stones.filter((m) => m.status === "done");
+        const stuck = blockersOf(open), next = movable(open)[0], reached = stones.filter((m) => m.status === "done");
         return {
           id: p.projectId, name: p.name, goal: p.vision?.summary ?? p.summary, status: p.status, lead: p.lead, target: p.targetDate, repos: p.repos,
           progress: tally(items), milestone: now && { id: now.milestoneId, title: now.title, pressing: pressing(now, tally(items.filter((i) => i.milestoneId === now.milestoneId)), c.now) }, milestones: stones.filter((m) => m.status !== "dropped").length, reached: reached.length,
           unproved: reached.filter((m) => { const t = tally(items.filter((i) => i.milestoneId === m.milestoneId)); return t.done > t.proved; }).length,
-          blockers: stuck.filter((b) => b.kind !== "silent").length, silent: stuck.filter((b) => b.kind === "silent").length, people: [...new Set(open.flatMap((v) => v.owner ?? []))], next: open[0] && { id: open[0].id, title: open[0].title, text: open[0].next.text },
+          blockers: stuck.filter((b) => b.kind !== "silent").length, silent: stuck.filter((b) => b.kind === "silent").length, people: [...new Set(open.flatMap((v) => v.owner ?? []))], next: next && { id: next.id, title: next.title, text: next.next.text },
         };
       }));
-      return { ok: true, at: c.now, projects: out };
+      return { ok: true, at: c.now, projects: out, ...factsOf(part) };
+    },
+  }),
+  read({
+    name: "project.items", title: "See the work of one project", typed: ["project"],
+    args: { project: PROJECT, milestone: opt(str("Only this milestone; “none” for work outside every milestone", 80)), q: LOOK, ...paging() },
+    run: async (ctx, c, a) => {
+      const p = await projectOf(ctx, c, a.project);
+      if (!p) return fail(404, "not_found", `There is no project ${a.project}.`);
+      const [w, stones] = await Promise.all([loadWorld(ctx, c), stonesOf(ctx, c, p.projectId)]), known = new Set(stones.map((m) => m.milestoneId)), fits = matcher(a.q);
+      const own = w.items.filter((i) => i.projectId === p.projectId && (!a.milestone || (a.milestone === "none" ? (!i.milestoneId || !known.has(i.milestoneId)) && i.state !== "dropped" : i.milestoneId === a.milestone)) && fits(...wordsIn(w, i)));
+      const part = partOf(own, inProject(w), a);
+      return isFailure(part) ? part : { ok: true, at: c.now, items: part.rows.map((i) => toView(w, i, c.now)), ...factsOf(part) };
     },
   }),
   read({
@@ -97,14 +121,14 @@ export const ROADMAP: Op[] = [
       const items = w.items.filter((i) => i.projectId === p.projectId);
       const milestones = stones.map((m) => stoneView(w, c, m, stones));
       const known = new Set(stones.map((m) => m.milestoneId));
-      const loose = items.filter((i) => (!i.milestoneId || !known.has(i.milestoneId)) && i.state !== "dropped").map((i) => toView(w, i, c.now)).sort((x, y) => (x.n ?? 1e9) - (y.n ?? 1e9));
+      const loose = firstOf(items.filter((i) => (!i.milestoneId || !known.has(i.milestoneId)) && i.state !== "dropped"), inProject(w), SHOWN);
       const open = items.filter((i) => !isClosedState(i.state)).map((i) => toView(w, i, c.now)).sort((x, y) => (x.n ?? 1e9) - (y.n ?? 1e9));
       const proof = items.filter((i) => i.state === "done").sort((x, y) => (y.completedAt ?? 0) - (x.completedAt ?? 0)).slice(0, 12)
         .map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, at: i.completedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref }));
       return {
         ok: true, at: c.now,
         project: { id: p.projectId, name: p.name, status: p.status, lead: p.lead, target: p.targetDate, repos: p.repos, summary: p.summary, goal: p.vision?.summary ?? p.summary, outcomes: p.vision?.goals ?? [], notGoals: p.vision?.nonGoals ?? [], vision: p.vision, revision: p.visionRevision ?? 0 },
-        progress: tally(items), milestones, loose, blockers: blockersOf(open), next: open.filter((v) => v.next.kind !== "wait").slice(0, 5), proof,
+        progress: tally(items), milestones, loose: loose.rows.map((i) => toView(w, i, c.now)), looseTotal: loose.total, looseNext: loose.next, proofTotal: items.filter((i) => i.state === "done").length, blockers: blockersOf(open), next: movable(open).slice(0, 5), proof,
         reading: pages.filter((x) => x.projectId === p.projectId || (x.kind === "architecture" && p.repos.includes(x.repo))).slice(0, 6).map(pageRef),
       };
     },

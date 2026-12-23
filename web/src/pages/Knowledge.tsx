@@ -5,6 +5,7 @@ import { api } from "../../../convex/_generated/api";
 import { useApp } from "../ctx";
 import { agoLong } from "../format";
 import { Guard, SearchPanel, kindLabel } from "../Search";
+import { Some } from "../lists";
 import { Icon, Loading, SectionHead } from "../ui";
 
 const ORDER = ["project", "howto", "person", "repo", "decision", "fact"];
@@ -59,13 +60,13 @@ function Pages() {
       {groups.map(([kind, pages]) => (
         <section key={kind} className="kgroup" aria-label={kindLabel(kind)}>
           <h3>{kind === "project" ? "Project guides" : kindLabel(kind)}{" "}<span className="n">{pages.length}</span></h3>
-          <ul className="kpages">
-            {pages.map((p) => (
+          <Some all={pages} n={20}>{(rows) => <ul className="kpages">
+            {rows.map((p) => (
               <li key={p.path}>
                 <Link to={`/knowledge/${p.path}`}><Icon name="document-text" size="sm" /><span className="tt">{p.title}</span><span className="p mono">{p.path}</span></Link>
               </li>
             ))}
-          </ul>
+          </ul>}</Some>
         </section>
       ))}
     </>

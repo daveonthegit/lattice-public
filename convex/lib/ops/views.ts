@@ -31,6 +31,7 @@ export interface ItemView {
 export interface World {
   items: Item[]; byId: Map<string, Item>; /** Every assignment's state, also of those the viewer may not see: they still hold others up. */ states: Map<string, Pick<Item, "state">>; stack: Item[]; place: Map<string, number>;
   projects: Map<string, Doc<"projects">>;
+  /** Open work that waits for each assignment, in the order of the list. */ waiting: Map<string, Item[]>;
   files: Doc<"item_files">[]; requests: Doc<"coord_requests">[]; asks: Doc<"asks">[]; prs: Map<string, Doc<"pull_requests">>;
 }
 
@@ -54,8 +55,10 @@ export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: strin
     Promise.all(stack.filter((i) => i.ownerLogin || i.earlier).map((i) =>
       ctx.db.query("coord_requests").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", i.itemId)).collect())),
   ]);
+  const waiting = new Map<string, Item[]>();
+  for (const i of items.filter((o) => !isClosedState(o.state)).sort(byStack)) for (const d of new Set(i.dependsOn)) waiting.set(d, [...(waiting.get(d) ?? []), i]);
   return {
-    items, byId: new Map(items.map((i) => [i.itemId, i])), states: new Map(all.map((i) => [i.itemId, { state: i.state }])), stack, place: new Map(stack.map((i, n) => [i.itemId, n + 1])),
+    waiting, items, byId: new Map(items.map((i) => [i.itemId, i])), states: new Map(all.map((i) => [i.itemId, { state: i.state }])), stack, place: new Map(stack.map((i, n) => [i.itemId, n + 1])),
     projects, files, asks, requests: requests.flat().filter((r) => r.state === "open"), prs: new Map(prs.filter((p) => !shut.has(p.repo)).map((p) => [p.url, p])),
   };
 }
@@ -88,7 +91,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
     project: w.projects.get(i.projectId)?.name ?? i.projectId, milestoneId: i.milestoneId, repo: i.repo, areas: i.labels, size: i.size,
     state: i.state, owner: i.ownerLogin, agent: agentOf(i.ownerActor), presence, heardAt: agentOf(i.ownerActor) ? lastHeard(i) : null,
     nextStep: i.nextStep, progress: i.progress, next: nextOf(w, i, now), waitsOn, shared,
-    holdingUp: refs(w, w.items.filter((o) => !isClosedState(o.state) && o.dependsOn.includes(i.itemId)).sort(byStack).map((o) => o.itemId)),
+    holdingUp: refs(w, (w.waiting.get(i.itemId) ?? []).map((o) => o.itemId)),
     closeTo: isClosedState(i.state) ? [] : refs(w, closeTo(i, w.stack).map((x) => x.item.itemId)),
     offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],
     moved: i.movedBy && i.movedAt && i.movedFrom ? { by: i.movedBy, at: i.movedAt, from: i.movedFrom } : undefined,
@@ -99,7 +102,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
   };
 }
 
-function nextOf(w: World, i: Item, now: number): Next {
+export function nextOf(w: World, i: Item, now: number): Next {
   if (i.state === "done" || i.state === "dropped") return { kind: "done", text: i.state === "done" ? "Done" : "Dropped" };
   const settle = w.requests.find((r) => r.itemId === i.itemId && (r.kind === "settle" || r.kind === "rebase"));
   if (settle) return { kind: "settle", text: `${settle.kind === "settle" ? "Settle" : "Rebase"} ${base(settle.path ?? "the shared file")}`, who: settle.toLogin };
@@ -122,6 +125,12 @@ function nextOf(w: World, i: Item, now: number): Next {
   if (presenceOf(i, now) === "silent") return { kind: "silent", text: `No report for ${Math.floor((now - lastHeard(i)) / 3_600_000)}h`, who: i.ownerLogin };
   return { kind: "do", text: i.nextStep ?? (i.state === "in_review" ? "Get it reviewed" : "Keep building"), who: i.ownerLogin };
 }
+
+/** Whether a person should look: silent, stuck, in review, offered or without an agent. */
+export const needsLook = (w: World, i: Item, now: number) => presenceOf(i, now) === "silent" || ["settle", "ask", "review", "connect"].includes(nextOf(w, i, now).kind) || !!i.offer;
+
+/** The words a search of the list goes through. */
+export const wordsIn = (w: World, i: Item): Array<string | undefined> => [i.title, i.itemId, i.repo, w.projects.get(i.projectId)?.name, i.projectId, i.ownerLogin, i.completedBy, ...i.labels, i.branch, i.completedSummary];
 
 export const agentName = (actor: string) => parseActor(actor).agent;
 

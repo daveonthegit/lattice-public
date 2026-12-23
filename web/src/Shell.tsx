@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "convex/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
+import { BY_NAME } from "./lists";
 import { AllResults, Guard, type Place } from "./Search";
 import { Ctx, useWho } from "./ctx";
 import { NewAssignment, type NewDefaults } from "./NewAssignment";
@@ -16,8 +17,9 @@ const TITLES: Array<[RegExp, string]> = [
     [/^\/projects/, "Projects"],
   [/^\/asks/, "Questions"],
   [/^\/i\//, "Reported work"],
-  [/^\/people\//, "People"],
-  [/^\/repos\//, "Repositories"],
+  [/^\/done/, "Finished work"],
+  [/^\/people(\/|$)/, "People"],
+  [/^\/repos(\/|$)/, "Repositories"],
   [/^\/unannounced/, "Unlinked branches"],
   [/^\/knowledge/, "Knowledge"],
   [/^\/(safeguards|changes)/, "Safeguards"],
@@ -27,7 +29,9 @@ const TITLES: Array<[RegExp, string]> = [
   [/^\/text/, "As text"],
   [/^\/signins/, "Your sign-ins"],
 ];
-const ROOTS: Record<string, string> = { Projects: "/projects", Knowledge: "/knowledge", Safeguards: "/safeguards" };
+const ROOTS: Record<string, string> = { Projects: "/projects", Knowledge: "/knowledge", Safeguards: "/safeguards", People: "/people", Repositories: "/repos" };
+/** A short group is listed in the sidebar. A longer one is a page with a search, and only what is open stands here. */
+const few = <T,>(all: T[] | undefined, open: (x: T) => boolean) => { const rows = all ?? []; return { all: rows.length, long: rows.length > BY_NAME, rows: rows.length > BY_NAME ? rows.filter(open) : rows }; };
 
 export function Shell({
   session,
@@ -117,6 +121,8 @@ export function Shell({
   const s = shell && shell.ok ? shell : null;
 
   const names = useMemo(() => Object.fromEntries((s?.people ?? []).map((p) => [p.login, p.name])), [s?.people]);
+  const [, area = "", opened = ""] = loc.pathname.split("/").map(decodeURIComponent);
+  const people = few(s?.people, (p) => area === "people" && p.login === opened), projects = few(s?.projects, (p) => area === "projects" && p.projectId === opened), repos = few(s?.repos, (x) => area === "repos" && x.name === opened);
   const waiting = inbox?.ok ? inbox.count ?? 0 : 0;
   const rules = inbox?.ok ? (inbox.approvals ?? []).filter((a) => a.mine && a.op.startsWith("guard.")).length + (inbox.exceptions?.length ?? 0) : 0;
 
@@ -144,24 +150,25 @@ export function Shell({
           <NavLink className="it" to="/asks"><Icon name="chat-round-line" />Questions{s && s.asksForYou > 0 ? <span className="n hot" aria-label={`${s.asksForYou} for you`}>{s.asksForYou}</span> : null}</NavLink>
           <NavLink className="it" to="/activity"><Icon name="history" />Activity</NavLink>
           {s && s.unannounced ? <NavLink className="it" to="/unannounced"><Icon name="git-branch" />Unlinked branches<span className="n">{s.unannounced}</span></NavLink> : null}
-          {(s?.people ?? []).map((p) => (
-            <NavLink key={p.login} className="it" to={`/people/${p.login}`}>
-              <span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span>{who(p.login)}
-            </NavLink>
-          ))}
-          {s && s.projects.length > 0 && (
-            <>
-              <div className="lbl">Projects</div>
-              {s.projects.map((p) => (
-                <NavLink key={p.projectId} className="it" to={`/projects/${p.projectId}`}>
-                  <Icon name="checklist-minimalistic" size="sm" />{p.name}<span className="n">{p.open} open</span>
-                </NavLink>
-              ))}
-            </>
-          )}
-          {s && s.repos.length > 0 ? <><div className="lbl">Repositories</div>{s.repos.map((r) => (
-            <NavLink key={r.name} className="it" to={`/repos/${r.name}`}><Icon name="folder-code" />{r.name}</NavLink>
-          ))}</> : null}
+          {/* Everything above stays in reach. Only the lists of the team scroll, and they are short. */}
+          <div className="sidescroll" role="group" aria-label="People, projects and repositories">
+            {people.long ? <NavLink className="it" to="/people" end><Icon name="users-group-rounded" />People<span className="n">{people.all}</span></NavLink> : null}
+            {people.rows.map((p) => (
+              <NavLink key={p.login} className={`it${people.long ? " sub" : ""}`} to={`/people/${p.login}`}>
+                <span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span><span className="cut">{who(p.login)}</span>
+              </NavLink>
+            ))}
+            {projects.rows.length ? <div className="lbl">{projects.long ? "Open project" : "Projects"}</div> : null}
+            {projects.rows.map((p) => (
+              <NavLink key={p.projectId} className="it" to={`/projects/${p.projectId}`} title={p.name}>
+                <Icon name="checklist-minimalistic" size="sm" /><span className="cut">{p.name}</span><span className="n">{p.open} open</span>
+              </NavLink>
+            ))}
+            {repos.long ? <NavLink className="it" to="/repos" end><Icon name="folder-code" />Repositories<span className="n">{repos.all}</span></NavLink> : repos.rows.length ? <div className="lbl">Repositories</div> : null}
+            {repos.rows.map((x) => (
+              <NavLink key={x.name} className={`it${repos.long ? " sub" : ""}`} to={`/repos/${x.name}`} title={x.name}><Icon name="folder-code" /><span className="cut">{x.name}</span></NavLink>
+            ))}
+          </div>
           <Account viewer={viewer} name={who(viewer, false)} onSignOut={doSignOut} />
         </aside>
         <div className="mainwrap">
@@ -189,16 +196,16 @@ export function Shell({
           <div className="modal sheet" onClick={(e) => { if ((e.target as Element).closest("a")) setMore(false); }}>
             <h2>{who(viewer, false)}, {org}</h2>
             <nav aria-label="More pages">
-              {([["/asks", "chat-round-line", "Questions"], ["/activity", "history", "Activity"], ["/unannounced", "git-branch", "Unlinked branches"], ["/automations", "settings-minimalistic", "What happens by itself"], ["/start", "flag", "First steps"], ["/signins", "login-3", "Your sign-ins"]] as const).map(([to, icon, name]) => <Link key={to} to={to}><Icon name={icon} />{name}{to === "/asks" && s?.asksForYou ? <span className="n hot">{s.asksForYou}</span> : to === "/unannounced" && s?.unannounced ? <span className="n">{s.unannounced}</span> : null}</Link>)}
+              {([["/asks", "chat-round-line", "Questions"], ["/activity", "history", "Activity"], ["/unannounced", "git-branch", "Unlinked branches"], ...(people.long ? [["/people", "users-group-rounded", "People"]] : []), ...(repos.long ? [["/repos", "folder-code", "Repositories"]] : []), ["/automations", "settings-minimalistic", "What happens by itself"], ["/start", "flag", "First steps"], ["/signins", "login-3", "Your sign-ins"]] as Array<[string, string, string]>).map(([to, icon, name]) => <Link key={to} to={to}><Icon name={icon} />{name}{to === "/asks" && s?.asksForYou ? <span className="n hot">{s.asksForYou}</span> : to === "/unannounced" && s?.unannounced ? <span className="n">{s.unannounced}</span> : to === "/people" ? <span className="n">{people.all}</span> : to === "/repos" ? <span className="n">{repos.all}</span> : null}</Link>)}
               <button onClick={doSignOut}><Icon name="logout-2" />Sign out</button>
             </nav>
-            {s?.people.length ? <><h3>People</h3><nav className="chipnav" aria-label="People">{s.people.map((p) => <Link key={p.login} to={`/people/${p.login}`}><span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span>{who(p.login)}</Link>)}</nav></> : null}
-            {s?.repos.length ? <><h3>Repositories</h3><nav className="chipnav" aria-label="Repositories">{s.repos.map((r) => <Link key={r.name} className="mono" to={`/repos/${r.name}`}>{r.name}</Link>)}</nav></> : null}
+            {s && people.rows.length && !people.long ? <><h3>People</h3><nav className="chipnav" aria-label="People">{s.people.map((p) => <Link key={p.login} to={`/people/${p.login}`}><span className={`av ${avClass(p.login)}`}>{initial(p.name)}</span>{who(p.login)}</Link>)}</nav></> : null}
+            {s && repos.rows.length && !repos.long ? <><h3>Repositories</h3><nav className="chipnav" aria-label="Repositories">{s.repos.map((r) => <Link key={r.name} className="mono" to={`/repos/${r.name}`}>{r.name}</Link>)}</nav></> : null}
             <button className="btn" data-initial onClick={() => setMore(false)}>Close</button>
           </div>
         </Dialog>
       ) : null}
-      {fresh ? <Dialog label="New assignment" onClose={() => setFresh(null)}><NewAssignment defaults={fresh} onClose={() => setFresh(null)} repos={s?.repos.map((r) => r.name) ?? []} /></Dialog> : null}
+      {fresh ? <Dialog label="New assignment" onClose={() => setFresh(null)}><NewAssignment defaults={fresh} onClose={() => setFresh(null)} repos={s?.repos.map((r) => r.name) ?? []} projects={s?.projects} /></Dialog> : null}
       {palette ? <Palette onClose={() => setPalette(false)} shell={s} onNew={() => { setPalette(false); setFresh({}); }} /> : null}
     </Ctx.Provider>
   );
@@ -292,6 +299,10 @@ function Palette({
     { name: "Your sign-ins", kind: "Settings", icon: "login-3", to: "/signins", also: "settings account tokens machines" },
     { name: "Activity", kind: "Page", icon: "history", to: "/activity", also: "history" },
     { name: "What an agent reads", kind: "Page", icon: "code-square", to: "/text", also: "text" },
+    { name: "Finished work", kind: "Page", icon: "check-circle", to: "/done", also: "done completed history dropped" },
+    { name: "Repositories", kind: "Page", icon: "folder-code", to: "/repos", also: "all repos" },
+    { name: "People", kind: "Page", icon: "users-group-rounded", to: "/people", also: "team everyone" },
+    { name: "Every page", kind: "Page", icon: "notebook", to: "/knowledge/pages", also: "knowledge guides all" },
     ...(shell?.projects?.map((p) => ({ name: p.name, kind: "Project", icon: "checklist-minimalistic", to: `/projects/${p.projectId}`, also: p.projectId })) ?? []),
     ...(shell?.people.map((p) => ({ name: who(p.login, false), kind: "Person", icon: "chat-round-line", to: `/people/${p.login}`, also: `${p.login} ${p.name}` })) ?? []),
     ...(shell?.repos.map((r) => ({ name: r.name, kind: "Repository", icon: "folder-code", to: `/repos/${r.name}` })) ?? []),

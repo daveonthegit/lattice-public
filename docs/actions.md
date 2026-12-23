@@ -99,6 +99,25 @@ lattice repo show reader-app      # work, files being changed and branches of on
 lattice log list --login sam      # what was reported in the last 7 days
 ```
 
+### Long lists
+
+Every list answers with `total`, `from` and, while something is left, `next`. Give `next` back as `--after` to carry on; it is a place in the order, so work that is added or finished meanwhile neither repeats a row nor skips one. `--limit` takes up to 200, and `--q` searches the whole list, not only the part you have. The short text of the command line ends with the command for the next part.
+
+```bash
+lattice stack list --q "address changes"        # 50 at a time, whatever the filter
+lattice do done.list --repo reader-app          # everything that was ever finished; --dropped for the rest
+lattice repo list --q sync                      # every repository you may open
+lattice do project.items reader --milestone m2  # one project, one milestone
+lattice log list --days 0                       # the whole record; --days 7 if left out
+lattice do item.history w7k2p                   # all that happened to one assignment
+lattice ask list --closed --days 0              # every answer, not only the last 14 days
+lattice do ask.show a12x                        # one question in full
+```
+
+The record and the news are read a stretch at a time and have no `total`. An answer with no rows but with `next` means that nothing fitted in that stretch, not that nothing happened: carry on, or say how far you looked (`readTo`).
+
+A question can be 2,000 characters long and is always given whole, with its lines. `cut: true` means that an older version lost its end: ask the sender for the rest instead of guessing.
+
 The answer is `yes`, `no` or your own words. `counter "…"` suggests something else. An answer, a new safeguard level, a decided exception and a takeover from someone else’s agent come back with `undo`: the action that takes it back.
 
 `lattice item add` says where the new assignment stands on the list. When it looks like existing work, it names that work and prints the two commands that settle it. To ask a person whose login is one of the verbs (`answer`, `send`, `list`, `queue`, `take`, `report`, `handoff`, `clear`, `told`), write `lattice ask @answer "…"`.

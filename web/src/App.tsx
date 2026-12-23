@@ -1,6 +1,6 @@
 import { useQuery } from "convex/react";
 import { Route, Routes } from "react-router-dom";
-import { LogPage, LoosePage, PersonPage, QuestionsPage, RepoPage } from "./pages/Team";
+import { DonePage, LogPage, LoosePage, PeoplePage, PersonPage, QuestionsPage, RepoPage, ReposPage } from "./pages/Team";
 import { api } from "../../convex/_generated/api";
 import { Shell } from "./Shell";
 import { Loading } from "./ui";
@@ -19,7 +19,7 @@ import { ReaderPage } from "./pages/Reader";
 import { ProjectsRoad, RoadmapPage } from "./pages/Roadmap";
 import { AutomationsPage, ChangesPage, ProfilePage, ResultsPage, SafeguardPage, SafeguardsPage } from "./pages/Safeguards";
 import { StackPage } from "./pages/Stack";
-import { StartPage, VaultChanges, VaultHome, VaultMap, VaultSources, VaultYours } from "./pages/Vault";
+import { StartPage, VaultChanges, VaultHome, VaultMap, VaultPages, VaultSources, VaultYours } from "./pages/Vault";
 
 export function App() {
   const [session, setSession] = useStoredSession();
@@ -50,6 +50,7 @@ export function App() {
                 <Route path="start" element={<StartPage />} />
                 <Route path="automations" element={<AutomationsPage />} />
                 <Route path="approvals" element={<ApprovalPage />} />
+                <Route path="approvals/:id" element={<ApprovalPage />} />
                 <Route path="safeguards" element={<SafeguardsPage />} />
                 <Route path="safeguards/repos" element={<ProfilePage />} />
                 <Route path="safeguards/repos/:repo" element={<ProfilePage />} />
@@ -59,11 +60,15 @@ export function App() {
                 <Route path="changes/:repo/:sha" element={<ChangePage />} />
                 <Route path="asks" element={<QuestionsPage />} />
                 <Route path="i/:id" element={<IntentPage />} />
+                <Route path="done" element={<DonePage />} />
+                <Route path="people" element={<PeoplePage />} />
+                <Route path="repos" element={<ReposPage />} />
                 <Route path="people/:login" element={<PersonPage />} />
                 <Route path="repos/:repo" element={<RepoPage />} />
                 <Route path="unannounced" element={<LoosePage />} />
                 <Route path="knowledge" element={<VaultHome />} />
                 <Route path="knowledge/page/:id" element={<ReaderPage />} />
+                <Route path="knowledge/pages" element={<VaultPages />} />
                 <Route path="knowledge/map" element={<VaultMap />} />
                 <Route path="knowledge/changes" element={<VaultChanges />} />
                 <Route path="knowledge/history" element={<VaultYours />} />

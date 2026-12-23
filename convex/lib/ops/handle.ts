@@ -6,6 +6,7 @@ import { DAY_MS } from "../constants";
 import { EVIDENCE_ABOUT, some, withEvidence } from "../coverage";
 import { sanitizeOneLine } from "../sanitize";
 import { askCan, findAsk } from "./people";
+import { factsOf, isFailure, paging, partOf } from "./page";
 import { fail, num, opt, pick, read, rows, str, write, yes, type Caller, type Failure, type Op } from "./types";
 
 const ASK = str("Question id", 40);
@@ -25,13 +26,12 @@ async function myAsk(ctx: Parameters<typeof findAsk>[0], c: Caller, a: { ask: st
 
 export const HANDLE: Op[] = [
   read({
-    name: "ask.queue", title: "See every question to deal with, whole, and who has it", args: { after: opt(str("Continue after this place: the `next` of the answer before", 60)) },
+    name: "ask.queue", title: "See every question to deal with, whole, and who has it", args: paging(PAGE),
     run: async (ctx, c, a) => {
       const all = await asksOf(ctx, c), on = await automationOn(ctx, c.tenant, "asks");
-      const place = (q: Ask) => `${q.createdAt}:${q.askId}`, [at, id] = (a.after ?? "").split(":");
-      const rest = a.after ? all.filter((q) => q.createdAt > Number(at) || (q.createdAt === Number(at) && q.askId > (id ?? ""))) : all;
-      const page = rest.slice(0, PAGE);
-      return { ok: true, at: c.now, on, total: all.length, asks: await Promise.all(page.map((q) => packAsk(ctx, c, q, on))), ...(rest.length > PAGE ? { next: place(page.at(-1)!) } : {}), limits: LIMITS };
+      const part = partOf(all, (q) => [q.createdAt, q.askId], a, PAGE);
+      if (isFailure(part)) return part;
+      return { ok: true, at: c.now, on, ...factsOf(part), asks: await Promise.all(part.rows.map((q) => packAsk(ctx, c, q, on))), limits: LIMITS };
     },
   }),
   write({

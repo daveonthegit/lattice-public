@@ -9,7 +9,7 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { shutRepos } from "./access";
-import { HOUR_MS } from "./constants";
+import { HOUR_MS, MAX_ASK_LENGTH } from "./constants";
 import { appendEvent } from "./dbHelpers";
 import { compareWorkItems, isClosedState } from "./projects";
 import { normalizeFilePath, parseActor, sanitizeOneLine } from "./sanitize";
@@ -59,6 +59,9 @@ export async function automationOn(ctx: Db, tenant: string, key: AutomationKey):
 
 // ---- telling people -------------------------------------------------------
 
+/** News carries a whole answer; what cut it before was the only place some people read it. */
+const NEWS_MAX = MAX_ASK_LENGTH + 400;
+
 export async function notify(
   ctx: MutationCtx,
   c: Ident,
@@ -67,7 +70,7 @@ export async function notify(
 ): Promise<void> {
   if (!to || (to === c.login && !n.evenSelf)) return;
   await ctx.db.insert("notices", {
-    tenant: c.tenant, login: to, kind: n.kind, text: sanitizeOneLine(n.text, 280), itemId: n.itemId, link: n.link,
+    tenant: c.tenant, login: to, kind: n.kind, text: sanitizeOneLine(n.text, NEWS_MAX), itemId: n.itemId, link: n.link,
     needsYou: n.needsYou ?? false, actor: c.actor, at: c.now,
   });
 }

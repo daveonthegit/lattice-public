@@ -4,6 +4,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../../convex/_generated/api";
 import { ParticipationPanel } from "../ParticipationPanel";
 import { useApp } from "../ctx";
+import { Some } from "../lists";
 import { plural } from "../format";
 import { CmdCopy, Icon, Loading } from "../ui";
 import "./projects.css";
@@ -329,7 +330,7 @@ export function ProjectsPage() {
         </div>
       ) : (
         <div className="proj-grid">
-          {projects.map((p) => {
+          <Some all={projects} n={10}>{(rows) => rows.map((p) => {
             const pct = p.counts.total > 0 ? Math.round((p.counts.done / p.counts.total) * 100) : 0;
             return (
               <article className="proj-card" key={p.projectId}>
@@ -384,7 +385,7 @@ export function ProjectsPage() {
                 </div>
               </article>
             );
-          })}
+          })}</Some>
         </div>
       )}
 

@@ -10,6 +10,7 @@ import { badRule, BUILTINS, enforcement, LEVEL_NAME, LEVELS, METHOD_NAME, METHOD
 import { normalizeFilePath, normalizeRepo, parseActor, sanitizeOneLine } from "../sanitize";
 import { holdSecrets, slug } from "../vault";
 import { pageRef } from "./context";
+import { factsOf, isFailure, paging, partOf } from "./page";
 import { fail, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Op } from "./types";
 import { findItem, maySee } from "./work";
 
@@ -114,7 +115,7 @@ export const GUARDS: Op[] = [
     },
   }),
   read({
-    name: "guard.show", title: "Open a safeguard", core: true, typed: ["guard"], args: { guard: GUARD },
+    name: "guard.show", title: "Open a safeguard", core: true, typed: ["guard"], args: { guard: GUARD, all: opt(yes("Every place it found something, not only the newest 30")) },
     run: async (ctx, c, a) => {
       const g = await findGuard(ctx, c, a.guard);
       if (!g) return noGuard(a.guard);
@@ -126,8 +127,8 @@ export const GUARDS: Op[] = [
       const past = may.open.filter((r) => r.cause === g.cause);
       return {
         ok: true, guard: guardView(g, profiles, hits, known.length, may), corrections: past.map(correctionView), since: past.filter((r) => g.startedAt && r.at > g.startedAt).length,
-        hits: hits.slice(0, 30).map((h) => ({ id: h._id as string, repo: h.repo, sha: h.sha, path: h.path, line: h.line, outcome: h.outcome, wrong: h.wrong, by: h.actor, at: h.at })),
-        known: known.slice(0, 50).map((k) => ({ repo: k.repo, path: k.path })), exceptions: exceptions.map(exceptionView), page: page && pageRef(page), mayDecide: (await mayDecide(ctx, c, g.repos)) === null,
+        hits: hits.slice(0, a.all ? 300 : 30).map((h) => ({ id: h._id as string, repo: h.repo, sha: h.sha, path: h.path, line: h.line, outcome: h.outcome, wrong: h.wrong, by: h.actor, at: h.at })),
+        known: known.slice(0, 50).map((k) => ({ repo: k.repo, path: k.path })), totals: { hits: hits.length, moreHits: hits.length === 300, known: known.length }, exceptions: exceptions.map(exceptionView), page: page && pageRef(page), mayDecide: (await mayDecide(ctx, c, g.repos)) === null,
       };
     },
   }),
@@ -376,14 +377,15 @@ export const GUARDS: Op[] = [
     },
   }),
   read({
-    name: "change.show", title: "See the checks for a change", core: true, args: { repo: opt(REPO), sha: opt(SHA), item: opt(str("Assignment id", 40)) },
+    name: "change.show", title: "See the checks for a change", core: true, args: { repo: opt(REPO), sha: opt(SHA), item: opt(str("Assignment id", 40)), ...paging(20) },
     run: async (ctx, c, a) => {
       const shut = await shutRepos(ctx, c), can = await maySee(ctx, c);
       const found = a.item ? await ctx.db.query("change_checks").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", a.item)).collect()
         : a.sha && a.repo ? await ctx.db.query("change_checks").withIndex("by_sha", (q) => q.eq("tenant", c.tenant).eq("repo", normalizeRepo(a.repo)).eq("sha", a.sha)).collect()
-          : await ctx.db.query("change_checks").withIndex("by_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(30);
-      const mine = found.filter((k) => !shut.has(k.repo)).sort((x, y) => y.at - x.at).slice(0, 20);
-      return { ok: true, changes: await Promise.all(mine.map(async (k) => { const view = await changeView(ctx, c, k); return { ...view, title: (k.itemId && can(k.itemId) && (await getItem(ctx, c.tenant, k.itemId))?.title) || view.pr?.title }; })) };
+          : await ctx.db.query("change_checks").withIndex("by_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(400);
+      const part = partOf(found.filter((k) => !shut.has(k.repo)), (k) => [-k.at, k._id], a, 20);
+      if (isFailure(part)) return part;
+      return { ok: true, ...factsOf(part), ...(!a.item && !a.sha && found.length === 400 ? { newestOnly: 400 } : {}), changes: await Promise.all(part.rows.map(async (k) => { const view = await changeView(ctx, c, k); return { ...view, title: (k.itemId && can(k.itemId) && (await getItem(ctx, c.tenant, k.itemId))?.title) || view.pr?.title }; })) };
     },
   }),
   write({
@@ -409,9 +411,9 @@ export const GUARDS: Op[] = [
     run: async (ctx, c, a) => {
       const days = Math.min(365, Math.max(7, Math.round(a.days ?? 90))), since = c.now - days * DAY_MS, shut = await shutRepos(ctx, c);
       const [guards, corrections, hits, exceptions, checks, prs, events] = await Promise.all([
-        guardsOf(ctx, c), correctionsOf(ctx, c), ctx.db.query("guard_hits").withIndex("by_at", (q) => q.eq("tenant", c.tenant).gte("at", since)).take(3000), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect(),
-        ctx.db.query("change_checks").withIndex("by_at", (q) => q.eq("tenant", c.tenant).gte("at", since)).take(1000), ctx.db.query("pull_requests").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect(),
-        ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant).gte("at", since)).take(4000),
+        guardsOf(ctx, c), correctionsOf(ctx, c), ctx.db.query("guard_hits").withIndex("by_at", (q) => q.eq("tenant", c.tenant).gte("at", since)).order("desc").take(3000), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect(),
+        ctx.db.query("change_checks").withIndex("by_at", (q) => q.eq("tenant", c.tenant).gte("at", since)).order("desc").take(1000), ctx.db.query("pull_requests").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect(),
+        ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant).gte("at", since)).order("desc").take(4000),
       ]);
       const see = <T extends { repo: string }>(x: T[]) => x.filter((r) => !shut.has(r.repo));
       const mine = guards.filter((g) => !g.repos.some((r) => shut.has(r)));
@@ -428,6 +430,8 @@ export const GUARDS: Op[] = [
       });
       return {
         ok: true, days, effect,
+        // Counted from the newest back. Said when the period holds more than was read.
+        ...(hits.length === 3000 || checks.length === 1000 || events.length === 4000 ? { countedFrom: Math.max(hits.length === 3000 ? hits.at(-1)!.at : 0, checks.length === 1000 ? checks.at(-1)!.at : 0, events.length === 4000 ? events.at(-1)!.at : 0) } : {}),
         numbers: {
           recurred: { n: cor.filter((r) => r.at > since && mine.some((g) => g.cause === r.cause && g.startedAt && r.at > g.startedAt)).length, of: cor.filter((r) => r.at > since).length },
           regressions: cor.filter((r) => r.at > since && r.kind === "regression").length, caught: hit.filter((h) => !h.wrong && h.outcome !== "excepted").length, wrong: hit.filter((h) => h.wrong).length,

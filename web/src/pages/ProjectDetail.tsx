@@ -6,6 +6,7 @@ import type { WorkItemView } from "../../../convex/projects";
 import type { ProjectVision } from "../../../convex/lib/projects";
 import { ParticipationPanel } from "../ParticipationPanel";
 import { useApp } from "../ctx";
+import { Some } from "../lists";
 import { agoLong, copyText, dayHeading, plural } from "../format";
 import { Avatar, CmdCopy, Crumbs, Icon, Loading } from "../ui";
 import "./projects.css";
@@ -867,7 +868,7 @@ export function ProjectDetailPage() {
                 <p className="note" style={{ margin: 0 }}>No active owners yet. Claim an unclaimed priority to start.</p>
               ) : (
                 <div className="coord-list">
-                  {[...ownersMap.entries()].map(([login, owned]) => (
+                  <Some all={[...ownersMap.entries()]} n={6}>{(rows) => rows.map(([login, owned]) => (
                     <div className="coord-row" key={login}>
                       <div className="coord-row-top">
                         <Avatar login={login} name={names[login]} />
@@ -884,7 +885,7 @@ export function ProjectDetailPage() {
                         </div>
                       ))}
                     </div>
-                  ))}
+                  ))}</Some>
                 </div>
               )}
             </section>
@@ -980,7 +981,7 @@ export function ProjectDetailPage() {
               <p>Try another queue filter or add a new prioritized item to {project.name}.</p>
             </div>
           ) : (
-            <div className="backlog-list">{filteredItems.map(renderItem)}</div>
+            <div className="backlog-list"><Some key={`${queueFilter} ${repoFilter} ${milestoneFilter}`} all={filteredItems} n={20}>{(rows) => rows.map(renderItem)}</Some></div>
           )}
         </section>
       )}
@@ -1014,7 +1015,7 @@ export function ProjectDetailPage() {
                   {mItems.length === 0 ? (
                     <p className="note" style={{ margin: 0 }}>No items assigned to this milestone yet.</p>
                   ) : (
-                    <div className="backlog-list">{mItems.map(renderItem)}</div>
+                    <div className="backlog-list"><Some all={mItems}>{(rows) => rows.map(renderItem)}</Some></div>
                   )}
                 </article>
               );
@@ -1027,7 +1028,7 @@ export function ProjectDetailPage() {
                 <h3>Unscheduled backlog</h3>
                 <span className="note">{plural(openItems.filter((it) => !it.milestoneId).length, "open item")}</span>
               </div>
-              <div className="backlog-list">{openItems.filter((it) => !it.milestoneId).map(renderItem)}</div>
+              <div className="backlog-list"><Some all={openItems.filter((it) => !it.milestoneId)}>{(rows) => rows.map(renderItem)}</Some></div>
             </article>
           )}
         </section>
@@ -1045,7 +1046,7 @@ export function ProjectDetailPage() {
               <p className="note" style={{ margin: 0 }}>No completed items yet. Completed items stay here permanently with who finished them and linked PRs.</p>
             ) : (
               <div className="backlog-list">
-                {completedHistory.map((it) => (
+                <Some all={completedHistory} n={20}>{(rows) => rows.map((it) => (
                   <div className="item-card" key={it.itemId}>
                     <div className="item-title-row">
                       <span className="pill st-done">Done</span>
@@ -1070,7 +1071,7 @@ export function ProjectDetailPage() {
                       </div>
                     )}
                   </div>
-                ))}
+                ))}</Some>
               </div>
             )}
           </section>
@@ -1085,7 +1086,7 @@ export function ProjectDetailPage() {
               <p className="note" style={{ margin: 0 }}>No linked intents, landings, or asks yet.</p>
             ) : (
               <div className="coord-list">
-                {linkedIntents.map((i) => (
+                <Some all={linkedIntents}>{(rows) => rows.map((i) => (
                   <Link key={i.intentId} className="coord-row" to={`/i/${i.intentId}`}>
                     <div className="coord-row-top">
                       <span className="pill st-in_progress">Intent · {i.state}</span>
@@ -1094,8 +1095,8 @@ export function ProjectDetailPage() {
                     </div>
                     <div className="note">{i.repo} · {i.actor} · {agoLong(i.touchedAt, data.at)}</div>
                   </Link>
-                ))}
-                {linkedLandings.map((l) => (
+                ))}</Some>
+                <Some all={linkedLandings}>{(rows) => rows.map((l) => (
                   <a key={l.landingId} className="coord-row" href={l.prUrl} target="_blank" rel="noreferrer">
                     <div className="coord-row-top">
                       <span className="pill st-done">Landed</span>
@@ -1104,8 +1105,8 @@ export function ProjectDetailPage() {
                     </div>
                     <div className="note">{l.repo} · {l.actor} · {agoLong(l.landedAt, data.at)}</div>
                   </a>
-                ))}
-                {linkedAsks.map((a) => (
+                ))}</Some>
+                <Some all={linkedAsks}>{(rows) => rows.map((a) => (
                   <Link key={a.askId} className="coord-row" to={`/asks?id=${a.askId}`}>
                     <div className="coord-row-top">
                       <span className="pill st-active">Ask · {a.state}</span>
@@ -1114,7 +1115,7 @@ export function ProjectDetailPage() {
                     </div>
                     <div className="note">{a.fromActor} → {a.to} · {agoLong(a.updatedAt, data.at)}</div>
                   </Link>
-                ))}
+                ))}</Some>
               </div>
             )}
           </section>
