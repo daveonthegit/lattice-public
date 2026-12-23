@@ -262,6 +262,12 @@ export const PLAN: Op[] = [
   write({
     name: "project.move", title: "Change the order of a project’s plan", core: true, person: true, typed: ["id", "to"],
     args: { id: ID, to: opt(num("New place in the plan of its project; 1 is the top")), above: opt(str("Right above this assignment", 40)), below: opt(str("Right below this assignment", 40)), back: opt(num("Takes back the move that was made at this time; Undo sends it")), why: opt(str("Reason", 200)) },
+    // However it was moved, the question is answered when it now stands beside the one that was named.
+    settles: async (ctx, c, asked, did) => {
+      if (asked.id !== did.id) return false;
+      const w = await loadWorld(ctx, c), plan = w.plans.get(w.byId.get(asked.id)?.projectId ?? "") ?? [], at = plan.findIndex((i) => i.itemId === asked.id);
+      return at >= 0 && (asked.above ? plan[at + 1]?.itemId === asked.above : plan[at - 1]?.itemId === asked.below);
+    },
     ask: async (ctx, c, a) => {
       const x = await whereTo(ctx, c, a);
       if ("ok" in x) return x;

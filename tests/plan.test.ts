@@ -98,6 +98,17 @@ describe("an agent suggests an order and a person decides", () => {
     expect(await plan(alex)).toEqual(["R1", "R2", "R3"]);
   });
 
+  it("takes a person's own move for the answer only when it is the one that was asked", async () => {
+    const { alex, alexAgent, ids } = await two(), open = async () => (await alex.read("inbox.list")).approvals.length;
+    await alexAgent.act("project.move", { id: ids.R3, to: 1 });
+    const other = await alex.act("project.move", { id: ids.R3, below: ids.R1 });
+    expect(await open()).toBe(1);
+    await alex.act(other.undo.op, other.undo.args);
+    expect(await open()).toBe(1);
+    await alex.act("project.move", { id: ids.R3, to: 1 });
+    expect(await open()).toBe(0);
+  });
+
   it("means the neighbour that was named, also when places changed since", async () => {
     const { alex, alexAgent, ids } = await two();
     const asked = await alexAgent.act("project.move", { id: ids.R3, to: 2 });

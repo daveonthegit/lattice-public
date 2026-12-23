@@ -2,7 +2,7 @@
 // what needs this person, or the work they opened. What is known and who takes
 // part are one press away and come from the same answers agents get.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ago, count, Empty, Face, Fold, kindName, Missing, pageUrl, Waiting, type ItemView, type PageRef } from "../bits";
 import { told, useApp, useNamed, useWho, useWhose } from "../ctx";
 import { initial, avClass } from "../format";
@@ -37,12 +37,12 @@ export function Tile({ id, name, big }: { id: string; name: string; big?: boolea
 interface Mine { id: string; name: string; goal?: string; status: string; needs: number; yours: number; active: number; open: number }
 /** Opens the project this person had open last, or the only one there is. With more to choose from, they choose. */
 export function HomePage({ list }: { /** The list of the team was asked for by name. */ list?: boolean }) {
-  const { org, viewer } = useApp(), r = useSteady(useRead<{ projects: Mine[]; total: number }>("project.mine", { limit: 6 })), last = lastProject(org, viewer);
+  const { search } = useLocation(), { org, viewer } = useApp(), r = useSteady(useRead<{ projects: Mine[]; total: number }>("project.mine", { limit: 6 })), last = lastProject(org, viewer);
   const known = useRead<{ open: boolean }>("project.plan", { project: last ?? "", limit: 1 }, !!last);
   if (!list && (!r || (last && !known))) return <main className="two"><div className="listside"><Waiting rows={7} label="Opening your project" /></div></main>;
   const there = last && known?.ok && known.open;
   const only = r?.ok && r.total === 1 ? r.projects[0]!.id : null;
-  if (!list && (there || only)) return <Navigate to={`/p/${there ? last : only}`} replace />;
+  if (!list && (there || only)) return <Navigate to={search ? `/work${search}` : `/p/${there ? last : only}`} replace />; // a search or a filter is about the list of the team
   const gone = !!last && !!known && !there;
   // The same page with and without an open assignment, so the list stays where it is.
   return <StackPage above={r?.ok && r.total > 1 && (!last || gone) ? <Choose r={r} gone={gone} /> : null} />;

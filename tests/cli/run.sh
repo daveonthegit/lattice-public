@@ -668,6 +668,8 @@ check "ask list reads questions" "$(jqlast '.path=="/api/read" and .body.op=="as
 check "ask @answer still reaches a person with that login" "$(jqlast '.path=="/api/asks" and .body.to=="answer"' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" next >/dev/null
 check "next asks for this repository" "$(jqlast '.body.op=="item.next" and .body.args.repo=="api-server"' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" next --project pay >/dev/null
+check "next for one project looks in all its repositories" "$(jqlast '.body.op=="item.next" and .body.args=={project:"pay"}' && echo 0 || echo 1)" "$(last)"
 mkdir -p "$W/plain"; ( cd "$W/plain" && LATTICE_ORG=acme "$LATTICE" project find "Payments" >/dev/null )
 check "project find works in a folder without a repository, and starts nothing" "$(jqlast '.path=="/api/read" and .body.op=="project.find" and .body.args=={q:"Payments"}' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" stack list mine >/dev/null

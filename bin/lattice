@@ -1766,7 +1766,7 @@ case "$cmd" in
   watch) cmd_watch "$@";;
   ops) cmd_ops "$@";;
   do) cmd_do "$@";;
-  next) detect_repo; case " $* " in *" --repo "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
+  next) detect_repo; case " $* " in *" --repo "*|*" --project "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
   inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
   stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *)

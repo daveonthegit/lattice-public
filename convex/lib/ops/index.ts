@@ -58,7 +58,9 @@ export async function runRead(ctx: QueryCtx, c: Caller, name: string, raw: unkno
 async function settleAsked(ctx: MutationCtx, c: Caller, op: Op, args: Record<string, unknown>) {
   const key = (a: Record<string, unknown>) => JSON.stringify((op.typed ?? Object.keys(op.args)).map((k) => a[k]));
   const open = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect();
-  for (const row of open.filter((r) => r.op === op.name && key(JSON.parse(r.argsJson)) === key(args))) {
+  for (const row of open.filter((r) => r.op === op.name)) {
+    const asked = JSON.parse(row.argsJson) as Record<string, unknown>;
+    if (!(op.settles ? await op.settles(ctx, c, asked, args) : key(asked) === key(args))) continue;
     await ctx.db.patch(row._id, { state: "agreed", decidedBy: c.login, decidedAt: c.now });
     await notify(ctx, c, row.byLogin, { kind: "decided", evenSelf: true, link: row.link, text: `${c.login} agreed: ${row.text}` });
   }

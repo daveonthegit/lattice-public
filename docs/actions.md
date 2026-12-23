@@ -32,7 +32,7 @@ export LATTICE_ORG=acme                    # outside a clone, say which organiza
 lattice project find "Payments"            # a name, another name, a repository, its address, or a few words
 lattice project open pay                   # goal, milestones, plan, what needs you, who takes part
 lattice project knowledge pay              # what is known, where it is from and how far to trust it
-lattice next --project pay                 # the first assignment of that plan that can start
+lattice next --project pay                 # the first assignment of that plan that can start, in any of its repositories
 ```
 
 `project find` needs a sign-in and starts nothing. It says who you are here, which project fits and why, its repositories and whether you may open each one. The address to clone is given only for a repository that GitHub confirmed for you: that a project uses a repository gives nobody access to it. When several projects fit, or only a few words do, `match` is empty and `candidates` lists them: ask which one is meant. A finished project is named, never opened, and a repository of another owner with the same name does not count. `lattice project edit pay --aliases "checkout"` adds another name that people use.

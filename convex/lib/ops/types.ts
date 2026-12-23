@@ -37,6 +37,8 @@ export interface Op {
   person?: boolean;
   /** The question a person is asked when an agent wants this, and where to read about it. */
   ask?: (ctx: QueryCtx, c: Caller, a: Args) => Promise<{ text: string; why?: string; link?: string; /** The same wish in words that still mean the same later. */ args?: Args } | Failure | null>;
+  /** Whether what a person just did is what an agent had asked for, where the typed arguments do not say that. */
+  settles?: (ctx: QueryCtx, c: Caller, asked: Args, did: Args) => Promise<boolean>;
   /** Offered to agents by default; the rest are reached through `lattice_do`. */
   core?: boolean;
   write: boolean;

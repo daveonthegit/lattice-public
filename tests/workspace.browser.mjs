@@ -23,6 +23,9 @@ for (const size of ["desktop", "phone"]) {
     await page.locator(".choose").getByRole("link", { name: /Offline reader/ }).click(); await page.waitForURL("**/p/offline-reader");
     await page.getByRole("heading", { name: "Offline reader", level: 1 }).waitFor(); await page.locator(".planbody").first().waitFor();
     await page.goto(`${app.base}/`); await page.waitForURL("**/p/offline-reader");
+    // An older address with a search or a filter still means the list of the team.
+    for (const ask of ["?show=free", "?q=paywall"]) { await page.goto(`${app.base}/${ask}`); await page.waitForURL((u) => u.pathname === "/work" && u.search === ask); await page.locator(".srow .sbody").first().waitFor(); }
+    await page.goto(`${app.base}/`); await page.waitForURL("**/p/offline-reader");
     await page.locator(size === "phone" ? ".tabbar" : ".side").getByRole("link", { name: /^Now/ }).click(); await page.waitForURL("**/work"); await page.locator(".srow .sbody").first().waitFor();
     assert.equal(await page.locator(".choose").count(), 0, "a choice that was made is not asked again");
     await page.locator(".srow .sbody").first().click(); await page.locator(".dtitle").waitFor(); await page.keyboard.press("Escape"); await page.waitForURL("**/work");
