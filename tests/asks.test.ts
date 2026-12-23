@@ -218,6 +218,48 @@ describe("telling a person once", () => {
   });
 });
 
+describe("a question that changes hands", () => {
+  it("goes back to whom it was sent when they take back another suggestion", async () => {
+    for (const [text, state] of [[PLAIN, "free"], ["Merge the margins branch when it is green", "person"]] as const) {
+      const { send, alex, alexAgent, jordan, queue, take, row } = await desk();
+      const id = await send(text);
+      await alexAgent.act("ask.answer", { ask: id, answer: "counter", text: "Next week?" });
+      expect((await row(id)).handling).toMatchObject({ state: "person", login: "jordan-demo", why: ["counter"] });
+      expect(await alex.act("ask.answer", { ask: id, answer: "reopen" })).toMatchObject({ ok: true, state: "open" });
+      expect((await row(id)).handling).toMatchObject({ state, login: "alex-demo" });
+      expect((await jordan.read("inbox.list")).approvals).toEqual([]);
+      expect((await queue())[0]).toMatchObject({ id, state, tell: state === "person" });
+      if (state === "person") expect(await alex.act("ask.clear", { ask: id })).toMatchObject({ ok: true });
+      expect((await take()).id).toBe(id);
+    }
+  });
+
+  it("asks nobody else to decide about a question to all that someone has, and shows them no note", async () => {
+    const { t, send, take, alexAgent, samAgent, notices } = await desk();
+    const sam = await person(t, "sam"), cards = async () => (await sam.read("approval.list")).approvals;
+    const id = await send("Rename the export label to Save a copy", { to: "@all" });
+    // Asked while nobody had it: a real choice, until someone else has it.
+    const early = await samAgent.act("ask.clear", { ask: id });
+    expect(await cards()).toHaveLength(1);
+    expect((await take("mac-1", id)).id).toBe(id);
+    expect(await cards()).toEqual([]);
+    expect(await sam.act("approval.decide", { approval: early.asked, answer: "agree" })).toMatchObject({ ok: false, error: "not_found" });
+    const two = await send(PLAIN, { to: "@all" }), got = await take("mac-2", two);
+    await alexAgent.act("ask.handoff", { ask: two, runner: "mac-2", version: got.version, why: "unclear", text: "Only alex should read this" });
+    const before = (await notices("sam", "approval")).length;
+    expect(await samAgent.act("ask.clear", { ask: two })).toMatchObject({ ok: false, status: 404 });
+    expect(await cards()).toEqual([]); expect(await notices("sam", "approval")).toHaveLength(before);
+  });
+
+  it("keeps the same words about two assignments as two questions", async () => {
+    const { add, send } = await desk();
+    const one = await add("Margins"), two = await add("Shelf");
+    const a = await send("Is this ready to try out?", { item: one }), b = await send("Is this ready to try out?", { item: two });
+    expect(b).not.toBe(a); expect(await send("Is this ready to try out?", { item: two })).toBe(b);
+    expect(await send("Is this ready to try out?")).not.toBe(a);
+  });
+});
+
 describe("nobody is there", () => {
   it("says so to both sides when no agent started, and an agent can still take it", async () => {
     const { send, sweep, queue, notices, take } = await desk();

@@ -2,7 +2,7 @@
 // nobody announced.
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
-import { begin, bodyOf, refuseAnswer, settled } from "../asks";
+import { begin, bodyOf, handlingOf, isTheirs, refuseAnswer, settled } from "../asks";
 import { exceptionsFor, sightOf, type Sight } from "./guards";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { DAY_MS, MAX_ASK_LENGTH } from "../constants";
@@ -37,8 +37,12 @@ const LEVEL_WORD: Record<string, string> = { observe: "Start counting", advise: 
 /** What a request says, and whether this person may even know about it. */
 export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">, sight: Sight) {
   const args = JSON.parse(a.argsJson) as Record<string, any>;
-  // Whether an agent may carry out a question is decided by the person it was sent to, while it is open.
-  if (a.op === "ask.clear" && (a.byLogin !== c.login || (a.state === "open" && (await findAsk(ctx, c, args.ask))?.state !== "open"))) return null;
+  // Whether an agent may carry out a question is decided by the person it was sent to, while it is open and nobody else has it.
+  if (a.op === "ask.clear") {
+    if (a.byLogin !== c.login) return null;
+    const ask = a.state === "open" ? await findAsk(ctx, c, args.ask) : null;
+    if (a.state === "open" && (ask?.state !== "open" || !isTheirs(handlingOf(ask), c.login))) return null;
+  }
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
   return { id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : "Agree") };
@@ -137,7 +141,7 @@ export const PEOPLE: Op[] = [
       const item = a.item ? await findItem(ctx, c, a.item) : null;
       if (item && "ok" in item) return item;
       const text = sanitizeOneLine(a.text, MAX_ASK_LENGTH);
-      const same = (await ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "open")).collect()).find((x) => x.to === to && x.text === text);
+      const same = (await ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "open")).collect()).find((x) => x.to === to && x.text === text && x.ref === item?.itemId);
       if (same) return { ok: true, id: same.askId, say: "Already asked. No answer yet." };
       await ensurePersonAndActor(ctx, { ...c });
       const askId = await allocateAskId(ctx);

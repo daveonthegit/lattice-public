@@ -1,6 +1,6 @@
 // Dealing with questions: the list a watcher reads, taking one, reporting on it
 // and giving it to a person. See lib/asks.ts for the rules.
-import { ASK_LEASE_MS, askCoverage, asksOf, asRequest, clearanceText, eventOf, handlingOf, held, lapse, LIMITS, MAX_LAPSES, packAsk, TELLING_MS, toldOf, toPerson, type Ask, type Handling } from "../asks";
+import { ASK_LEASE_MS, askCoverage, asksOf, asRequest, clearanceText, eventOf, handlingOf, held, isTheirs, lapse, LIMITS, MAX_LAPSES, packAsk, TELLING_MS, toldOf, toPerson, type Ask, type Handling } from "../asks";
 import { automationOn, record } from "../coord";
 import { DAY_MS } from "../constants";
 import { EVIDENCE_ABOUT, some, withEvidence } from "../coverage";
@@ -112,14 +112,14 @@ export const HANDLE: Op[] = [
     name: "ask.clear", title: "Let an agent carry out a question", person: true, typed: ["ask"], args: { ask: ASK, note: opt(str("What it may and may not do", 280)) },
     ask: async (ctx, c, a) => {
       const ask = await findAsk(ctx, c, a.ask as string);
-      return ask && askCan(ask, c.login) === "answer" ? clearanceText(ask, handlingOf(ask).why ?? [], handlingOf(ask).note) : null;
+      return ask && askCan(ask, c.login) === "answer" && isTheirs(handlingOf(ask), c.login) ? clearanceText(ask, handlingOf(ask).why ?? [], handlingOf(ask).note) : null;
     },
     run: async (ctx, c, a) => {
       const ask = await findAsk(ctx, c, a.ask);
       if (!ask || askCan(ask, c.login) !== "answer") return fail(404, "not_found", `There is no open question ${a.ask} for you.`);
       const h = handlingOf(ask);
       if (h.state !== "person") return { ok: true, id: ask.askId, say: "Agents can already take it." };
-      if (h.login && h.login !== c.login) return fail(403, "not_yours", `${h.login} decides about this one.`);
+      if (!isTheirs(h, c.login)) return fail(403, "not_yours", `${h.login} decides about this one.`);
       await ctx.db.patch(ask._id, { handling: { ...h, state: "free", login: c.login, why: undefined, cleared: { by: c.login, at: c.now, note: a.note }, lapses: 0, nudges: 0, version: h.version + 1 }, dueAt: c.now + ASK_LEASE_MS });
       await record(ctx, c, "ask.clear", { askId: ask.askId });
       return { ok: true, id: ask.askId, say: "Your next free agent takes it. It still may not merge, deploy or delete for it." };

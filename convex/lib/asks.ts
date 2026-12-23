@@ -112,10 +112,13 @@ const blank = (ask: Ask, login?: string): Handling => ({ state: "free", login, v
 /** What is stored, or what would be for a question that nobody has looked at. Reads only. */
 export function handlingOf(ask: Ask): Handling {
   if (ask.state === "counter") return ask.handling?.why?.includes("counter") ? ask.handling : { ...blank(ask, ask.fromLogin), state: "person", why: ["counter"] };
-  if (ask.handling && !ask.handling.over) return ask.handling;
+  // Open again after another suggestion: it is no longer with whoever asked.
+  if (ask.handling && !ask.handling.over && !ask.handling.why?.includes("counter")) return ask.handling;
   const why = personReasons(ask);
   return { ...blank(ask, ask.to === "@all" ? undefined : ask.to), ...(why.length ? { state: "person" as const, why } : {}) };
 }
+/** Whether this person's side may decide about it: nobody else's has it. */
+export const isTheirs = (h: Handling, login: string) => !h.login || h.login === login;
 /** Someone is on it now. A lease that ran out counts as nobody. */
 export const held = (h: Handling, now: number) => h.state === "taken" && (h.until ?? 0) > now;
 /** Changes whenever there is something new to say, so each message is shown once. */
@@ -215,7 +218,7 @@ export async function packAsk(ctx: Db, c: Ident, ask: Ask, on = true) {
   const h = handlingOf(ask), { closed, ...near } = await aboutAsk(ctx, c, ask);
   const approval = h.approvalId ? await ctx.db.query("approvals").withIndex("by_approvalId", (q) => q.eq("tenant", c.tenant).eq("approvalId", h.approvalId!)).first() : null;
   const { parts, unresolved } = askCoverage(ask);
-  const mineToSay = !h.login || h.login === c.login;
+  const mineToSay = isTheirs(h, c.login);
   const why = [...(h.state === "person" ? h.why ?? [] : []), ...(closed ? ["closed"] : []), ...(!on && ask.state === "open" ? ["off"] : [])];
   const taken = held(h, c.now), state = taken ? "taken" : h.state === "person" || why.length ? "person" : "free";
   const late = state === "free" && h.nudges > 0;

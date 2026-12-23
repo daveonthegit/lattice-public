@@ -1255,7 +1255,7 @@ export const createAsk = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     const text = sanitizeOneLine(args.text);
-    if (text.length > MAX_ASK_LENGTH) return fail("text_too_long");
+    if (args.text.length > MAX_ASK_LENGTH) return fail("text_too_long"); // as sent: its lines are kept too
     if (!text) return fail("text_required");
     const toRaw = sanitizeOneLine(args.to, 64);
     if (!toRaw) return fail("to_required");
