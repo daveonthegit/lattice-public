@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import type { ParticipationView } from "../../convex/projects";
 import { useApp } from "./ctx";
+import { useShown } from "./lists";
 import { agoLong, copyText } from "./format";
 import { Avatar, Icon } from "./ui";
 
@@ -20,6 +21,7 @@ export function ParticipationPanel({
 }) {
   const { viewer, toast } = useApp();
   const gaps = data.people.filter((p) => p.status !== "active_in_lattice").length;
+  const [repos, moreRepos] = useShown(data.repos, 12), [people, morePeople] = useShown(data.people, 10);
 
   return (
     <section className="card" aria-labelledby="h-participation">
@@ -35,7 +37,7 @@ export function ParticipationPanel({
 
       {!compact && data.repos.length > 0 && (
         <div className="repo-cov-grid" aria-label="Repository coverage">
-          {data.repos.map((r) => (
+          {repos.map((r) => (
             <Link key={r.repo} className="repo-cov-chip" to={`/repos/${r.repo}`}>
               <Icon name="folder-code" size="sm" />
               <span className="mono">{r.repo}</span>
@@ -48,6 +50,7 @@ export function ParticipationPanel({
               </span>
             </Link>
           ))}
+          {moreRepos}
         </div>
       )}
 
@@ -57,7 +60,7 @@ export function ParticipationPanel({
         </p>
       ) : (
         <div className="part-list">
-          {data.people.map((p) => {
+          {people.map((p) => {
             const pillClass =
               p.status === "unannounced_work"
                 ? "part-unannounced_work"
@@ -132,6 +135,7 @@ export function ParticipationPanel({
               </div>
             );
           })}
+          {morePeople}
         </div>
       )}
     </section>

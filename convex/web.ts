@@ -13,6 +13,7 @@ import {
 import { shutRepos } from "./lib/access";
 import { DAY_MS, MAX_ASK_LENGTH, UNANNOUNCED_GRACE_MS } from "./lib/constants";
 import { appendEvent } from "./lib/dbHelpers";
+import { knownRepos } from "./lib/ops/team";
 import { renderLookText } from "./lib/lookRenderer";
 import { getPageCore, listCore, searchCore, sourceUrl } from "./knowledge";
 import { buildLook } from "./look";
@@ -404,26 +405,13 @@ export const shell = query({
       s.login,
       membership.aliases,
     );
-    const landings = await ctx.db
-      .query("landings")
-      .withIndex("by_tenant_landedAt", (q) =>
-        q.eq("tenant", tenant).gte("landedAt", now - 7 * DAY_MS),
-      )
-      .collect();
-
     const liveByLogin = new Map<string, number>();
     for (const i of live) {
       liveByLogin.set(i.login, (liveByLogin.get(i.login) ?? 0) + 1);
     }
-    const repos = new Map<string, number>();
-    for (const i of live) repos.set(i.repo, (repos.get(i.repo) ?? 0) + 1);
-    for (const l of landings.filter(await openTo(ctx, tenant, s.login))) if (!repos.has(l.repo)) repos.set(l.repo, 0);
-    for (const i of intents) if (!repos.has(i.repo)) repos.set(i.repo, 0);
-
     const projectsData = await listProjectsCore(ctx, { tenant, viewerLogin: s.login });
-    for (const p of projectsData.projects) {
-      for (const r of p.repos) if (!repos.has(r)) repos.set(r, 0);
-    }
+    // The same list as `repo.list`, so the sidebar never counts other repositories than the page does.
+    const repos = await knownRepos(ctx, { tenant, login: s.login, actor: `${s.login}/web`, person: true, now });
     const activeProjects = projectsData.projects.filter(
       (p) => p.status === "active" || p.status === "paused",
     );
@@ -436,10 +424,11 @@ export const shell = query({
       asksForYou: forYou.length,
       unannounced: unannounced.length,
       projectCount: activeProjects.length,
-      projects: activeProjects.slice(0, 8).map((p) => ({
+      projects: activeProjects.map((p) => ({
         projectId: p.projectId,
         name: p.name,
         status: p.status,
+        repos: p.repos,
         open: p.counts.total - p.counts.done - p.counts.dropped,
         blocked: p.counts.blocked,
       })),
@@ -456,8 +445,8 @@ export const shell = query({
             b.live - a.live ||
             a.login.localeCompare(b.login),
         ),
-      repos: [...repos.entries()]
-        .map(([name, count]) => ({ name, live: count }))
+      repos: repos
+        .map((r) => ({ name: r.repo, live: r.live }))
         .sort((a, b) => b.live - a.live || a.name.localeCompare(b.name)),
     };
   },

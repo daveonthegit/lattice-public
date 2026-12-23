@@ -4,7 +4,10 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Agent, ago, count, Do, Empty, Face, file, Fold, Form, ItemLink, PageRow, Stage, Waiting, type Field, type ItemView, type PageRef } from "../bits";
 import { told, useApp, useNamed, useWho, useWhose } from "../ctx";
+import { MAX_ASK_LENGTH } from "../../../convex/lib/constants";
 import { copyText } from "../format";
+import { foldRuns, isOpen, toggled } from "../groups";
+import { More, useParts } from "../lists";
 import { inline } from "../Markdown";
 import { useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
@@ -13,12 +16,13 @@ import { NextLine } from "./Stack";
 import { ChangeCheck, type Change } from "./Changes";
 
 interface Shown {
-  at: number; item: ItemView; history: Array<{ at: number; by: string; text: string; said?: boolean }>;
+  at: number; item: ItemView; history: Told[]; historyNext?: string; listed: number;
   files: Array<{ path: string; state: "planned" | "holding" | "waiting"; waitsFor?: string; editedAt?: number; unplanned: boolean }>;
   requests: Array<{ id: string; kind: string; to: string; from: string; text: string; state: string; late: boolean; at: number; answer?: string; mine: boolean; itemId: string }>;
   prs: Array<{ ref: string; url: string; state: string }>; unresolved?: string[];
   reading: Array<PageRef & { because: string }>; readingMinutes: number; guards: Array<{ id: string; title: string; remedy: string; level: string }>;
 }
+type Told = { id: string; at: number; by: string; op: string; state?: string; text: string; said?: boolean };
 type Mode = "offer" | "give" | "release" | "takeover" | "join" | "edit" | "wait" | "split" | "merge" | "done" | "drop" | "ask" | "reopen" | null;
 
 /** On a narrow window the assignment replaces the list, so its title names the page. */
@@ -28,7 +32,7 @@ export function useAlone() {
   return alone;
 }
 
-export function Assignment({ id, onClose, total, items }: { id: string; onClose: () => void; total: number; items: ItemView[] }) {
+export function Assignment({ id, onClose }: { id: string; onClose: () => void }) {
   const data = useSteady(useRead<Shown>("item.show", { id })), head = useRef<HTMLHeadingElement>(null);
   const { toast, from } = useApp(), Title = useAlone() ? "h1" : "h2";
   useTitle(data?.ok ? data.item.title : "Assignment");
@@ -41,20 +45,20 @@ export function Assignment({ id, onClose, total, items }: { id: string; onClose:
     <article className="detail">
       <header className="dtop">
         {from ? <button className="btn ghost backto" aria-label={`Back to ${from.name}`} onClick={onClose}><Icon name="arrow-left" size="sm" /><span>{from.name}</span></button> : <button className="btn ghost icon backbtn" aria-label="Back to the list" onClick={onClose}><Icon name="arrow-left" /></button>}
-        <span>{i.n ? <><b>#{i.n}</b> of {total || i.n}{from?.to === `/projects/${i.projectId}` ? null : " · "}</> : null}{from?.to === `/projects/${i.projectId}` ? null : <Link className="lnk0" to={`/projects/${i.projectId}`}>{i.project}</Link>}</span>
+        <span>{i.n ? <><b>#{i.n}</b> of {data.listed || i.n}{from?.to === `/projects/${i.projectId}` ? null : " · "}</> : null}{from?.to === `/projects/${i.projectId}` ? null : <Link className="lnk0" to={`/projects/${i.projectId}`}>{i.project}</Link>}</span>
         <button className="idbtn mono" aria-label={`Copy the id ${i.id}`} title="Copy the id" onClick={() => void copyText(i.id).then((ok) => toast(ok ? `Copied ${i.id}` : "Could not copy it"))}>{i.id}<Icon name="copy" size="sm" /></button>
         <button className="btn ghost icon closebtn" aria-label="Close" onClick={onClose}><Icon name="close" /></button>
       </header>
       <Title ref={head} className="dtitle" tabIndex={-1}>{i.title}</Title>
       {i.brief ? <div className="brief">{i.brief.split(/\n{2,}/).map((p, n) => <p key={n}>{inline(p, "")}</p>)}</div> : null}
-      <Body d={data} items={items} />
+      <Body d={data} />
     </article>
   );
 }
 
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{name}</dt><dd>{children}</dd></div>;
 
-function Body({ d, items }: { d: Shown; items: ItemView[] }) {
+function Body({ d }: { d: Shown }) {
   const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, inbox = useRead<Inbox>("inbox.list");
   const [mode, setMode] = useState<Mode>(null);
   const closed = i.state === "done" || i.state === "dropped";
@@ -75,7 +79,7 @@ function Body({ d, items }: { d: Shown; items: ItemView[] }) {
       )}
       {inbox?.ok ? <div className="cards here">{inbox.asks.filter((a) => a.about?.id === i.id).map((a) => <Ask key={a.id} a={a} now={inbox.at} here />)}</div> : null}
       <Callouts d={d} setMode={setMode} />
-      {mode ? <ModeForm mode={mode} d={d} items={items} done={() => {
+      {mode ? <ModeForm mode={mode} d={d} done={() => {
         // Whoever just got the work reads on from its top: what exists, and what to do next.
         if (mode === "takeover") requestAnimationFrame(() => {
           const side = document.querySelector<HTMLElement>(".panelside");
@@ -89,10 +93,18 @@ function Body({ d, items }: { d: Shown; items: ItemView[] }) {
       <Checks d={d} />
       <section className="dsec folds">
         {d.files.length ? <Fold title="Files" side={d.files.length}>{<ul className="flist">{d.files.map((f) => <li key={f.path}><span className="mono">{f.path}</span><span className="quiet">{f.state === "holding" ? (f.editedAt ? "changing" : "reserved") : f.state === "waiting" ? "waits" : "planned"}{f.unplanned ? ", not planned" : ""}</span></li>)}</ul>}</Fold> : null}
-        <Fold title="History" side={d.history.length}><ol className="hist">{d.history.map((h, n) => <li key={n}><b>{h.by.startsWith("lattice/") ? "Lattice" : who(h.by)}{h.by.split("/")[1] && !/^(web|auto)$/.test(h.by.split("/")[1]!) ? ` · ${h.by.split("/")[1]}` : ""}</b>{named(told(h))}<time>{ago(h.at, now)}</time></li>)}</ol></Fold>
+        <Fold title="History" side={`${d.history.length}${d.historyNext ? "+" : ""}`}><History d={d} /></Fold>
       </section>
     </>
   );
+}
+
+/** Newest first and back to the beginning. The same line many times in a row is one, and opens to each. */
+function History({ d }: { d: Shown }) {
+  const who = useWho(), named = useNamed(), [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const p = useParts<Told>("item.history", { id: d.item.id }, (r) => r.history as Told[], { first: { ok: true, history: d.history, next: d.historyNext } });
+  const line = (h: Told, extra?: ReactNode) => <li key={h.id}><b>{h.by.startsWith("lattice/") ? "Lattice" : who(h.by)}{h.by.split("/")[1] && !/^(web|auto)$/.test(h.by.split("/")[1]!) ? ` · ${h.by.split("/")[1]}` : ""}</b>{named(told(h))}{extra}<time>{ago(h.at, d.at)}</time></li>;
+  return <><ol className="hist">{foldRuns(p.rows).flatMap((run) => { const on = isOpen(open, run); return [line(run[0]!, run.length > 1 ? <> <button className="more inline" aria-expanded={on} onClick={() => setOpen((o) => toggled(o, run))}>{on ? "Show less" : `${run.length} times`}</button></> : null), ...(on ? run.slice(1).map((h) => line(h)) : [])]; })}</ol><More p={p} one="entry" many="entries" older="Load older" /></>;
 }
 
 function Closed({ i, now, onReopen }: { i: ItemView; now: number; onReopen: () => void }) {
@@ -201,10 +213,10 @@ function Actions({ i, setMode, closed }: { i: ItemView; setMode: (m: Mode) => vo
   );
 }
 
-function ModeForm({ mode, d, items, done }: { mode: Exclude<Mode, null>; d: Shown; items: ItemView[]; done: () => void }) {
+function ModeForm({ mode, d, done }: { mode: Exclude<Mode, null>; d: Shown; done: () => void }) {
   const { viewer, names = {} } = useApp(), who = useWho(), i = d.item, people = useRead<{ people: Array<{ login: string }> }>("people.list");
   const everyone = people?.ok ? people.people.map((p) => p.login) : Object.keys(names), others = everyone.filter((p) => p !== viewer && p !== i.owner);
-  const rest = items.filter((x) => x.id !== i.id), box = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => { box.current?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }, [mode]);
   const note: Field = { name: "note", label: "What is done, and what is left", kind: "text", optional: true, max: 400 };
   const F: Record<Exclude<Mode, null>, { title: string; says?: string; op: string; args?: Record<string, unknown>; fields: Field[]; submit: string; danger?: boolean }> = {
@@ -220,10 +232,10 @@ function ModeForm({ mode, d, items, done }: { mode: Exclude<Mode, null>; d: Show
     done: { title: "Mark it done", says: d.prs.some((p) => p.state === "open") ? `Its pull request is still open. When it merges, ${d.unresolved ? "this stays open until every part has evidence" : "this is done by itself"}.` : "Without a merged pull request, it is shown as done with no proof.", op: "item.done", fields: [{ name: "summary", label: "What now exists", max: 280 }], submit: "Mark it done" },
     drop: { title: "Drop it", says: i.holdingUp.length ? `${count(i.holdingUp.length, "assignment waits", "assignments wait")} for this and will be able to start.` : "It leaves the list. You can open it again.", op: "item.drop", fields: [{ name: "why", label: "Reason", max: 200 }], submit: "Drop it", danger: true },
     reopen: { title: "Open it again", op: "item.reopen", fields: [{ name: "why", label: "Reason", max: 200 }], submit: "Open it again" },
-    ask: { title: "Ask about it", says: "The answer stays with this assignment.", op: "ask.send", args: { item: i.id }, fields: [{ name: "to", label: "Who", kind: "person", value: i.owner && i.owner !== viewer ? i.owner : "" }, { name: "text", label: "Question", kind: "text", max: 280 }], submit: "Ask" },
+    ask: { title: "Ask about it", says: "The answer stays with this assignment.", op: "ask.send", args: { item: i.id }, fields: [{ name: "to", label: "Who", kind: "person", value: i.owner && i.owner !== viewer ? i.owner : "" }, { name: "text", label: "Question", kind: "text", max: MAX_ASK_LENGTH }], submit: "Ask" },
   };
   const f = F[mode], args = { ...(mode === "ask" ? {} : { id: i.id }), ...f.args };
-  return <div className="modeform" ref={box}><h3>{f.title}</h3>{f.says ? <p className="hint">{f.says}</p> : null}<Form key={mode} op={f.op} args={args} fields={f.fields} submit={f.submit} danger={f.danger} people={mode === "ask" ? everyone.filter((p) => p !== viewer) : mode === "give" ? everyone.filter((p) => p !== i.owner) : others} items={rest} onDone={done} onCancel={done} /></div>;
+  return <div className="modeform" ref={box}><h3>{f.title}</h3>{f.says ? <p className="hint">{f.says}</p> : null}<Form key={mode} op={f.op} args={args} fields={f.fields} submit={f.submit} danger={f.danger} people={mode === "ask" ? everyone.filter((p) => p !== viewer) : mode === "give" ? everyone.filter((p) => p !== i.owner) : others} not={i.id} onDone={done} onCancel={done} /></div>;
 }
 
 function Checks({ d }: { d: Shown }) {

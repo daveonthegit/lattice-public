@@ -16,15 +16,55 @@ import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
 import { fail, ID, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
-import { loadWorld, toView, type World, problemsOf, startFrom, PR_LINK } from "./views";
+import { closeness, CLOSE, fit } from "../similar";
+import { cursorOf, badCursor, factsOf, isFailure, LOOK, matcher, paging, partOf, readCursor, sizeOf, type Order } from "./page";
+import { loadWorld, needsLook, toView, wordsIn, type World, problemsOf, refTo, startFrom, PR_LINK } from "./views";
 
 type Item = Doc<"work_items">;
+
+/** The order of the list, as something a reader can carry on from. */
+export const inStack = (i: Item): Order => (i.stackRank !== undefined ? [0, i.stackRank, i.priority, i.rank, i.createdAt, i.itemId] : [1, i.priority, i.rank, i.createdAt, i.itemId]);
+/** Newest first. Work often finishes in the same minute, so the id decides between equals. */
+export const byFinish = (i: Item): Order => [-(i.completedAt ?? i.updatedAt), i.itemId];
+export const didIt = (i: Item) => (i.completedBy ? i.completedBy.split("/")[0]! : i.ownerLogin);
+export const helps = (i: Item, login: string) => i.ownerLogin !== login && !!i.helpers?.some((h) => h.actor.split("/")[0] === login);
+/** Finished by this person, or finished while it was theirs. */
+export const finishedBy = (i: Item, login: string) => didIt(i) === login || i.ownerLogin === login;
+
+/** The record, newest first, read on until enough of it fits. `next` is there as long as anything older is. */
+export async function readLog<T>(ctx: QueryCtx, c: Caller, a: { since?: number; after?: string; limit: number }, keep: (e: Doc<"events">) => T | null): Promise<{ rows: T[]; next?: string; /** How far back this part looked. */ readTo?: number } | null> {
+  const from = a.after ? readCursor(a.after) : undefined;
+  if (from === null || (from && (typeof from[0] !== "number" || typeof from[1] !== "number"))) return null;
+  const [at, made] = (from ?? []) as number[], rows: T[] = [];
+  let last: Doc<"events"> | undefined, looked = 0;
+  const some = ctx.db.query("events").withIndex("by_tenant_at", (q) => { const t = q.eq("tenant", c.tenant), lower = t.gt("at", a.since ?? 0); return at === undefined ? lower : lower.lte("at", at); }).order("desc");
+  for await (const e of some) {
+    if (at !== undefined && e.at === at && e._creationTime >= made!) continue;
+    // Something older is left: say where, also when nothing in this stretch fits.
+    if (rows.length >= a.limit || looked >= 4000) return { rows, next: cursorOf([last!.at, last!._creationTime]), readTo: last!.at };
+    looked++; last = e;
+    const row = keep(e);
+    if (row) rows.push(row);
+  }
+  return { rows };
+}
+/** One line of the record. `op` and `state` say what it was, so nobody has to read it out of the words. */
+export interface LogRow { id: string; at: number; by: string; op: string; state?: string; text: string; said?: true }
+export function logRow(e: Doc<"events">, item?: Pick<Item, "completedAt">): LogRow | null {
+  const p = JSON.parse(e.payloadJson) as Record<string, any>;
+  // A later edit of finished work says "done" as well. Only the one that finished it carries that very time.
+  const finished = e.type === "project.item.updated" && p.state === "done" && item?.completedAt === e.at;
+  const text = finished ? "Marked done" : storyOf(e.type, p);
+  return text ? { id: e._id, at: e.at, by: e.actor, op: finished ? "item.finished" : p.op ?? e.type, ...(typeof p.state === "string" ? { state: p.state } : {}), text, ...(p.op === "item.report" ? { said: true as const } : {}) } : null;
+}
+const historyOf = (ctx: QueryCtx, c: Caller, item: Item, a: { after?: string; limit?: number }) =>
+  readLog(ctx, c, { after: a.after, limit: sizeOf(a.limit, 40) }, (e) => (e.payloadJson.includes(`"${item.itemId}"`) ? logRow(e, item) : null));
 
 const PATHS = list("Files or folders in the repository, such as src/reader/ReaderScreen.tsx or src/reader/");
 
 export async function findItem(ctx: QueryCtx, c: Caller, id: string, look = false): Promise<Item | Failure> {
   // A place in the list is enough to look at an assignment. To change one it is not: the order may have moved meanwhile.
-  const place = /^#?(\d{1,4})$/.exec(id.trim())?.[1];
+  const place = /^#?(\d{1,6})$/.exec(id.trim())?.[1];
   const item = place ? (await loadWorld(ctx, c)).stack[Number(place) - 1] ?? null : await getItem(ctx, c.tenant, id.replace(/^#/, ""));
   if (!item || (item.repo && (await shutRepos(ctx, c)).has(item.repo))) return fail(404, "not_found", `There is no assignment ${id}.`);
   if (place && !look) return fail(409, "place_not_id", `#${place} is a place, and places move. It is “${item.title}” now; use its id, ${item.itemId}.`, { id: item.itemId });
@@ -222,16 +262,62 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
 export const WORK: Op[] = [
   read({
     name: "stack.list", title: "See the team’s list", core: true, typed: ["filter"],
-    args: { filter: opt(pick("Which part of the list", ["all", "mine", "person", "free"])), project: opt(str("Only this project")), repo: opt(str("Only this repository")) },
+    args: { filter: opt(pick("Which part of the list", ["all", "mine", "person", "free"])), project: opt(str("Only this project")), repo: opt(str("Only this repository")), login: opt(str("Only what this person is responsible for", 80)), helper: opt(str("Only what this person helps with", 80)), q: LOOK, ...paging() },
     run: async (ctx, c, a) => {
-      const w = await loadWorld(ctx, c);
-      const all = w.stack.map((i) => toView(w, i, c.now)).filter((v) => (!a.project || v.projectId === a.project) && (!a.repo || v.repo === a.repo));
-      const needs = (v: (typeof all)[number]) => v.presence === "silent" || ["settle", "ask", "review", "connect"].includes(v.next.kind) || !!v.offer;
-      const show = { all: () => true, mine: (v: any) => v.owner === c.login, person: needs, free: (v: any) => !v.owner }[(a.filter ?? "all") as "all"];
-      const done = w.items.filter((i) => i.state === "done" && (i.completedAt ?? 0) > c.now - DAY_MS && (!a.project || i.projectId === a.project))
-        .sort((x, y) => (y.completedAt ?? 0) - (x.completedAt ?? 0)).map((i) => toView(w, i, c.now));
+      const w = await loadWorld(ctx, c), fits = matcher(a.q), login = a.login && normalizeLogin(a.login);
+      const here = (i: Item) => (!a.project || i.projectId === a.project) && (!a.repo || i.repo === a.repo);
+      // The counts and the search go through the whole list; only the rows come in parts.
+      const all = w.stack.filter((i) => here(i) && (!login || i.ownerLogin === login) && (!a.helper || helps(i, normalizeLogin(a.helper))) && fits(...wordsIn(w, i)));
+      const show = { all: () => true, mine: (i: Item) => i.ownerLogin === c.login, person: (i: Item) => needsLook(w, i, c.now), free: (i: Item) => !i.ownerLogin };
+      const part = partOf(all.filter(show[(a.filter ?? "all") as "all"]), inStack, a);
+      if (isFailure(part)) return part;
+      const done = w.items.filter((i) => i.state === "done" && (i.completedAt ?? 0) > c.now - DAY_MS && here(i) && (!login || finishedBy(i, login)) && fits(...wordsIn(w, i))).sort((x, y) => (y.completedAt ?? 0) - (x.completedAt ?? 0) || (x.itemId < y.itemId ? -1 : 1));
       const latest = await ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant)).order("desc").first();
-      return { ok: true, at: c.now, items: all.filter(show), counts: { all: all.length, mine: all.filter((v) => v.owner === c.login).length, person: all.filter(needs).length, free: all.filter((v) => !v.owner).length }, done, lastHeardAt: latest?.at ?? null };
+      return {
+        ok: true, at: c.now, items: part.rows.map((i) => toView(w, i, c.now)), ...factsOf(part), stack: w.stack.length,
+        counts: { all: all.length, mine: all.filter(show.mine).length, person: all.filter(show.person).length, free: all.filter(show.free).length },
+        done: done.slice(0, 5).map((i) => toView(w, i, c.now)), doneTotal: done.length, everDone: w.items.filter((i) => i.state === "done").length, lastHeardAt: latest?.at ?? null,
+      };
+    },
+  }),
+  read({
+    name: "done.list", title: "See finished work", core: true, typed: ["q"],
+    args: { q: LOOK, login: opt(str("Only what this person finished", 80)), project: opt(str("Only this project")), repo: opt(str("Only this repository")), days: opt(num("Only the last so many days; all of it if left out")), proof: opt(pick("Only with, or without, a merged pull request", ["merged", "said"])), dropped: opt(yes("What was dropped instead")), ...paging() },
+    run: async (ctx, c, a) => {
+      const w = await loadWorld(ctx, c), fits = matcher(a.q), login = a.login && normalizeLogin(a.login), since = a.days ? c.now - Math.max(0, a.days) * DAY_MS : 0;
+      const part = partOf(w.items.filter((i) => i.state === (a.dropped ? "dropped" : "done") && (i.completedAt ?? i.updatedAt) >= since && (!a.project || i.projectId === a.project) && (!a.repo || i.repo === a.repo) && (!login || finishedBy(i, login)) && (!a.proof || (i.proof?.kind ?? "said") === a.proof) && fits(...wordsIn(w, i), i.proof?.ref)), byFinish, a);
+      if (isFailure(part)) return part;
+      return { ok: true, at: c.now, items: part.rows.map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, by: didIt(i), byActor: i.completedBy, repo: i.repo, projectId: i.projectId, project: w.projects.get(i.projectId)?.name ?? i.projectId, at: i.completedAt ?? i.updatedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref })), ...factsOf(part) };
+    },
+  }),
+  read({
+    name: "item.find", title: "Find an assignment by its words", core: true, typed: ["q"],
+    args: { q: LOOK, state: opt(pick("Open work if left out", ["open", "closed", "any"])), repo: opt(str("Put this repository first")), not: opt(str("Leave this assignment out", 40)), ...paging(20) },
+    run: async (ctx, c, a) => {
+      const w = await loadWorld(ctx, c), fits = matcher(a.q), want = (a.q ?? "").trim(), state = a.state ?? "open";
+      const pool = state === "open" ? w.stack : w.items.filter((i) => state === "any" || isClosedState(i.state));
+      // The closest names first, then the order of the list, then what finished last. A slip of one letter still finds it.
+      const near = new Map(pool.map((i) => [i.itemId, !want || i.itemId === want.toLowerCase() || `#${w.place.get(i.itemId)}` === want ? 0 : Math.min(fit(i.title, want), fits(...wordsIn(w, i)) ? 8 : 9)]));
+      const part = partOf(pool.filter((i) => i.itemId !== a.not && near.get(i.itemId)! < 9), (i) => [a.repo && i.repo !== a.repo ? 1 : 0, near.get(i.itemId)!, ...(w.place.has(i.itemId) ? [0, ...inStack(i)] : [1, ...byFinish(i)])], a, 20);
+      if (isFailure(part)) return part;
+      return { ok: true, items: part.rows.map((i) => ({ ...refTo(w, i.itemId)!, state: i.state, repo: i.repo, projectId: i.projectId, near: near.get(i.itemId)! })), ...factsOf(part) };
+    },
+  }),
+  read({
+    name: "item.like", title: "See whether this work is already on the list", typed: ["title"], args: { title: str("What the new assignment would be called", 160), repo: opt(str("Its repository")) },
+    run: async (ctx, c, a) => {
+      const w = await loadWorld(ctx, c), mine = { title: a.title, repo: a.repo || undefined, labels: [] };
+      const near = w.stack.map((i) => ({ i, score: closeness(mine, i) })).filter((x) => x.score > 0).sort((x, y) => y.score - x.score).slice(0, 2);
+      return { ok: true, compared: w.stack.length, near: near.map(({ i, score }) => ({ ...toView(w, i, c.now), same: score >= CLOSE })) };
+    },
+  }),
+  read({
+    name: "item.history", title: "Read what happened to an assignment", typed: ["id"], args: { id: ID, ...paging(40) },
+    run: async (ctx, c, a) => {
+      const item = await findItem(ctx, c, a.id, true);
+      if (bad(item)) return item;
+      const log = await historyOf(ctx, c, item, a);
+      return log ? { ok: true, at: c.now, history: log.rows, ...(log.next ? { next: log.next } : {}) } : badCursor();
     },
   }),
   read({
@@ -240,17 +326,12 @@ export const WORK: Op[] = [
       const item = await findItem(ctx, c, a.id, true);
       if (bad(item)) return item;
       const w = await loadWorld(ctx, c);
-      const [files, requests, events] = await Promise.all([
-        filesOf(ctx, c.tenant, item.itemId), requestsOf(ctx, c.tenant, item.itemId),
-        ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(600),
+      const [files, requests, log] = await Promise.all([
+        filesOf(ctx, c.tenant, item.itemId), requestsOf(ctx, c.tenant, item.itemId), historyOf(ctx, c, item, {}),
       ]);
-      const history = events.filter((e) => e.payloadJson.includes(`"${item.itemId}"`)).slice(0, 40).map((e) => {
-        const p = JSON.parse(e.payloadJson) as Record<string, any>;
-        return { at: e.at, by: e.actor, text: storyOf(e.type, p), ...(p.op === "item.report" ? { said: true } : {}) };
-      }).filter((e) => e.text);
       const prs = [...w.prs.values()].filter((p) => p.itemId === item.itemId || item.linkedPrUrls.includes(p.url));
       return {
-        ok: true, at: c.now, item: toView(w, item, c.now), history,
+        ok: true, at: c.now, item: toView(w, item, c.now), history: log?.rows ?? [], ...(log?.next ? { historyNext: log.next } : {}), listed: w.stack.length,
         files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor, editedAt: f.editedAt, unplanned: f.unplanned ?? false })),
         requests: requests.sort((x, y) => y.createdAt - x.createdAt).map((r) => ({ ...reqView(r), mine: r.toLogin === c.login })),
         prs: prs.map((p) => ({ ref: `${p.repo}#${p.number}`, url: p.url, state: p.state, headSha: p.headSha, reviews: p.reviews, checks: p.checks.filter((k) => k.sha === p.headSha) })),
@@ -286,13 +367,13 @@ export const WORK: Op[] = [
       const mine = w.stack.find((i) => i.ownerActor === c.actor && i.state === "in_progress" && (!a.repo || i.repo === a.repo) && !unmetDeps(i, w.states).length);
       if (mine) return { ok: true, id: mine.itemId, again: true, say: `You are still on “${mine.title}”. Finish or release it first.`, ...(await packFor(ctx, c, mine)) };
       const { pick: next, resume, passed } = await chooseNext(ctx, c, w, a);
-      const over = passed.slice(0, 10).map((p) => ({ id: p.item.itemId, title: p.item.title, why: p.why }));
-      if (!next) return { ok: true, id: null, passed: over, say: over.length ? "Nothing can start right now. What is left is waiting for something." : "There is nothing left to take." };
+      const over = passed.slice(0, 10).map((p) => ({ id: p.item.itemId, title: p.item.title, why: p.why })), more = passed.length > over.length ? { passedTotal: passed.length } : {};
+      if (!next) return { ok: true, id: null, passed: over, ...more, say: over.length ? "Nothing can start right now. What is left is waiting for something." : "There is nothing left to take." };
       const got = resume ? await takeover(ctx, c, next, { why: "no report for a day", branch: a.branch }) : await begin(ctx, c, next, { branch: a.branch });
       if (!got.ok) return got;
       // Someone else's work is never taken without saying whose it was.
       const was = resume ? `${next.ownerLogin} had this, with no report for ${Math.round((c.now - lastHeard(next)) / 3_600_000)} hours. ` : "";
-      return { ...got, ...(was ? { say: was + got.say } : {}), passed: over, ...(await packFor(ctx, c, (await getItem(ctx, c.tenant, next.itemId))!)) };
+      return { ...got, ...(was ? { say: was + got.say } : {}), passed: over, ...more, ...(await packFor(ctx, c, (await getItem(ctx, c.tenant, next.itemId))!)) };
     },
   }),
   write({

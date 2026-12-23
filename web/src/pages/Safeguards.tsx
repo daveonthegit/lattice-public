@@ -1,9 +1,11 @@
 // Safeguards: what keeps being corrected, the rules made from it, and exactly
 // how much each rule is allowed to do.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation, useParams } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ago, count, day, Do, Empty, file, Fold, Form, Missing, PageRow, Waiting, type PageRef } from "../bits";
 import { useWho, useWhose } from "../ctx";
+import { fit } from "../../../convex/lib/similar";
+import { Look, More, NoMatch, Pick, Some, useLook, useParts, useShown } from "../lists";
 import { useAct, useBusy, useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
 import type { Change } from "./Changes";
@@ -46,26 +48,29 @@ function Corrected({ c }: { c: Correction }) {
 }
 
 export function SafeguardsPage() {
-  const r = useSteady(useRead<{ at: number; guards: Guard[]; patterns: Array<{ cause: string; times: number; said: string; repos: string[]; corrections: Correction[] }>; single: number; exceptions: Exception[] }>("guard.list"));
+  const r = useSteady(useRead<{ at: number; guards: Guard[]; patterns: Array<{ cause: string; times: number; said: string; repos: string[]; corrections: Correction[] }>; single: number; exceptions: Exception[] }>("guard.list")), look = useLook();
   useTitle("Safeguards");
   if (!r) return <main className="wide even"><GuardNav /><Waiting rows={6} label="Loading safeguards" /></main>;
   if (!r.ok) return <Missing r={r} what="page" />;
-  const waiting = r.guards.filter((g) => g.level === "proposed"), on = r.guards.filter((g) => !["proposed", "retired"].includes(g.level)), off = r.guards.filter((g) => g.level === "retired"), asked = r.exceptions.filter((e) => e.state === "asked");
+  const hit = (...x: string[]) => !look.q || x.some((t) => fit(t, look.q) < 9), guards = r.guards.filter((g) => hit(g.title, g.cause, g.rootCause, ...g.repos)), patterns = r.patterns.filter((p) => hit(named(p.cause), p.said, ...p.repos));
+  const waiting = guards.filter((g) => g.level === "proposed"), on = guards.filter((g) => !["proposed", "retired"].includes(g.level)), off = guards.filter((g) => g.level === "retired"), asked = r.exceptions.filter((e) => e.state === "asked"), ready = [...asked.map((e) => ({ id: e.id, e, g: undefined })), ...waiting.map((g) => ({ id: g.id, e: undefined, g }))];
   return (
     <main className="wide even guards"><GuardNav />
       <div className="phead"><h1>Mistakes that should not come back</h1><p>When the same thing is corrected on two separate changes, an agent finds the cause and proposes a rule. You decide what the rule may do.</p></div>
       {!r.guards.length && !r.patterns.length ? <Empty title="Nothing keeps being corrected"><p>{r.single ? `${count(r.single, "correction")} so far, none of them twice.` : "Agents record corrections from reviews. You will see them here when one repeats."}</p></Empty> : null}
-      {waiting.length || asked.length ? <section className="vsec"><h2>Ready to look at{" "}<span className="n">{waiting.length + asked.length}</span></h2><div className="cards">{asked.map((e) => <div key={e.id} className="ycard"><AskedException e={e} title={r.guards.find((g) => g.id === e.guard)?.title ?? "this rule"} /></div>)}{waiting.map((g) => <Link key={g.id} className="ycard link" to={`/safeguards/${g.id}`}><p className="ctext">{g.title}<Level g={g} /></p><p className="cwhy">{g.rootCause}</p><p className="quiet small">Corrected {g.corrections} times · {g.trial ? triedOn(g.trial).past.replace(/^./, (x) => x.toLowerCase()) : "not tried yet"} · {g.repos.join(", ")}</p><span className="golook">See the evidence and decide<Icon name="alt-arrow-right" size="sm" /></span></Link>)}</div></section> : null}
-      {r.patterns.length ? <section className="vsec"><h2>Corrected again and again</h2><p className="hint">No rule covers these yet. An agent proposes one when it next works here.</p>{r.patterns.map((p) => <Fold key={p.cause} title={<span className="cause"><b>{named(p.cause)}</b><span className="quiet small">Last time: {p.said}</span></span>} side={`${p.times} changes`}><ul className="corrs">{p.corrections.map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>)}</section> : null}
-      {on.length ? <section className="vsec"><h2>Watching now</h2><ul className="glist">{on.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b><span className="quiet"><span className="mono">{g.repos.join(", ")}</span> · found {count(g.caught, "problem")}{g.wrong ? ` · wrong ${g.wrong === 1 ? "once" : `${g.wrong} times`}` : ""}</span></Link><span className="gend"><Level g={g} /><Icon name="alt-arrow-right" size="sm" /></span></li>)}</ul></section> : null}
-      {off.length ? <Fold title="Switched off" side={off.length}><ul className="glist">{off.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b></Link></li>)}</ul></Fold> : null}
+      {r.guards.length + r.patterns.length > 10 || look.text ? <div className="tools"><Look look={look} label="Search safeguards" /></div> : null}
+      {look.q && !guards.length && !patterns.length ? <NoMatch q={look.q} onClear={() => look.set("")} /> : null}
+      {ready.length ? <section className="vsec"><h2>Ready to look at{" "}<span className="n">{ready.length}</span></h2><Some all={ready} n={5}>{(rows) => <div className="cards">{rows.map(({ e, g }) => e ? <div key={e.id} className="ycard"><AskedException e={e} title={r.guards.find((g) => g.id === e.guard)?.title ?? "this rule"} /></div> : <Link key={g.id} className="ycard link" to={`/safeguards/${g.id}`}><p className="ctext">{g.title}<Level g={g} /></p><p className="cwhy">{g.rootCause}</p><p className="quiet small">Corrected {g.corrections} times · {g.trial ? triedOn(g.trial).past.replace(/^./, (x) => x.toLowerCase()) : "not tried yet"} · {g.repos.join(", ")}</p><span className="golook">See the evidence and decide<Icon name="alt-arrow-right" size="sm" /></span></Link>)}</div>}</Some></section> : null}
+      {patterns.length ? <section className="vsec"><h2>Corrected again and again</h2><p className="hint">No rule covers these yet. An agent proposes one when it next works here.</p><Some all={patterns} n={10}>{(rows) => rows.map((p) => <Fold key={p.cause} title={<span className="cause"><b>{named(p.cause)}</b><span className="quiet small">Last time: {p.said}</span></span>} side={`${p.times} changes`}><ul className="corrs">{p.corrections.map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold>)}</Some></section> : null}
+      {on.length ? <section className="vsec"><h2>Watching now{on.length > 10 ? <>{" "}<span className="n">{on.length}</span></> : null}</h2><Some all={on} n={20}>{(rows) => <ul className="glist">{rows.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b><span className="quiet"><span className="mono">{g.repos.join(", ")}</span> · found {count(g.caught, "problem")}{g.wrong ? ` · wrong ${g.wrong === 1 ? "once" : `${g.wrong} times`}` : ""}</span></Link><span className="gend"><Level g={g} /><Icon name="alt-arrow-right" size="sm" /></span></li>)}</ul>}</Some></section> : null}
+      {off.length ? <Fold key={look.q} title="Switched off" side={off.length} open={!!look.q}><Some all={off} n={20}>{(rows) => <ul className="glist">{rows.map((g) => <li key={g.id}><Link to={`/safeguards/${g.id}`}><b>{g.title}</b></Link></li>)}</ul>}</Some></Fold> : null}
     </main>
   );
 }
 
 // ---- one safeguard ---------------------------------------------------------------------
 
-interface Shown { guard: Guard; corrections: Correction[]; since: number; hits: Array<{ id: string; repo: string; sha: string; path: string; line: number; outcome: string; wrong?: { by: string; why: string }; by: string; at: number }>; known: Array<{ repo: string; path: string }>; exceptions: Exception[]; page?: PageRef; mayDecide: boolean }
+interface Shown { guard: Guard; corrections: Correction[]; since: number; hits: Array<{ id: string; repo: string; sha: string; path: string; line: number; outcome: string; wrong?: { by: string; why: string }; by: string; at: number }>; known: Array<{ repo: string; path: string }>; exceptions: Exception[]; page?: PageRef; mayDecide: boolean; totals: { hits: number; moreHits: boolean; known: number } }
 const DOES: Record<string, string> = { observe: "Counts what it finds. Nobody is interrupted.", advise: "Tells the agent while it works. Nothing is stopped.", fix: "Changes the line itself, and says so.", block: "Fails the check on a new mistake." };
 const DO: Record<string, string> = { observe: "Start counting", advise: "Let it advise", fix: "Let it fix", block: "Let it block" };
 /** Less power than now is not a start. */
@@ -82,7 +87,7 @@ function Asked({ children }: { children: ReactNode }) {
 const OUTCOME: Record<string, string> = { counted: "counted", advised: "agent told", fixed: "fixed", blocked: "check failed", excepted: "exception" };
 
 export function SafeguardPage() {
-  const { id = "" } = useParams(), r = useSteady(useRead<Shown>("guard.show", { guard: id })), who = useWho(), whose = useWhose(), [mode, setMode] = useState<string | null>(null);
+  const { id = "" } = useParams(), [every, setEvery] = useState(false), r = useSteady(useRead<Shown>("guard.show", { guard: id, ...(every ? { all: true } : {}) })), who = useWho(), whose = useWhose(), [mode, setMode] = useState<string | null>(null);
   useTitle(r?.ok ? r.guard.title : "Safeguard");
   if (!r) return <main className="wide"><GuardNav /><Waiting rows={6} /></main>;
   if (!r.ok) return <Missing r={r} what="safeguard" back={["/safeguards", "Back to Safeguards"]} />;
@@ -119,7 +124,7 @@ export function SafeguardPage() {
 
       <section className="dsec"><h2>Why</h2><p className="lead">{g.rootCause}</p>
         {r.page ? <PageRow p={r.page} /> : null}
-        <div id="evidence" tabIndex={-1}><Fold title={`Corrected ${g.corrections} times before`} open={g.level === "proposed" || (!!g.startedAt && Date.now() - g.startedAt < 86_400_000)}><ul className="corrs">{r.corrections.filter((c) => !g.startedAt || c.at <= g.startedAt).map((c) => <Corrected key={c.id} c={c} />)}</ul></Fold></div>
+        <div id="evidence" tabIndex={-1}><Fold title={`Corrected ${g.corrections} times before`} open={g.level === "proposed" || (!!g.startedAt && Date.now() - g.startedAt < 86_400_000)}><Some all={r.corrections.filter((c) => !g.startedAt || c.at <= g.startedAt)}>{(rows) => <ul className="corrs">{rows.map((c) => <Corrected key={c.id} c={c} />)}</ul>}</Some></Fold></div>
         {g.startedAt ? <p className={`since ${r.since ? "warnish" : "quiet"}`}>{r.since ? `It still happened ${r.since === 1 ? "once" : `${r.since} times`} since it started. The rule needs another look.` : Date.now() - g.startedAt < 7 * 86_400_000 ? `Started ${day(g.startedAt)}. Too early to say whether it helps.` : `It has not come back since ${day(g.startedAt)}.`}</p> : null}
       </section>
 
@@ -143,13 +148,13 @@ export function SafeguardPage() {
           {n.level === "block" && mode === "block" && !here ? <Asked><h3>Let it block?</h3><div className="hint"><p>A new mistake in {g.repos.join(" or ")} fails the check until it is corrected or excepted.</p><p>{g.known ? `${count(g.known, "older place")} never ${g.known === 1 ? "counts" : "count"}.` : "No older place breaks it today."}</p><p>So far it found {count(g.caught, "problem")}{wrong ? ` and was wrong ${wrong === 1 ? "once" : `${wrong} times`}` : " and nobody said it was wrong"}.</p></div><div className="btnrow"><Do op="guard.level" args={{ guard: g.id, level: "block" }} kind="primary" onDone={() => setMode(null)}>{DO.block}</Do><button className="btn ghost" onClick={() => setMode(null)}>Cancel</button></div></Asked> : null}</li>; })}</ol>
       </section> : null}
 
-      {r.hits.length ? <section className="dsec"><h2>What it found</h2><ul className="hits">{r.hits.map((h) => <Hit key={h.id} h={h} />)}</ul></section> : null}
-      {g.level !== "proposed" || r.exceptions.length ? <section className="dsec"><h2>Exceptions</h2>{r.exceptions.length ? <ul className="excs">{r.exceptions.map((e) => <li key={e.id}><div><span className="mono">{e.path}</span><p>{e.why}</p><span className="quiet small">{who(e.by)} · {e.state === "asked" ? "not decided" : e.state === "refused" ? "refused" : e.until > Date.now() ? `until ${day(e.until)}` : "ended"}</span></div></li>)}</ul> : <p className="calm">None. An exception is for one file and ends by itself.</p>}
+      {r.hits.length ? <section className="dsec"><h2>What it found{" "}<span className="n">{r.totals.moreHits ? "300 or more" : r.totals.hits}</span></h2><ul className="hits">{r.hits.map((h) => <Hit key={h.id} h={h} />)}</ul>{r.totals.hits > r.hits.length ? <button className="more" onClick={() => setEvery(true)}>Show {r.totals.hits - r.hits.length} more</button> : null}{r.totals.moreHits && every ? <p className="hint">The newest 300 are shown.</p> : null}</section> : null}
+      {g.level !== "proposed" || r.exceptions.length ? <section className="dsec"><h2>Exceptions</h2>{r.exceptions.length ? <Some all={r.exceptions}>{(rows) => <ul className="excs">{rows.map((e) => <li key={e.id}><div><span className="mono">{e.path}</span><p>{e.why}</p><span className="quiet small">{who(e.by)} · {e.state === "asked" ? "not decided" : e.state === "refused" ? "refused" : e.until > Date.now() ? `until ${day(e.until)}` : "ended"}</span></div></li>)}</ul>}</Some> : <p className="calm">None. An exception is for one file and ends by itself.</p>}
         {mode === "except" ? <div className="modeform"><Form op="guard.except" args={{ guard: g.id }} fields={[...(g.repos.length > 1 ? [{ name: "repo", label: "Repository", kind: "pick" as const, value: g.repos[0], options: g.repos.map((x): [string, string] => [x, x]) }] : []), { name: "path", label: "File" }, { name: "why", label: "Why is this one different?", kind: "text", max: 280 }]} map={(v) => ({ repo: g.repos[0], ...v })} submit="Ask" onDone={() => setMode(null)} onCancel={() => setMode(null)} /></div> : <button className="btn ghost sm" onClick={() => setMode("except")}>Ask for one</button>}</section> : null}
       <div className="folds">
         <Fold title="Why this kind of rule" side={g.methodName}><p className="hint">Stronger ways come first, because nobody has to remember them.</p><ol className="tried">{g.ladder.map((l) => <li key={l.method} className={l.verdict === "chosen" ? "chosen" : ""}><b>{RULED[l.method] ?? l.method}</b>{l.verdict === "chosen" ? <span className="trust t-verified"><Icon name="check-circle" size="sm" />Chosen</span> : <p>{l.why}</p>}</li>)}</ol></Fold>
         <Fold title="The rule itself">{g.rule ? <dl className="kv"><dt>Finds</dt><dd><code>{g.rule.pattern}</code></dd><dt>In</dt><dd>{g.rule.paths.length ? g.rule.paths.map((p) => <code key={p}>{p}</code>) : "every file"}</dd>{g.rule.fix ? <><dt>Replaces with</dt><dd><code>{g.rule.fix}</code></dd></> : null}</dl> : null}{g.command ? <pre className="textview scroll" tabIndex={0}>{g.command}</pre> : null}</Fold>
-        <Fold title="History" side={g.history.length}><ul className="hist">{[...g.history].reverse().map((h, n) => <li key={n}><b>{who(h.by)}</b> {h.text}<time>{ago(h.at, Date.now())}</time></li>)}</ul></Fold>
+        <Fold title="History" side={g.history.length}><Some all={[...g.history].reverse()} n={20}>{(rows) => <ul className="hist">{rows.map((h, n) => <li key={n}><b>{who(h.by)}</b> {h.text}<time>{ago(h.at, Date.now())}</time></li>)}</ul>}</Some></Fold>
       </div>
       <p className="quiet small lfoot">Proposed by {whose(g.by, true)} {agent}, {day(g.at)}.</p>
       </div></div>
@@ -167,14 +172,14 @@ function Hit({ h }: { h: Shown["hits"][number] }) {
 
 interface Profile { repo: string; mayDecide: boolean; required?: boolean; requiredCheckedAt?: number; updatedBy?: string; revision: number; checks: Array<{ id: string; name: string; does: string; level: string; levelName: string; from: string; enforcement: { real: boolean; text: string } }>; commands: string[]; bounds: Array<{ from: string; never: string; why: string }>; risk: Array<{ path: string; why: string }>; debt: string[]; repos: string[] }
 export function ProfilePage() {
-  const { repo = "" } = useParams(), r = useSteady(useRead<Profile>("guard.profile", repo ? { repo } : {})), act = useAct(), [busy, run] = useBusy(), [edit, setEdit] = useState<string | null>(null);
+  const { repo = "" } = useParams(), nav = useNavigate(), r = useSteady(useRead<Profile>("guard.profile", repo ? { repo } : {})), act = useAct(), [busy, run] = useBusy(), [edit, setEdit] = useState<string | null>(null);
   useTitle(repo ? `${repo} safeguards` : "Default safeguards");
   if (!r) return <main className="wide even"><GuardNav /><Waiting /></main>;
   if (!r.ok) return <Missing r={r} what="repository" back={["/safeguards/repos", "Every repository"]} />;
   const pairs = (key: string, a: string, b: string) => (v: Record<string, unknown>) => ({ [key]: ((v[key] as string[]) ?? []).map((l) => { const [x, ...why] = l.split(" — "); const [f, n] = x!.split(" -> "); return b ? { [a]: f?.trim(), [b]: n?.trim() ?? "", why: why.join(" — ").trim() } : { [a]: x!.trim(), why: why.join(" — ").trim() }; }) });
   return (
     <main className="wide even guards"><GuardNav />
-      <div className="profcols"><nav className="repolist" aria-label="Repository"><NavLink to="/safeguards/repos" end>Every repository</NavLink>{r.repos.map((x) => <NavLink key={x} className="mono" to={`/safeguards/repos/${x}`}>{x}</NavLink>)}</nav>
+      <div className="profcols">{r.repos.length > 12 ? <div className="repolist"><Pick label="Repository" value={repo} options={[["", "Every repository"], ...r.repos.map((x): [string, string] => [x, x])]} onPick={(x) => nav(x ? `/safeguards/repos/${x}` : "/safeguards/repos")} /></div> : <nav className="repolist" aria-label="Repository"><NavLink to="/safeguards/repos" end>Every repository</NavLink>{r.repos.map((x) => <NavLink key={x} className="mono" to={`/safeguards/repos/${x}`}>{x}</NavLink>)}</nav>}
         <div>
           <div className="phead"><h1>{r.repo ? <span className="mono">{r.repo}</span> : "Every repository"}</h1><p>{r.repo ? (r.required === true ? "GitHub refuses to merge when a blocking check fails here." : r.required === false ? "GitHub would still merge when a blocking check fails: lattice-safeguards is not a required check here." : "Not known yet whether GitHub enforces the check here.") : "Used where a repository has not chosen for itself. A default can count or advise, never block."}</p></div>
           <ul className="profile">{r.checks.map((k) => <li key={k.id}><div><b>{k.name}</b><p>{k.does}</p>{k.level === "block" && !k.enforcement.real ? <p className="warnish small">{k.enforcement.text}</p> : null}</div>
@@ -196,9 +201,9 @@ function Part({ title, list, empty, open, may, onEdit, children }: { title: stri
 
 // ---- results and recent changes ----------------------------------------------------------------
 
-interface Metrics { days: number; effect: Array<{ id: string; title: string; before: number; after: number; perMonthBefore: number; perMonthAfter: number; days: number; caught: number; wrong: number; enough: boolean }>; numbers: { recurred: { n: number; of: number }; regressions: number; caught: number; wrong: number; exceptions: { open: number; asked: number }; rework: { n: number; of: number }; firstPass: { percent: number | null; n: number; of: number }; verified: { n: number; of: number } } }
+interface Metrics { days: number; countedFrom?: number; effect: Array<{ id: string; title: string; before: number; after: number; perMonthBefore: number; perMonthAfter: number; days: number; caught: number; wrong: number; enough: boolean }>; numbers: { recurred: { n: number; of: number }; regressions: number; caught: number; wrong: number; exceptions: { open: number; asked: number }; rework: { n: number; of: number }; firstPass: { percent: number | null; n: number; of: number }; verified: { n: number; of: number } } }
 export function ResultsPage() {
-  const [days, setDays] = useState(90), r = useSteady(useRead<Metrics>("guard.metrics", { days }));
+  const [days, setDays] = useState(90), r = useSteady(useRead<Metrics>("guard.metrics", { days })), [effects, rest] = useShown(r?.ok ? r.effect : [], 20);
   useTitle("Results");
   if (!r) return <main className="wide even"><GuardNav /><Waiting /></main>;
   if (!r.ok) return <Missing r={r} what="page" />;
@@ -219,20 +224,21 @@ export function ResultsPage() {
     <main className="wide even guards"><GuardNav />
       <div className="phead row-h"><div><h1>Is it helping?</h1><p>How often each mistake was corrected, before its rule and since.</p></div><div className="filters" role="group" aria-label="How far back">{[30, 90, 365].map((d) => <button key={d} aria-pressed={days === d} onClick={() => setDays(d)}>{d === 365 ? "A year" : `${d} days`}</button>)}</div></div>
       {r.effect.length ? <p className="verdictline">{told}</p> : null}
-      {r.effect.length ? <div className="tbl"><table className="effect"><thead><tr><th>Mistake</th><th>Corrections a month</th><th>Found</th></tr></thead><tbody>{r.effect.map((e) => <tr key={e.id}><td><Link className="lnk" to={`/safeguards/${e.id}`}>{e.title}</Link>{!e.enough ? <span className="quiet small">Only {count(e.days, "day")} so far. Too early to say.</span> : null}</td>
-        <td><span className="bars"><span><i className="was" style={{ width: `${(100 * e.perMonthBefore) / top}%` }} /><span>{e.perMonthBefore} before</span></span><span><i style={{ width: `${(100 * e.perMonthAfter) / top}%` }} /><span>{e.perMonthAfter} since</span></span></span></td><td>{e.caught}{e.wrong ? <span className="quiet"> · {e.wrong} wrong</span> : null}</td></tr>)}</tbody></table></div> : <Empty title="No rule has started yet"><p>Start one, and its effect shows here after a few weeks.</p></Empty>}
+      {r.effect.length ? <div className="tbl"><table className="effect"><thead><tr><th>Mistake</th><th>Corrections a month</th><th>Found</th></tr></thead><tbody>{effects.map((e) => <tr key={e.id}><td><Link className="lnk" to={`/safeguards/${e.id}`}>{e.title}</Link>{!e.enough ? <span className="quiet small">Only {count(e.days, "day")} so far. Too early to say.</span> : null}</td>
+        <td><span className="bars"><span><i className="was" style={{ width: `${(100 * e.perMonthBefore) / top}%` }} /><span>{e.perMonthBefore} before</span></span><span><i style={{ width: `${(100 * e.perMonthAfter) / top}%` }} /><span>{e.perMonthAfter} since</span></span></span></td><td>{e.caught}{e.wrong ? <span className="quiet"> · {e.wrong} wrong</span> : null}</td></tr>)}</tbody></table>{rest}</div> : <Empty title="No rule has started yet"><p>Start one, and its effect shows here after a few weeks.</p></Empty>}
       <dl className="numbers">{rows.map(([name, value, text]) => <div key={name}><dt>{name}</dt><dd><b>{value}</b><span>{text}</span></dd></div>)}</dl>
+      {r.countedFrom ? <p className="hint">So much happened that these numbers only count what is newer than {day(r.countedFrom)}.</p> : null}
     </main>
   );
 }
 
 export function ChangesPage() {
-  const r = useSteady(useRead<{ changes: Change[] }>("change.show")), who = useWho();
+  const p = useParts<Change & { id: string }>("change.show", {}, (x) => (x.changes as Change[]).map((c) => ({ ...c, id: `${c.repo} ${c.sha}` }))), r = p.first, rows = p.rows, who = useWho();
   useTitle("Changes");
-  const rows = r?.ok ? r.changes : [];
   return (
     <main className="wide even guards"><GuardNav /><div className="phead"><h1>Checked changes</h1><p>Each result belongs to one exact revision. New commits start again.</p></div>
-      {!r ? <Waiting /> : !rows.length ? <Empty title="Nothing was checked yet"><p>An agent runs <span className="mono">lattice-guard check</span> before it asks for a review.</p></Empty> : <ul className="glist">{rows.map((c) => { const bad = c.needs.filter((n) => n.state === "failed").length, ok = c.needs.filter((n) => n.state === "ok" || n.state === "note").length; return <li key={c.repo + c.sha}><Link to={`/changes/${c.repo}/${c.sha}`}><b>{c.title ?? (c.old ? "Earlier revision" : `Change in ${c.repo}`)}</b><span className="quiet"><span className="mono">{c.repo} {c.sha.slice(0, 7)}</span> · {who(c.by)} · <span className="nowrap">{ago(c.at, Date.now())}</span>{c.old ? " · newer commits exist" : ""}</span></Link><span className={bad ? "wrongish" : "quiet"}>{bad ? count(bad, "problem") : ok === c.needs.length ? "All checks passed" : `${ok} of ${c.needs.length} checks reported`}</span></li>; })}</ul>}
+      {!r ? <Waiting /> : !r.ok ? <Empty title="The changes could not be shown"><p>{r.say}</p></Empty> : !rows.length ? <Empty title="Nothing was checked yet"><p>An agent runs <span className="mono">lattice-guard check</span> before it asks for a review.</p></Empty> : <ul className="glist">{rows.map((c) => { const bad = c.needs.filter((n) => n.state === "failed").length, ok = c.needs.filter((n) => n.state === "ok" || n.state === "note").length; return <li key={c.repo + c.sha}><Link to={`/changes/${c.repo}/${c.sha}`}><b>{c.title ?? (c.old ? "Earlier revision" : `Change in ${c.repo}`)}</b><span className="quiet"><span className="mono">{c.repo} {c.sha.slice(0, 7)}</span> · {who(c.by)} · <span className="nowrap">{ago(c.at, Date.now())}</span>{c.old ? " · newer commits exist" : ""}</span></Link><span className={bad ? "wrongish" : "quiet"}>{bad ? count(bad, "problem") : ok === c.needs.length ? "All checks passed" : `${ok} of ${c.needs.length} checks reported`}</span></li>; })}</ul>}
+      <More p={p} one="change" />{!p.more && r?.ok && r.newestOnly ? <p className="hint">The newest {String(r.newestOnly)} checks are kept in this list. Older ones are with their assignments.</p> : null}
     </main>
   );
 }
@@ -247,7 +253,7 @@ export function AutomationsPage() {
   return (
     <main className="wide even"><div className="phead"><h1>What happens by itself</h1><p>Routine coordination nobody should have to do. A person can turn each one off.</p></div>
       <div className="roadcols"><ul className="autos">{r.automations.map((a) => <li key={a.key}><div><b id={`au-${a.key}`}>{a.name}</b><p>{a.on ? a.does : a.otherwise}</p>{a.by && a.at ? <span className="quiet small">{who(a.by)}, {day(a.at)}</span> : null}</div><button role="switch" aria-checked={a.on} aria-labelledby={`au-${a.key}`} className="switch" onClick={() => void act("auto.set", { key: a.key, on: !a.on }, { undo: { op: "auto.set", args: { key: a.key, on: a.on } } })}><i /></button></li>)}</ul>
-        <aside className="roadside"><section><h2>Done lately</h2>{r.recent.length ? <ul className="held">{r.recent.slice(0, 8).map((x, n) => <li key={n}><Link to={`/a/${x.item.id}`}><b>{x.item.title}</b><span>{x.text} · {ago(x.at, Date.now())}</span></Link></li>)}</ul> : <p className="calm">Nothing yet.</p>}</section>
+        <aside className="roadside"><section><h2>Done lately</h2>{r.recent.length ? <ul className="held">{r.recent.slice(0, 8).map((x, n) => <li key={n}><Link to={`/a/${x.item.id}`}><b>{x.item.title}</b><span>{x.text} · {ago(x.at, Date.now())}</span></Link></li>)}</ul> : <p className="calm">Nothing yet.</p>}<Link className="lnk small" to="/activity?by=lattice">Everything it did</Link></section>
           <section><h2>Kept for people</h2><p className="hint">Giving a safeguard more power, exceptions and these switches. An agent can only ask.</p><Link className="btn" to="/approvals">What agents asked for</Link></section></aside></div>
     </main>
   );

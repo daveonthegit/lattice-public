@@ -1,6 +1,7 @@
 import { useMutation } from "convex/react";
 import { useRef, useState } from "react";
 import { api } from "../../convex/_generated/api";
+import { MAX_ASK_LENGTH } from "../../convex/lib/constants";
 import { WordsAnswer, yesOrNo } from "./Answer";
 import { useApp } from "./ctx";
 import { ignoreShortcut } from "./keyboard";
@@ -63,12 +64,12 @@ export function AnswerBar({ a }: { a: AskV }) {
       {drafting ? (
         <div style={{ marginTop: 12 }}>
           <label className="label" htmlFor={`c-${a.askId}`}>Your counter</label>
-          <textarea id={`c-${a.askId}`} className="field" autoFocus maxLength={280} value={text} onChange={(e) => setText(e.target.value)}
+          <textarea id={`c-${a.askId}`} className="field" autoFocus maxLength={MAX_ASK_LENGTH} value={text} onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Escape") cancelCounter();
               if (!e.repeat && !e.nativeEvent.isComposing && text.trim() && e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send("counter", text);
             }} />
-          <div className="counter-n">{text.length} / 280</div>
+          <div className="counter-n">{text.length} / {MAX_ASK_LENGTH}</div>
           <div className="btnrow" style={{ marginTop: 8 }}>
             <button className="btn primary" disabled={busy || !text.trim()} onClick={() => void send("counter", text)}>
               <Icon name="plain" size="sm" />Send counter<Kbd k="⌘↵" />

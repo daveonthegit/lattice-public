@@ -20,7 +20,7 @@ function item(r: any): Short {
   const whole = `lattice item show ${v.id} --json`, full = (v.brief ?? "").replace(/\s+/g, " ").trim();
   put("done means", full.length > 380 ? `${full.slice(0, 280)}… [cut; read all of it first: ${whole}]` : full);
   for (const p of (r.parts ?? []) as Coverage["parts"]) lines.push(`part ${p.n}, ${STATE_OF_PART[p.state]}${p.where ? `, on ${cut(p.where)}` : ""}: ${p.text.length > 400 ? `${cut(p.text, 300)} [cut; read all of it first: ${whole}]` : cut(p.text, 400)}`);
-  for (const u of (r.followUps ?? []) as Array<{ id: string; from: string; state: string; text: string; reply?: string }>) put(`question ${u.id}`, `${u.from}: ${cut(u.text, 180)} [${u.reply ? cut(u.reply, 140) : u.state}]`);
+  for (const u of (r.followUps ?? []) as Array<{ id: string; from: string; state: string; text: string; reply?: string }>) put(`question ${u.id}`, `${u.from}: ${cut(u.text, 180)} [${u.reply ? cut(u.reply, 140) : u.state}]${u.text.length > 180 || (u.reply?.length ?? 0) > 140 ? ` [cut; all of it: lattice do ask.show ${u.id}]` : ""}`);
   put("last report", v.progress && `${v.progress.text} (${v.progress.by}, ${ago(v.progress.at, now)})`);
   put("next", v.next.text);
   put("branch", v.branch);
@@ -39,10 +39,21 @@ function item(r: any): Short {
   return { say: `${v.n ? `#${v.n} ` : ""}“${v.title}” is ${state(v.state)}, ${v.owner ? `with ${v.owner}${v.agent ? `/${v.agent}` : ""}` : "and free to take"}.`, lines };
 }
 
+/** Longer than anything that can be stored: only line breaks are taken out. */
+const MAX = 5000;
+/** The end of an old question was never saved. Whoever answers has to know that before, not after. */
+const lost = (a: any) => (a.cut ? ` [the end was not saved; ask ${a.from} for the rest before you answer]` : "");
+/** A question that waits for the reader is never shortened: nobody should answer half of one. */
+function question(a: any, now: number, whole = false) {
+  const full = whole || a.can === "answer" || a.can === "settle", max = full ? MAX : 240;
+  const short = !full && (a.text.length > max || (a.reply?.length ?? 0) > max);
+  return `${a.id} · ${a.from} to ${a.to === "@all" ? "everyone" : a.to} · ${cut(a.text, max)}${lost(a)}${a.reply ? ` · answer: ${cut(a.reply, max)}` : ""}${short ? ` [cut; all of it: lattice do ask.show ${a.id}]` : ""} · [${a.can === "answer" ? "waits for you" : a.can === "settle" ? "you decide" : a.state === "open" || a.state === "counter" ? "waits" : a.state}, ${ago(a.at, now)}]`;
+}
+
 export interface Short { say: string; lines: string[] }
 const SHORT: Record<string, (r: any) => Short> = {
   "stack.list": (r) => ({
-    say: r.items.length ? `${some(r.items.length, "assignment")}, most important first. ${r.counts.free} free, ${r.counts.person} ${r.counts.person === 1 ? "needs" : "need"} a person.` : "Nothing on this list.",
+    say: r.items.length ? `${some(r.total, "assignment")}, most important first. ${r.counts.free} free, ${r.counts.person} ${r.counts.person === 1 ? "needs" : "need"} a person.` : "Nothing on this list.",
     lines: r.items.map((v: ItemView) => row(v, r.at)),
   }),
   "item.show": item,
@@ -55,7 +66,7 @@ const SHORT: Record<string, (r: any) => Short> = {
     ],
   }),
   "project.list": (r) => ({
-    say: r.projects.length ? `${some(r.projects.length, "project")}.` : "No project yet.",
+    say: r.projects.length ? `${some(r.total, "project")}.` : "No project yet.",
     lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.progress.done} of ${p.progress.total} done${p.blockers ? `, ${p.blockers} held up` : ""}${p.silent ? `, ${p.silent} without a report` : ""}${p.milestone ? `, now: ${p.milestone.title}${p.milestone.pressing ? ` (${p.milestone.pressing})` : ""}` : ""}`, 260)),
   }),
   "project.roadmap": (r) => ({
@@ -68,8 +79,17 @@ const SHORT: Record<string, (r: any) => Short> = {
     ],
   }),
   "ask.list": (r) => ({
-    say: r.asks.length ? `${some(r.asks.length, "question")}.` : "No questions.",
-    lines: r.asks.map((a: any) => cut(`${a.id} · ${a.from} to ${a.to === "@all" ? "everyone" : a.to} · ${a.text}${a.reply ? ` · answer: ${a.reply}` : ""} · [${a.can === "answer" ? "waits for you" : a.can === "settle" ? "you decide" : a.state === "open" || a.state === "counter" ? "waits" : a.state}, ${ago(a.at, r.at)}]`, 320)),
+    say: r.asks.length ? `${some(r.total, "question")}.` : "No questions.",
+    lines: r.asks.map((a: any) => question(a, r.at)),
+  }),
+  "ask.show": (r) => ({ say: `${r.ask.from} asked ${r.ask.to === "@all" ? "everyone" : r.ask.to}.`, lines: [question(r.ask, r.at, true)] }),
+  "done.list": (r) => ({
+    say: r.items.length ? `${some(r.total, "assignment")} finished, newest first.` : "Nothing finished here.",
+    lines: r.items.map((i: any) => cut(`${i.id} · ${i.title} · ${i.by ?? "someone"}, ${ago(i.at, r.at)}${i.ref ? ` · ${i.ref}` : ""}${i.summary ? ` · ${i.summary}` : ""}`, 260)),
+  }),
+  "repo.list": (r) => ({
+    say: r.repos.length ? `${some(r.total, "repository", "repositories")}.` : "No repository.",
+    lines: r.repos.map((x: any) => `${x.repo} · ${x.open} open${x.working ? `, ${x.working} being worked on` : ""}${x.branches ? `, ${some(x.branches, "branch", "branches")} without an assignment` : ""}`),
   }),
   "ask.queue": (r) => ({
     say: r.total ? `${some(r.total, "question")} to deal with.${r.on ? "" : " Handling them automatically is switched off."}` : "No question waits.",
@@ -83,20 +103,27 @@ const SHORT: Record<string, (r: any) => Short> = {
     return {
       say: r.say ?? (r.count ? `${some(r.count, "thing")} for you.` : "Nothing waits for you."),
       lines: [
-        ...r.asks.map((a: any) => cut(`question ${a.id} from ${a.from}: ${cut(a.text, 240)} (lattice ask answer ${a.id} ${a.can === "settle" ? "yes|no" : "\"…\""})`, 320)),
-        ...r.requests.map((q: any) => cut(`request ${q.id} from ${q.from}: ${cut(q.text, 220)} (lattice request answer ${q.id} done|cannot)`, 320)),
+        ...r.asks.map((a: any) => `question ${a.id} from ${a.from}: ${cut(a.text, MAX)}${a.can === "settle" ? ` · they suggest: ${cut(a.reply ?? "", MAX)}` : ""}${lost(a)} (lattice ask answer ${a.id} ${a.can === "settle" ? "yes|no" : "\"…\""})`),
+        ...r.requests.map((q: any) => `request ${q.id} from ${q.from}: ${cut(q.text, MAX)} (lattice request answer ${q.id} done|cannot)`),
         ...r.offers.map((o: any) => cut(`offer ${o.id} from ${o.from}: ${o.title} (lattice item accept ${o.id})`, 320)),
         ...(r.yours ?? []).map((y: any) => cut(`yours ${y.id}: ${y.title} · ${y.kind === "silent" ? "its agent went quiet" : "no agent has started"}`, 320)),
         ...r.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text ?? a.title ?? a.op}`, 320)),
         ...r.exceptions.map((e: any) => cut(`for a person ${e.id}: an exception for ${e.path}. ${e.why}`, 320)),
-        ...news.slice(0, 12).map((n: any) => cut(`news: ${n.text} (${ago(n.at, r.at)})`, 320)),
-        ...(news.length > 12 ? [`and ${news.length - 12} more news`] : []),
+        ...news.slice(0, 12).map((n: any) => `news: ${cut(n.text, 700)} (${ago(n.at, r.at)})`),
+        ...((r.unread ?? news.length) > Math.min(12, news.length) ? [`and ${(r.unread ?? news.length) - Math.min(12, news.length)} more news (lattice inbox news)`] : []),
       ],
     };
   },
 };
 
+/** Where each list keeps its rows. */
+const ROWS: Record<string, string> = { "stack.list": "items", "done.list": "items", "project.list": "projects", "repo.list": "repos", "ask.list": "asks" };
+
 /** Undefined where the full answer is already the short one. */
 export function briefly(op: string, r: Outcome): Short | undefined {
-  return r.ok ? SHORT[op]?.(r) : undefined;
+  if (!r.ok || !SHORT[op]) return undefined;
+  const short = SHORT[op]!(r), shown = (r[ROWS[op] ?? ""] as unknown[] | undefined)?.length;
+  // A list that goes on always says so, and how to read on.
+  if (r.next && shown) short.lines.push(`${r.from}–${(r.from as number) + shown - 1} of ${r.total}. For the rest, run the same command with --after ${r.next}`);
+  return short;
 }

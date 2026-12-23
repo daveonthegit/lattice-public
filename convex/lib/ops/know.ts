@@ -11,8 +11,9 @@ import { normalizeRepo, sanitizeOneLine } from "../sanitize";
 import { coverage, words } from "../similar";
 import { atDepth, holdSecrets, minutesOf, passagesFor, ROLES, sectionsOf, slug, type Depth } from "../vault";
 import { pageRef, readingFor } from "./context";
+import { factsOf, isFailure, LOOK, matcher, paging, partOf } from "./page";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
-import { findItem } from "./work";
+import { byFinish, findItem } from "./work";
 import { loadWorld, toView } from "./views";
 
 type Page = Doc<"vault_pages">;
@@ -92,14 +93,18 @@ async function startFor(ctx: QueryCtx, c: Caller, pages: Page[], reads: Map<stri
   };
 }
 
+/** Whole texts are read to rank them, so how many depends on how many words were asked for. */
+const candidates = (terms: number) => Math.max(24, Math.floor(160 / terms));
+
 /** Finds pages by their words. Candidates come from the index; access is applied before anything is returned. */
 export async function searchPages(ctx: QueryCtx, c: Caller, q: string, kind?: string, limit = 20) {
   const terms = [...new Set(tokenize(q))].slice(0, 8);
   if (!terms.length) return [];
   const { pages } = await pagesFor(ctx, c);
   const open = new Map(pages.map((p) => [p.pageId, p]));
+  const each = candidates(terms.length);
   // One look per word, so a page is found by any of them and ranked by all.
-  const looks = await Promise.all(terms.map((t) => ctx.db.query("vault_texts").withSearchIndex("search_text", (s) => s.search("searchText", t).eq("tenant", c.tenant)).take(24)));
+  const looks = await Promise.all(terms.map((t) => ctx.db.query("vault_texts").withSearchIndex("search_text", (s) => s.search("searchText", t).eq("tenant", c.tenant)).take(each)));
   const hits = [...new Map(looks.flat().map((h) => [h.pageId, h])).values()];
   return hits.flatMap((h) => {
     const page = open.get(h.pageId);
@@ -117,9 +122,15 @@ const lengths = (page: Page, t: { body: string; detail?: string } | null) => (t 
 
 async function changesFor(ctx: QueryCtx, c: Caller, since: number, pages: Page[]) {
   const reads = await readsOf(ctx, c);
-  return pages.filter((p) => p.changedAt > since || (p.checkedAt ?? 0) > since).sort((a, b) => Math.max(b.changedAt, b.checkedAt ?? 0) - Math.max(a.changedAt, a.checkedAt ?? 0)).slice(0, 30)
+  return pages.filter((p) => p.changedAt > since || (p.checkedAt ?? 0) > since).sort((a, b) => Math.max(b.changedAt, b.checkedAt ?? 0) - Math.max(a.changedAt, a.checkedAt ?? 0))
     .map((p) => ({ ...pageRef(p), at: Math.max(p.changedAt, p.checkedAt ?? 0), what: p.status === "stale" ? "May be out of date" : p.status === "superseded" ? "Replaced" : (p.checkedAt ?? 0) > p.changedAt ? `Checked by ${p.checkedBy}` : p.kind === "decision" ? "Decision" : reads.has(p.pageId) ? "Changed since you read it" : "New or changed", readBefore: reads.has(p.pageId) }));
 }
+
+const SHELVES: Record<string, { title: string; kinds: string[] }> = {
+  start: { title: "Start working", kinds: ["setup", "commands", "conventions"] }, how: { title: "How it works", kinds: ["architecture", "guide", "article"] },
+  why: { title: "Why it is this way", kinds: ["decision"] }, team: { title: "The team and what it learned", kinds: ["handbook", "owners", "lesson"] },
+};
+const toCheck = (p: Page) => p.status === "stale" || p.status === "proposed" || p.conflicts.length > 0;
 
 export const KNOW: Op[] = [
   read({
@@ -132,18 +143,17 @@ export const KNOW: Op[] = [
       const reading = task ? readingFor(task, (await filesOf(ctx, c.tenant, task.itemId)).map((f) => f.path), pages).slice(0, 4) : [];
       const since = profile?.prevVisitAt ?? c.now - 7 * DAY_MS;
       const group = (kinds: string[]) => pages.filter((p) => kinds.includes(p.kind) && p.status !== "superseded").sort((a, b) => b.changedAt - a.changedAt);
+      const changes = await changesFor(ctx, c, since, pages);
       const visible = sources.filter((s) => atLeast(can.get(s.repo), "read") && s.state !== "disconnected");
       return {
         ok: true, at: c.now, since, total: pages.length,
         reading: open.filter((r) => !r.finishedAt && r.progress > 0.02).sort((a, b) => b.at - a.at).slice(0, 3).map((r) => ({ ...pageRef(byId.get(r.pageId)!), progress: r.progress, left: Math.max(1, Math.round(byId.get(r.pageId)!.minutes * (1 - r.progress))) })),
         task: task && { id: task.itemId, title: task.title, n: w.place.get(task.itemId) ?? null, reading: reading.map((r) => ({ ...pageRef(r.page), because: r.because, read: !!reads.get(r.page.pageId)?.finishedAt })), minutes: reading.filter((r) => !reads.get(r.page.pageId)?.finishedAt).reduce((n, r) => n + r.page.minutes, 0) },
         bookmarks: open.filter((r) => r.bookmarkedAt).sort((a, b) => b.bookmarkedAt! - a.bookmarkedAt!).slice(0, 6).map((r) => pageRef(byId.get(r.pageId)!)),
-        changes: (await changesFor(ctx, c, since, pages)).slice(0, 6),
-        shelves: [
-          { key: "start", title: "Start working", pages: group(["setup", "commands", "conventions"]) }, { key: "how", title: "How it works", pages: group(["architecture", "guide", "article"]) },
-          { key: "why", title: "Why it is this way", pages: group(["decision"]) }, { key: "team", title: "The team and what it learned", pages: group(["handbook", "owners", "lesson"]) },
-        ].map((s) => ({ key: s.key, title: s.title, count: s.pages.length, pages: s.pages.slice(0, 5).map(pageRef) })).filter((s) => s.count),
-        check: pages.filter((p) => p.status === "stale" || p.status === "proposed" || p.conflicts.length).slice(0, 6).map((p) => ({ ...pageRef(p), why: p.conflicts[0]?.why ?? p.why })),
+        changes: changes.slice(0, 6),
+        shelves: Object.entries(SHELVES).map(([key, x]) => { const own = group(x.kinds); return { key, title: x.title, count: own.length, pages: own.slice(0, 5).map(pageRef) }; }).filter((x) => x.count),
+        check: pages.filter(toCheck).sort((a, b) => b.changedAt - a.changedAt || (a.pageId < b.pageId ? -1 : 1)).slice(0, 6).map((p) => ({ ...pageRef(p), why: p.conflicts[0]?.why ?? p.why })), checkTotal: pages.filter(toCheck).length,
+        changesTotal: changes.length, bookmarksTotal: open.filter((r) => r.bookmarkedAt).length,
         repos: visible.map((s) => ({ repo: s.repo, what: s.what, state: s.state, pages: s.pages, syncedAt: s.syncedAt })),
         start: await startFor(ctx, c, pages, reads, profile),
         // Said plainly, without naming what is closed to them.
@@ -153,8 +163,23 @@ export const KNOW: Op[] = [
     },
   }),
   read({
-    name: "know.search", title: "Search knowledge", core: true, typed: ["q"], args: { q: str("Words to look for", 200), kind: opt(str("Only this kind, such as decision", 40)) },
-    run: async (ctx, c, a) => ({ ok: true, results: (await searchPages(ctx, c, a.q, a.kind)).map((h) => ({ ...pageRef(h.page), snippet: h.snippet })) }),
+    name: "know.search", title: "Search knowledge", core: true, typed: ["q"], args: { q: str("Words to look for", 200), kind: opt(str("Only this kind, such as decision", 40)), ...paging(20) },
+    run: async (ctx, c, a) => {
+      const hits = await searchPages(ctx, c, a.q, a.kind, Infinity), found = new Set(hits.map((h) => h.page.pageId)), fits = matcher(a.q);
+      // The word index gives the best candidates. A page whose own name says it is never left out, however many there are.
+      const named = a.q.trim() ? (await pagesFor(ctx, c)).pages.filter((p) => !found.has(p.pageId) && (!a.kind || p.kind === a.kind) && fits(p.title, p.path, p.repo)) : [];
+      const part = partOf([...hits.map((h) => ({ page: h.page, snippet: h.snippet, score: h.score })), ...named.map((page) => ({ page, snippet: page.lead, score: page.status === "superseded" ? 0 : 1 }))], (h) => [-h.score, h.page.pageId], a, 20);
+      return isFailure(part) ? part : { ok: true, results: part.rows.map((h) => ({ ...pageRef(h.page), snippet: h.snippet })), ...factsOf(part) };
+    },
+  }),
+  read({
+    name: "know.pages", title: "See every page", typed: ["q"],
+    args: { q: LOOK, shelf: opt(pick("Only this shelf", Object.keys(SHELVES))), repo: opt(str("Only this repository", 100)), kind: opt(str("Only this kind, such as decision", 40)), check: opt(yes("Only pages someone should check")), kept: opt(yes("Only pages you bookmarked")), ...paging() },
+    run: async (ctx, c, a) => {
+      const [{ pages }, reads] = await Promise.all([pagesFor(ctx, c), readsOf(ctx, c)]), fits = matcher(a.q);
+      const part = partOf(pages.filter((p) => (!a.shelf || (SHELVES[a.shelf]!.kinds.includes(p.kind) && p.status !== "superseded")) && (!a.repo || p.repo === a.repo) && (!a.kind || p.kind === a.kind) && (!a.check || toCheck(p)) && (!a.kept || !!reads.get(p.pageId)?.bookmarkedAt) && fits(p.title, p.lead, p.path, p.repo, p.kind)), (p) => [-p.changedAt, p.pageId], a);
+      return isFailure(part) ? part : { ok: true, at: c.now, pages: part.rows.map((p) => ({ ...pageRef(p), why: p.conflicts[0]?.why ?? p.why })), ...factsOf(part) };
+    },
   }),
   read({
     name: "know.read", title: "Read a page", core: true, typed: ["page", "depth"], args: { page: PAGE, depth: opt(pick("How much of it", DEPTHS)) },
@@ -211,12 +236,14 @@ export const KNOW: Op[] = [
     },
   }),
   read({
-    name: "know.questions", title: "See questions and answers", args: { page: opt(PAGE), open: opt(yes("Only those with no answer yet")) },
+    name: "know.questions", title: "See questions and answers", args: { page: opt(PAGE), open: opt(yes("Only those with no answer yet")), q: LOOK, ...paging(30) },
     run: async (ctx, c, a) => {
       const { pages } = await pagesFor(ctx, c);
       const byId = new Map(pages.map((p) => [p.pageId, p]));
-      const rows = await ctx.db.query("vault_questions").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).order("desc").take(100);
-      return { ok: true, questions: rows.filter((r) => (!a.page || r.pageId === a.page) && (!a.open || !r.answer) && (!r.pageId || byId.has(r.pageId))).slice(0, 30).map((r) => {
+      const rows = await ctx.db.query("vault_questions").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).collect(), fits = matcher(a.q);
+      const part = partOf(rows.filter((r) => (!a.page || r.pageId === a.page) && (!a.open || !r.answer) && (!r.pageId || byId.has(r.pageId)) && fits(r.text, r.quote, r.answerCites.every((x) => byId.has(x)) ? r.answer : "")), (r) => [-r.at, r.questionId], a, 30);
+      if (isFailure(part)) return part;
+      return { ok: true, ...factsOf(part), questions: part.rows.map((r) => {
         // Access can be taken away after an answer was written.
         const open = r.answerCites.every((x) => byId.has(x));
         return { id: r.questionId, text: r.text, quote: r.quote, page: r.pageId && pageRef(byId.get(r.pageId)!), at: r.at, found: r.found.filter((f) => byId.has(f.pageId)).map((f) => ({ ...f, page: pageRef(byId.get(f.pageId)!) })), answer: open ? r.answer : undefined, answeredBy: open ? r.answeredBy : undefined, cites: open ? r.answerCites.map((x) => pageRef(byId.get(x)!)) : [] };
@@ -341,19 +368,24 @@ export const KNOW: Op[] = [
     },
   }),
   read({
-    name: "know.history", title: "See what you read", args: {},
-    run: async (ctx, c) => {
-      const [{ pages }, reads] = await Promise.all([pagesFor(ctx, c), readsOf(ctx, c)]);
-      return { ok: true, pages: pages.filter((p) => reads.has(p.pageId)).map((p) => ({ ...pageRef(p), at: reads.get(p.pageId)!.at, progress: reads.get(p.pageId)!.progress, finished: !!reads.get(p.pageId)!.finishedAt, bookmarked: !!reads.get(p.pageId)!.bookmarkedAt })).sort((a, b) => b.at - a.at) };
+    name: "know.history", title: "See what you read", args: { q: LOOK, ...paging(200) },
+    run: async (ctx, c, a) => {
+      const [{ pages }, reads] = await Promise.all([pagesFor(ctx, c), readsOf(ctx, c)]), fits = matcher(a.q);
+      const part = partOf(pages.filter((p) => reads.has(p.pageId) && fits(p.title, p.repo, p.path)), (p) => [-reads.get(p.pageId)!.at, p.pageId], a, 200);
+      return isFailure(part) ? part : { ok: true, ...factsOf(part), pages: part.rows.map((p) => ({ ...pageRef(p), at: reads.get(p.pageId)!.at, progress: reads.get(p.pageId)!.progress, finished: !!reads.get(p.pageId)!.finishedAt, bookmarked: !!reads.get(p.pageId)!.bookmarkedAt })) };
     },
   }),
   read({
-    name: "know.changes", title: "See what changed", core: true, args: { days: opt(num("How many days back; since your last visit if left out")) },
+    name: "know.changes", title: "See what changed", core: true, args: { days: opt(num("How many days back; since your last visit if left out")), q: LOOK, ...paging(30) },
     run: async (ctx, c, a) => {
-      const [{ pages }, profile, w] = await Promise.all([pagesFor(ctx, c), profileOf(ctx, c), loadWorld(ctx, c)]);
+      const [{ pages }, profile, w] = await Promise.all([pagesFor(ctx, c), profileOf(ctx, c), loadWorld(ctx, c)]), fits = matcher(a.q);
       const since = a.days ? c.now - Math.min(90, Math.max(1, a.days)) * DAY_MS : profile?.prevVisitAt ?? c.now - 7 * DAY_MS;
-      const done = w.items.filter((i) => i.state === "done" && (i.completedAt ?? 0) > since).sort((x, y) => y.completedAt! - x.completedAt!).slice(0, 15);
-      return { ok: true, since, pages: await changesFor(ctx, c, since, pages), work: done.map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, by: i.ownerLogin, at: i.completedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref })) };
+      const part = partOf((await changesFor(ctx, c, since, pages)).filter((p) => fits(p.title, p.repo, p.what, p.lead)), (p) => [-p.at, p.id], a, 30);
+      if (isFailure(part)) return part;
+      const done = partOf(w.items.filter((i) => i.state === "done" && (i.completedAt ?? 0) > since && fits(i.title, i.completedSummary, i.ownerLogin, i.repo)), byFinish, { limit: 15 });
+      if (isFailure(done)) return done;
+      // Finished work goes on in done.list.
+      return { ok: true, since, pages: part.rows, ...factsOf(part), work: done.rows.map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, by: i.ownerLogin, at: i.completedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref })), workTotal: done.total };
     },
   }),
   read({

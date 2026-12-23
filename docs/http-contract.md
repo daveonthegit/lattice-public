@@ -388,6 +388,8 @@ Index of the instance repo's `knowledge/` Markdown. Git holds the text; the inde
 
 ### Shared actions (`lattice do`, `lattice ops`)
 
+Lists take `limit` and `after`, and answer with `total`, `from` and `next`. `next` is an opaque place; send it back unchanged as `after`. An `after` that no list gave is refused with `400 bad_argument`. See [Long lists](actions.md#long-lists).
+
 | Route | Body | Answer |
 | --- | --- | --- |
 | `GET /api/ops` | | every action with its arguments as JSON schema, whether it writes, and whether a person decides it |

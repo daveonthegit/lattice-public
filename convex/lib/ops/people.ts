@@ -12,9 +12,10 @@ import { normalizeLogin, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
 import { openPage, shutRepos } from "../access";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
-import { findItem, maySee, storyOf } from "./work";
+import { findItem, logRow, maySee, readLog } from "./work";
 import { looseBranches } from "./team";
-import { loadWorld, toView } from "./views";
+import { badCursor, cursorOf, factsOf, isFailure, LOOK, matcher, paging, partOf, readCursor, sizeOf } from "./page";
+import { loadWorld, nextOf } from "./views";
 
 type Ask = Doc<"asks">;
 type Can = "answer" | "settle" | "withdraw" | "none";
@@ -24,7 +25,14 @@ export function askCan(a: Pick<Ask, "state" | "fromLogin" | "to">, login: string
   if (a.state === "open") return a.fromLogin === login ? "withdraw" : a.to === login || a.to === "@all" ? "answer" : "none";
   return a.state === "counter" && a.fromLogin === login ? "settle" : "none";
 }
-const askView = (a: Ask, login: string) => ({ id: a.askId, from: a.fromLogin, to: a.to, text: a.text, itemId: a.ref, state: a.state, reply: a.replyText ?? a.counterText, by: a.repliedBy, at: a.createdAt, can: askCan(a, login) });
+/** Older questions were cut at 280 characters when they were stored. The end is gone; saying so is all that is left. */
+export const wasCut = (text: string | undefined) => !!text && text.endsWith("…") && text.length >= 279 && text.length <= 280;
+const askView = (a: Ask, login: string) => ({ ...(wasCut(a.text) ? { cut: true } : {}), ...(wasCut(a.replyText ?? a.counterText) ? { replyCut: true } : {}), id: a.askId, from: a.fromLogin, to: a.to, text: a.text, itemId: a.ref, state: a.state, reply: a.replyText ?? a.counterText, by: a.repliedBy, at: a.createdAt, can: askCan(a, login) });
+
+const isSettled = (a: Ask) => a.state !== "open" && a.state !== "counter";
+const isParty = (a: Ask, c: Caller) => a.to === c.login || a.to === "@all" || a.fromLogin === c.login;
+/** Enough of the question to know which one it was; the answer beside it is never shortened. */
+const quoted = (a: Ask) => `“${sanitizeOneLine(a.text, 160)}”`;
 
 export async function findAsk(ctx: { db: QueryCtx["db"] }, c: Caller, id: string) {
   const a = await ctx.db.query("asks").withIndex("by_askId", (q) => q.eq("askId", id)).first();
@@ -60,14 +68,16 @@ async function newsOpen(ctx: QueryCtx, c: Caller, sight: Sight, link?: string): 
   return !!row && !!(await approvalView(ctx, c, row, sight));
 }
 
+const noticeView = (n: Doc<"notices">, c: Caller) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined || (c.person && n.actor === c.actor), by: n.actor, ...(n.needsYou ? { needsYou: true } : {}) });
+
 export async function needsYou(ctx: QueryCtx, c: Caller) {
-  const [items, asks, mineAsks, requests, open, recent, shut, sight] = await Promise.all([
+  const [items, asks, mineAsks, requests, open, latest, shut, sight] = await Promise.all([
     tenantItems(ctx, c.tenant),
     ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
     ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", "counter")).collect(),
     ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect(),
     ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "open")).collect(),
-    ctx.db.query("notices").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).order("desc").take(60),
+    ctx.db.query("notices").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).order("desc").take(61),
     shutRepos(ctx, c),
     sightOf(ctx, c),
   ]);
@@ -76,11 +86,17 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
   // News that asked for a decision is over once that decision was made.
   const begun = new Set((await ctx.db.query("guards").withIndex("by_guardId", (q) => q.eq("tenant", c.tenant)).collect()).filter((g) => g.level !== "proposed").map((g) => `/safeguards/${g.guardId}`));
   const over = (n: Doc<"notices">) => n.kind === "guard" && n.needsYou && !!n.link && begun.has(n.link);
+  const news = async (rows: Doc<"notices">[]) => {
+    const told = await Promise.all(rows.map((n) => newsOpen(ctx, c, sight, n.link)));
+    return rows.filter((n, k) => told[k] && (!n.itemId || see.has(n.itemId)) && !over(n)).map((n) => noticeView(n, c));
+  };
+  // What is not read yet is counted in full, however far back it is.
+  const unreadRows = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(500);
   const approvals = (await Promise.all(open.map((a) => approvalView(ctx, c, a, sight)))).filter((a) => a !== null);
-  const told = await Promise.all(recent.map((n) => newsOpen(ctx, c, sight, n.link))), notices = recent.filter((_, i) => told[i]);
+  const recent = latest.slice(0, 60), notices = await news(recent);
   // A person's own work that stands still until they do something. An agent hears of it when it asks for work.
   const w = c.person ? await loadWorld(ctx, c) : null;
-  const yours = w?.stack.filter((i) => i.ownerLogin === c.login).map((i) => toView(w, i, c.now)).filter((v) => v.next.kind === "connect" || v.next.kind === "silent").map((v) => ({ id: v.id, n: v.n, title: v.title, kind: v.next.kind }));
+  const yours = w?.stack.filter((i) => i.ownerLogin === c.login).flatMap((i) => { const { kind } = nextOf(w, i, c.now); return kind === "connect" || kind === "silent" ? [{ id: i.itemId, n: w.place.get(i.itemId) ?? null, title: i.title, kind }] : []; });
   return {
     ...(yours?.length ? { yours } : {}),
     exceptions: await exceptionsFor(ctx, c),
@@ -89,9 +105,12 @@ export async function needsYou(ctx: QueryCtx, c: Caller) {
       .map((r) => ({ id: r.requestId, kind: r.kind, text: r.text, path: r.path, about: about(r.itemId), from: r.fromLogin, late: r.lateAt !== undefined, at: r.createdAt })),
     offers: [...see.values()].filter((i) => i.offer?.to === c.login && !isClosedState(i.state)).map((i) => ({ id: i.itemId, title: i.title, note: i.offer!.note, from: i.offer!.by, at: i.offer!.at })),
     approvals,
-    notices: notices.filter((n) => (!n.itemId || see.has(n.itemId)) && !over(n)).map((n) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined || (c.person && n.actor === c.actor), by: n.actor })),
+    notices, ...(latest.length > 60 ? { newsNext: cursorOf([recent.at(-1)!.at, recent.at(-1)!._creationTime]) } : {}), unread: (await news(unreadRows)).filter((n) => !n.read).length,
   };
 }
+
+/** A branch that only carries pictures for a pull request. */
+const isShots = (branch?: string) => !!branch?.startsWith("pr-screenshots-");
 
 export const PEOPLE: Op[] = [
   read({
@@ -99,16 +118,36 @@ export const PEOPLE: Op[] = [
     run: async (ctx, c) => {
       const n = await needsYou(ctx, c);
       const here = n.asks.length + n.requests.length + n.offers.length + (n.yours?.length ?? 0), decide = n.approvals.filter((a) => a.mine).length + n.exceptions.length;
-      return { ok: true, at: c.now, ...n, ...(c.person ? {} : { forPerson: decide, say: `${here ? `${here} ${here === 1 ? "thing waits" : "things wait"} for your answer.` : "Nothing waits for your answer."}${decide ? ` ${decide} more ${decide === 1 ? "is" : "are"} for ${c.login} to decide, on the web page.` : ""}` }), count: here + (c.person ? decide : 0), unread: n.notices.filter((x) => !x.read).length };
+      return { ok: true, at: c.now, ...n, ...(c.person ? {} : { forPerson: decide, say: `${here ? `${here} ${here === 1 ? "thing waits" : "things wait"} for your answer.` : "Nothing waits for your answer."}${decide ? ` ${decide} more ${decide === 1 ? "is" : "are"} for ${c.login} to decide, on the web page.` : ""}` }), count: here + (c.person ? decide : 0), unread: n.unread };
+    },
+  }),
+  read({
+    name: "inbox.news", title: "Read older news", typed: ["q"], args: { q: LOOK, ...paging() },
+    run: async (ctx, c, a) => {
+      const from = a.after ? readCursor(a.after) : undefined, limit = sizeOf(a.limit), fits = matcher(a.q);
+      if (from === null || (from && (typeof from[0] !== "number" || typeof from[1] !== "number"))) return badCursor();
+      const [sight, can] = await Promise.all([sightOf(ctx, c), maySee(ctx, c)]), out: ReturnType<typeof noticeView>[] = [], opens = new Map<string, boolean>();
+      let last: Doc<"notices"> | undefined, looked = 0;
+      const rows = ctx.db.query("notices").withIndex("by_login", (q) => { const mine = q.eq("tenant", c.tenant).eq("login", c.login); return from ? mine.lte("at", from[0] as number) : mine; }).order("desc");
+      for await (const n of rows) {
+        if (from && n.at === from[0] && n._creationTime >= (from[1] as number)) continue;
+        if (out.length >= limit || looked >= 1000) return { ok: true, at: c.now, notices: out, next: cursorOf([last!.at, last!._creationTime]), readTo: last!.at };
+        looked++; last = n;
+        if (!fits(n.text, n.actor) || (n.itemId && !can(n.itemId))) continue;
+        const key = n.link ?? "", open = opens.get(key) ?? (await newsOpen(ctx, c, sight, n.link));
+        opens.set(key, open);
+        if (open) out.push(noticeView(n, c));
+      }
+      return { ok: true, at: c.now, notices: out };
     },
   }),
   write({
     name: "inbox.seen", title: "Mark news as read", args: { ids: opt(list("Notice ids; all of them if left out", 80)) },
     run: async (ctx, c, a) => {
-      const unread = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).take(500);
-      const hit = unread.filter((n) => !a.ids || a.ids.includes(n._id));
+      const unread = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).take(501);
+      const hit = unread.slice(0, 500).filter((n) => !a.ids || a.ids.includes(n._id));
       for (const n of hit) await ctx.db.patch(n._id, { readAt: c.now });
-      return { ok: true, seen: hit.length, say: hit.length ? `Marked ${hit.length} as read.` : "Nothing new." };
+      return { ok: true, seen: hit.length, say: hit.length ? `Marked ${hit.length} as read.${!a.ids && unread.length > 500 ? " There are more; do it again." : ""}` : "Nothing new." };
     },
   }),
   write({
@@ -124,12 +163,32 @@ export const PEOPLE: Op[] = [
     },
   }),
   read({
-    name: "ask.list", title: "See questions", core: true, args: { closed: opt(yes("Answered in the last 14 days instead of open")) },
+    name: "ask.list", title: "See questions", core: true,
+    args: {
+      closed: opt(yes("Answered in the last 14 days instead of open")), days: opt(num("With closed: how far back; 0 for everything")), q: LOOK,
+      side: opt(pick("Only those that wait for you, or only those that wait for someone else", ["for_you", "waiting"])), item: opt(str("Only about this assignment", 40)), ...paging(100),
+    },
     run: async (ctx, c, a) => {
       const states = await Promise.all((a.closed ? ["yes", "no", "done", "withdrawn"] as const : ["open", "counter"] as const).map((s) => ctx.db.query("asks").withIndex("by_tenant_state", (q) => q.eq("tenant", c.tenant).eq("state", s)).collect()));
       const shut = await shutRepos(ctx, c), items = new Map((await tenantItems(ctx, c.tenant)).filter((i) => !i.repo || !shut.has(i.repo)).map((i) => [i.itemId, i.title]));
-      const mine = states.flat().filter((q) => (q.to === c.login || q.to === "@all" || q.fromLogin === c.login) && (!a.closed || q.updatedAt > c.now - 14 * DAY_MS)).sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 100);
-      return { ok: true, at: c.now, asks: mine.map((q) => ({ ...askView(q, c.login), answeredAt: a.closed ? q.updatedAt : undefined, about: q.ref && items.has(q.ref) ? { id: q.ref, title: items.get(q.ref)! } : undefined })) };
+      const since = !a.closed || a.days === 0 ? -1 : c.now - Math.max(1, a.days ?? 14) * DAY_MS, fits = matcher(a.q);
+      const mine = states.flat().filter((q) => isParty(q, c) && q.updatedAt > since && (!a.side || (a.side === "for_you") === ["answer", "settle"].includes(askCan(q, c.login))) && (!a.item || q.ref === a.item) && fits(q.askId, q.text, q.replyText, q.counterText, q.fromLogin, q.to, q.ref && items.get(q.ref)));
+      const part = partOf(mine, (q) => [-q.updatedAt, q.askId], a, 100);
+      if (isFailure(part)) return part;
+      const view = (q: Ask) => ({ ...askView(q, c.login), answeredAt: isSettled(q) ? q.updatedAt : undefined, about: q.ref && items.has(q.ref) ? { id: q.ref, title: items.get(q.ref)! } : undefined });
+      // One question sent to several people at once: whoever still waits for one answer sees the others’ as well.
+      const sent = a.closed ? [] : part.rows.filter((q) => q.fromLogin === c.login), told = sent.length ? (await Promise.all((["yes", "no", "done", "withdrawn"] as const).map((s) => ctx.db.query("asks").withIndex("by_tenant_fromLogin_state", (q) => q.eq("tenant", c.tenant).eq("fromLogin", c.login).eq("state", s)).collect()))).flat() : [];
+      const besides = told.filter((x) => sent.some((q) => q.text === x.text && q.ref === x.ref && q.to !== x.to && Math.abs(q.createdAt - x.createdAt) <= 60_000));
+      return { ok: true, at: c.now, asks: part.rows.map(view), ...factsOf(part), ...(besides.length ? { besides: besides.map(view) } : {}) };
+    },
+  }),
+  read({
+    name: "ask.show", title: "Read one question in full", core: true, typed: ["ask"], args: { ask: str("Question id", 40) },
+    run: async (ctx, c, a) => {
+      const q = await findAsk(ctx, c, a.ask);
+      if (!q || !isParty(q, c)) return fail(404, "not_found", `There is no question ${a.ask}.`);
+      const item = q.ref ? await getItem(ctx, c.tenant, q.ref) : null, seen = item && (!item.repo || !(await shutRepos(ctx, c)).has(item.repo));
+      return { ok: true, at: c.now, ask: { ...askView(q, c.login), answeredAt: isSettled(q) ? q.updatedAt : undefined, about: seen ? { id: item.itemId, title: item.title } : undefined } };
     },
   }),
   write({
@@ -165,7 +224,7 @@ export const PEOPLE: Op[] = [
         await ctx.db.patch(ask._id, { state: "open", repliedBy: undefined, replyText: undefined, counterText: undefined, updatedAt: c.now });
         await begin(ctx, c, (await ctx.db.get(ask._id))!);
         await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: "reopened" } });
-        await notify(ctx, c, ask.fromLogin, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, text: `${c.login} took back the answer to “${ask.text}”` });
+        await notify(ctx, c, ask.fromLogin, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, text: `${c.login} took back the answer to ${quoted(ask)}` });
         return { ok: true, id: ask.askId, state: "open", say: `Taken back. ${ask.fromLogin} was told.` };
       }
       if (a.version !== undefined && ask.state === "open" && (ask.handling?.state !== "taken" || ask.handling.version !== a.version)) return fail(409, "moved_on", `You no longer have question ${ask.askId}. Stop here.`);
@@ -188,30 +247,34 @@ export const PEOPLE: Op[] = [
       await settled(ctx, c, ask, state);
       await appendEvent(ctx, { at: c.now, actor: c.actor, type: "ask.reply", tenant: c.tenant, payload: { askId: ask.askId, decision: state, text } });
       const other = can === "settle" ? (ask.repliedBy ?? "").split("/")[0] : ask.fromLogin;
-      if (state !== "withdrawn") await notify(ctx, c, other, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, needsYou: state === "counter", text: `${c.login}: ${state === "done" && text ? text : ({ yes: "Yes", no: "No", counter: "Suggests", done: "Done" } as Record<string, string>)[state] + (text ? `, ${text}` : "")} — “${ask.text}”` });
+      if (state !== "withdrawn") await notify(ctx, c, other, { kind: "reply", itemId: ask.ref && (await getItem(ctx, c.tenant, ask.ref)) ? ask.ref : undefined, needsYou: state === "counter", text: `${c.login}: ${state === "done" && text ? text : ({ yes: "Yes", no: "No", counter: "Suggests", done: "Done" } as Record<string, string>)[state] + (text ? `, ${text}` : "")} — ${quoted(ask)}` });
       return { ok: true, id: ask.askId, state, say: state === "withdrawn" ? "Withdrawn." : `Answered. ${other} was told.`, ...(can === "answer" ? { undo: { op: "ask.answer", args: { ask: ask.askId, answer: "reopen" } } } : {}) };
     },
   }),
   read({
-    name: "people.list", title: "See who is here", args: {},
-    run: async (ctx, c) => {
-      const m = await loadTenantMembership(ctx, c.tenant, { viewerLogin: c.login, now: c.now });
-      return { ok: true, you: c.login, people: [...m.authorizedLogins].sort().map((login) => ({ login, name: m.nameOf.get(login) ?? login })) };
+    name: "people.list", title: "See who is here", typed: ["q"], args: { q: LOOK, ...paging(200) },
+    run: async (ctx, c, a) => {
+      const m = await loadTenantMembership(ctx, c.tenant, { viewerLogin: c.login, now: c.now }), shut = await shutRepos(ctx, c), fits = matcher(a.q);
+      const work = (await tenantItems(ctx, c.tenant)).filter((i) => i.ownerLogin && !isClosedState(i.state) && (!i.repo || !shut.has(i.repo)));
+      const part = partOf([...m.authorizedLogins].filter((login) => fits(login, m.nameOf.get(login))), (login) => [login], a, 200);
+      if (isFailure(part)) return part;
+      return { ok: true, you: c.login, people: part.rows.map((login) => { const own = work.filter((i) => i.ownerLogin === login); return { login, name: m.nameOf.get(login) ?? login, items: own.length, working: own.filter((i) => i.state === "in_progress" || i.state === "in_review").length }; }), ...factsOf(part), known: m.authorizedLogins.size };
     },
   }),
   read({
     name: "auto.list", title: "See what happens by itself", args: {},
     run: async (ctx, c) => {
       const rows = await ctx.db.query("automations").withIndex("by_key", (q) => q.eq("tenant", c.tenant)).collect();
-      const recent = (await ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant)).order("desc").take(400)).filter((e) => e.actor === "lattice/auto");
-      const can = await maySee(ctx, c), title = new Map((await tenantItems(ctx, c.tenant)).map((i) => [i.itemId, i.title]));
+      const can = await maySee(ctx, c), items = new Map((await tenantItems(ctx, c.tenant)).filter((i) => can(i.itemId)).map((i) => [i.itemId, i]));
+      const log = await readLog(ctx, c, { limit: 20 }, (e) => {
+        if (e.actor !== "lattice/auto") return null;
+        const item = items.get((JSON.parse(e.payloadJson) as Record<string, any>).itemId), row = item && logRow(e, item);
+        return item && row ? { ...row, item: { id: item.itemId, title: item.title } } : null;
+      });
       return {
         ok: true,
         automations: (Object.keys(AUTOMATIONS) as AutomationKey[]).map((key) => { const row = rows.find((r) => r.key === key); const [name, on, off] = AUTOMATIONS[key]; return { key, name, does: on, otherwise: off, on: row?.on ?? true, by: row?.by, at: row?.at }; }),
-        recent: recent.flatMap((e) => {
-          const p = JSON.parse(e.payloadJson) as Record<string, any>, text = storyOf(e.type, p);
-          return text && p.itemId && can(p.itemId) && title.has(p.itemId) ? [{ at: e.at, text, item: { id: p.itemId as string, title: title.get(p.itemId)! } }] : [];
-        }).slice(0, 20),
+        recent: log?.rows ?? [], ...(log?.next ? { next: log.next } : {}),
       };
     },
   }),
@@ -230,16 +293,23 @@ export const PEOPLE: Op[] = [
     },
   }),
   read({
-    name: "approval.list", title: "See what agents asked a person to decide", args: { id: opt(str("Only this one", 40)) },
+    name: "approval.list", title: "See what agents asked a person to decide", args: { id: opt(str("Only this one", 40)), q: LOOK, ...paging(100) },
     run: async (ctx, c, a) => {
-      const rows = await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant)).order("desc").take(100), sight = await sightOf(ctx, c);
-      return { ok: true, approvals: (await Promise.all(rows.filter((r) => !a.id || r.approvalId === a.id).map((r) => approvalView(ctx, c, r, sight)))).filter((x) => x !== null) };
+      const sight = await sightOf(ctx, c), fits = matcher(a.q);
+      const rows = a.id ? await ctx.db.query("approvals").withIndex("by_approvalId", (q) => q.eq("tenant", c.tenant).eq("approvalId", a.id)).collect() : await ctx.db.query("approvals").withIndex("by_state", (q) => q.eq("tenant", c.tenant)).collect();
+      const seen = (await Promise.all(rows.map((r) => approvalView(ctx, c, r, sight)))).filter((x) => x !== null);
+      const part = partOf(seen.filter((x) => fits(x.text, x.why, x.by, x.note)), (x) => [x.state === "open" ? 0 : 1, -x.at, x.id], a, 100);
+      return isFailure(part) ? part : { ok: true, approvals: part.rows, ...factsOf(part) };
     },
   }),
   read({
-    name: "branch.list", title: "See branches nobody announced", args: {},
-    run: async (ctx, c) => {
-      return { ok: true, branches: await looseBranches(ctx, c) };
+    name: "branch.list", title: "See branches nobody announced", typed: ["q"],
+    args: { q: LOOK, login: opt(str("Only this person’s", 80)), repo: opt(str("Only this repository", 100)), shots: opt(pick("Branches that only hold screenshots", ["with", "without", "only"])), ...paging() },
+    run: async (ctx, c, a) => {
+      const fits = matcher(a.q), login = a.login && normalizeLogin(a.login);
+      const all = (await looseBranches(ctx, c)).filter((b) => (!login || b.by === login) && (!a.repo || b.repo === a.repo) && fits(b.repo, b.branch, b.by, b.pr === undefined ? undefined : `#${b.pr}`)).map((b) => ({ ...b, ...(isShots(b.branch) ? { shots: true } : {}) }));
+      const part = partOf(all.filter((b) => a.shots === "only" ? b.shots : a.shots === "without" ? !b.shots : true), (b) => (a.shots === "only" ? [b.repo, -b.at, b.id] : [-b.at, b.id]), a);
+      return isFailure(part) ? part : { ok: true, at: c.now, branches: part.rows, ...factsOf(part), all: all.length, shots: all.filter((b) => b.shots).length };
     },
   }),
   write({

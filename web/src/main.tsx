@@ -8,6 +8,7 @@ import "./lattice.css";
 import "./app.css";
 import "./stack.css";
 import "./theme.css";
+import "./lists.css";
 
 const url = import.meta.env.VITE_CONVEX_URL;
 const root = createRoot(document.getElementById("root")!);

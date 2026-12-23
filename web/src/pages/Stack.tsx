@@ -5,19 +5,22 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { Agent, ago, Empty, Face, file, Stage, Waiting, type ItemView } from "../bits";
 import { useApp, useWho } from "../ctx";
 import { age } from "../format";
-import { useAct, useRead, useSteady, useTitle } from "../ops";
+import { Look, More, NoMatch, useLook, useParts } from "../lists";
+import { useAct, useTitle } from "../ops";
 import { Icon } from "../ui";
 import { Assignment, useAlone } from "./Assignment";
 import { ForYou } from "./ForYou";
 
 type Filter = "all" | "mine" | "person" | "free";
-interface Stack { at: number; items: ItemView[]; counts: Record<Filter, number>; done: ItemView[]; lastHeardAt: number | null }
+interface Stack { at: number; items: ItemView[]; /** Matching the words, by filter. */ counts: Record<Filter, number>; /** The whole list, whatever is shown of it. */ stack: number; done: ItemView[]; doneTotal: number; everDone: number; lastHeardAt: number | null }
+/** Above this many rows, words find one faster than the eye. */
+const LOOKS = 20;
 const FILTERS: Array<[Filter, string]> = [["all", "All"], ["mine", "Yours"], ["person", "Needs attention"], ["free", "Free"]];
 
 export function StackPage() {
   const { id } = useParams(), { viewer, openNew, from } = useApp(), nav = useNavigate(), narrow = useAlone();
   const [params, setParams] = useSearchParams(), filter = (FILTERS.find(([k]) => k === params.get("show"))?.[0] ?? "all") as Filter;
-  const data = useRead<Stack>("stack.list"), stack = useSteady(data);
+  const look = useLook(), rows = useParts<ItemView>("stack.list", { filter, ...(look.q ? { q: look.q } : {}) }, (r) => r.items as ItemView[]), stack = rows.first as (Stack & { ok: boolean; say?: string }) | undefined;
   useTitle(id ? undefined : "Now");
   const close = useCallback(() => {
     if (from) {
@@ -41,7 +44,7 @@ export function StackPage() {
     return () => window.removeEventListener("keydown", key);
   }, [id, close]);
 
-  const empty = stack?.ok && stack.counts.all === 0 && stack.done.length === 0;
+  const empty = stack?.ok && stack.stack === 0 && stack.everDone === 0;
   return (
     <main className={`two${id ? " has-open" : ""}`}>
       <div className="listside">
@@ -51,16 +54,18 @@ export function StackPage() {
             {FILTERS.map(([k, name]) => <button key={k} aria-pressed={filter === k} onClick={() => setParams((p) => { if (k === "all") p.delete("show"); else p.set("show", k); return p; }, { replace: true })}>{name}<span>{stack?.ok ? stack.counts[k] : ""}</span></button>)}
           </div>}
         </div>
+        {stack?.ok && (stack.stack > LOOKS || look.text) ? <Look look={look} label="Search active work" /> : null}
         <p className="lsub">{empty ? "One order for the whole team. Agents take work from the top." : filter === "all" ? `One order for the whole team. Agents take work from the top. ${matchMedia("(pointer: coarse)").matches ? "Tap" : "Click or drag"} a number to move its row.` : filter === "mine" ? "What you are responsible for." : filter === "person" ? "Silent, stuck, in review, or without an agent. What only you can answer is under For you." : "Nobody has these yet. Any agent can take one."}</p>
         {!stack ? <Waiting rows={7} label="Loading assignments" /> : !stack.ok ? <Empty title="The list could not be shown"><p>{stack.say}</p></Empty>
           : empty ? <FirstRun />
-          : <List stack={stack} filter={filter} openId={id} viewer={viewer} />}
-        {stack?.ok && stack.counts.all > 0 ? <button className="addrow" onClick={() => openNew?.()}><Icon name="plus" size="sm" />Add an assignment</button> : null}
-        {stack?.ok && stack.done.length > 0 && filter === "all" ? <Done items={stack.done} now={stack.at} /> : null}
+          : look.q && !stack.counts[filter] ? <NoMatch q={look.q} onClear={() => look.set("")} />
+          : <><List rows={rows.rows} at={stack.at} total={stack.stack} filter={filter} openId={id} viewer={viewer} /><More p={rows} one="assignment" /></>}
+        {stack?.ok && stack.stack > 0 ? <button className="addrow" onClick={() => openNew?.()}><Icon name="plus" size="sm" />Add an assignment</button> : null}
+        {stack?.ok && (stack.doneTotal > 0 || stack.everDone > 0) && filter === "all" ? <Done items={stack.done} total={stack.doneTotal} now={stack.at} q={look.q} /> : null}
         {stack?.ok ? <p className="lfoot">{stack.lastHeardAt ? `Last report ${ago(stack.lastHeardAt, stack.at)}. ` : ""}Lattice knows what agents and GitHub report. No report does not mean nothing is happening. <Link className="lnk" to="/activity">Activity</Link></p> : null}
       </div>
       <aside className="panelside" aria-label={id ? "Assignment" : "For you"}>
-        {id ? <Assignment key={id} id={id} onClose={close} total={stack?.ok ? stack.counts.all : 0} items={stack?.ok ? stack.items : []} /> : narrow ? null : <ForYou bare={!!empty} />}
+        {id ? <Assignment key={id} id={id} onClose={close} /> : narrow ? null : <ForYou bare={!!empty} />}
       </aside>
     </main>
   );
@@ -77,12 +82,10 @@ function FirstRun() {
   );
 }
 
-const show = (f: Filter, v: ItemView, me: string) => f === "all" || (f === "mine" ? v.owner === me : f === "free" ? !v.owner : v.presence === "silent" || ["settle", "ask", "review", "connect"].includes(v.next.kind) || !!v.offer);
-
-function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean }; filter: Filter; openId?: string; viewer: string }) {
+function List({ rows, at, total, filter, openId, viewer }: { rows: ItemView[]; at: number; total: number; filter: Filter; openId?: string; viewer: string }) {
   const act = useAct(), box = useRef<HTMLOListElement>(null);
-  // Where a row was dropped, shown at once and kept until the server agrees.
-  const [order, setOrder] = useState<string[] | null>(null), [moved, setMoved] = useState<string | null>(null), listed = !!openId && stack.items.some((i) => i.id === openId);
+  // Where a move puts each row, shown at once and kept until the server agrees. Places are those of the whole list, also when only a part of it is here.
+  const [places, setPlaces] = useState<Map<string, number> | null>(null), [moved, setMoved] = useState<string | null>(null), listed = !!openId && rows.some((i) => i.id === openId);
   useEffect(() => { if (!moved) return; const t = setTimeout(() => setMoved(null), 1600); return () => clearTimeout(t); }, [moved]);
   useEffect(() => setMoved(null), [openId]);
   // After Undo the row is far from where it was looked for, so the list shows it.
@@ -90,7 +93,7 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
   useEffect(() => {
     const m = last.current;
     if (!m) return;
-    const back = stack.items[m.from - 1]?.id === m.id;
+    const back = rows.find((i) => i.id === m.id)?.n === m.from;
     if (!back) m.left = true;
     else if (m.left) {
       last.current = null;
@@ -98,35 +101,30 @@ function List({ stack, filter, openId, viewer }: { stack: Stack & { ok: boolean 
       if (at && (at.top < 70 || at.bottom > innerHeight - 140)) row!.scrollIntoView({ block: "center" });
       setMoved(null); requestAnimationFrame(() => setMoved(m.id));
     }
-  }, [stack.items]);
+  }, [rows]);
   // The open assignment is in sight in the list as well, also right after it was added.
   useEffect(() => { if (listed) document.getElementById(`i-${openId}`)?.scrollIntoView({ block: "nearest" }); }, [listed, openId]);
-  const items = useMemo(() => {
-    if (!order) return stack.items;
-    const by = new Map(stack.items.map((i) => [i.id, i]));
-    return [...order.flatMap((x) => by.get(x) ?? []), ...stack.items.filter((i) => !order.includes(i.id))];
-  }, [stack.items, order]);
-  const shown = items.filter((i) => show(filter, i, viewer));
+  const shown = useMemo(() => { const n = (i: ItemView) => places?.get(i.id) ?? i.n ?? total; return rows.map((i) => ({ i, n: n(i) })).sort((a, b) => a.n - b.n); }, [rows, places, total]);
 
   const move = useCallback(async (id: string, to: number) => {
-    const ids = items.map((i) => i.id), from = ids.indexOf(id), at = Math.max(0, Math.min(ids.length - 1, to - 1));
-    if (from < 0 || from === at) return;
-    ids.splice(at, 0, ids.splice(from, 1)[0]!);
-    setOrder(ids);
+    const from = shown.find((x) => x.i.id === id)?.n, at = Math.max(1, Math.min(total, to));
+    if (!from || from === at) return;
+    setPlaces(new Map(shown.map(({ i, n }) => [i.id, i.id === id ? at : from < at && n > from && n <= at ? n - 1 : at < from && n >= at && n < from ? n + 1 : n])));
     setMoved(id);
-    last.current = { id, from: from + 1, left: false };
-    await act("item.move", { id, to: at + 1 }, { undo: { op: "item.move", args: { id, to: from + 1 } } });
-    setOrder(null);
-  }, [act, items]);
-  const drag = useDrag(box, shown.map((i) => i.id), (id, before) => {
-    const ids = items.map((i) => i.id).filter((x) => x !== id);
-    void move(id, (before ? ids.indexOf(before) : ids.length) + 1);
+    last.current = { id, from, left: false };
+    await act("item.move", { id, to: at }, { undo: { op: "item.move", args: { id, to: from } } });
+    setPlaces(null);
+  }, [act, shown, total]);
+  const drag = useDrag(box, shown.map((x) => x.i.id), (id, before) => {
+    const from = shown.find((x) => x.i.id === id)!.n, rest = shown.filter((x) => x.i.id !== id), next = rest.find((x) => x.i.id === before);
+    // Before the row it was dropped on; at the end of what is shown, right behind the last one.
+    void move(id, next ? next.n - (from < next.n ? 1 : 0) : rest.at(-1)!.n + (from < rest.at(-1)!.n ? 0 : 1));
   });
 
   if (!shown.length) return <Empty title={{ all: "Everything is done", mine: "You are not responsible for anything", person: "Nothing needs attention", free: "Everything has someone" }[filter]}><p>{{ all: "Add the next thing, or look at the roadmap.", mine: "Take something free, or let an agent pick the next one.", person: "Agents can carry on by themselves.", free: "Add something new when there is room." }[filter]}</p></Empty>;
   return (
     <ol className="stack-list" ref={box} aria-label="Assignments, most important first">
-      {shown.map((i) => <Row key={i.id} i={i} now={stack.at} open={i.id === openId} moved={i.id === moved} viewer={viewer} place={items.indexOf(i) + 1} total={items.length} onGrab={drag} onMove={move} />)}
+      {shown.map(({ i, n }) => <Row key={i.id} i={i} now={at} open={i.id === openId} moved={i.id === moved} viewer={viewer} place={n} total={total} onGrab={drag} onMove={move} />)}
     </ol>
   );
 }
@@ -208,9 +206,10 @@ function Notes({ i }: { i: ItemView }) {
   return <span className="notes">{out.slice(0, 1).map(([icon, text, tone], n) => <span key={n} className={`rnote ${tone}`}><Icon name={icon} size="sm" /><span>{text}</span></span>)}</span>;
 }
 
-function Done({ items, now }: { items: ItemView[]; now: number }) {
+/** What was finished today, a few of it and in one line each. The rest is one press away, never on this page. */
+function Done({ items, total, now, q }: { items: ItemView[]; total: number; now: number; q: string }) {
   const who = useWho();
-  return <section className="done-today"><h2>Done in the last day <span>{items.length}</span></h2><ul>{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`}><Icon name="check-circle" size="sm" /><span className="what">{i.summary ?? i.title}</span><span className="quiet">{who(i.owner)}{i.proof?.kind === "merged" ? " · merged" : " · no proof yet"} · {i.doneAt ? age(i.doneAt, now) : ""}</span></Link></li>)}</ul></section>;
+  return <section className="done-today"><h2>Done in the last day{" "}<span>{total}</span></h2>{items.length ? <ul>{items.map((i) => <li key={i.id}><Link to={`/a/${i.id}`} title={i.summary ?? i.title}><Icon name="check-circle" size="sm" /><span className="what">{i.summary ?? i.title}</span><span className="quiet">{who(i.owner)}{i.proof?.kind === "merged" ? " · merged" : " · no proof yet"} · {i.doneAt ? age(i.doneAt, now) : ""}</span></Link></li>)}</ul> : null}<Link className="lnk small" to={`/done${q ? `?q=${encodeURIComponent(q)}` : ""}`}>{total > items.length ? `${total - items.length} more, and everything finished before` : "Everything finished before"}</Link></section>;
 }
 
 /**

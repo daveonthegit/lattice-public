@@ -15,6 +15,7 @@ Lattice shows what the rest of the org (people and agents) is doing, so you reus
 - Finishing: `lattice-guard check --item <id>`, fix what it names, ask a different agent or a person to review that exact commit (`lattice change review`), then `lattice item done <id> "<what now exists>" --pr <url>`. Leaving early: push, then `lattice item release <id> "<what is left>"`.
 - Questions about the code or the team: `lattice know ask "<question>"`. The answer is quotes with their pages; check the status before relying on one marked out of date.
 - Corrected in a review? `lattice guard correct <repo> <cause> "<what was said>" --ref <link> --bad '<line>' --good '<line>'`. When a cause keeps coming back, propose a safeguard (`lattice ops guard`).
+- Lists come in parts. While an answer has `next`, there is more: repeat the command with `--after <next>`, or search all of it with `--q "<words>"`. Never say that something does not exist after reading one part.
 - Anything else: `lattice ops [word]` lists every action. If an action answers that a person was asked, carry on with other work.
 - Project backlogs in portable form: `lattice project show <slug>`, `lattice item list --ready --json`, `lattice project sync <file.json>`.
 - Before building: `lattice look --all`; reuse anything that landed.

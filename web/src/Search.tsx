@@ -2,7 +2,8 @@ import { useQuery } from "convex/react";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../convex/_generated/api";
-import { kindName, pageUrl, stageName, type ItemView, type PageRef } from "./bits";
+import { fit } from "../../convex/lib/similar";
+import { kindName, pageUrl, stageName, type PageRef } from "./bits";
 import { useApp, useWho } from "./ctx";
 import { useRead } from "./ops";
 import { when } from "./format";
@@ -101,7 +102,7 @@ function KnowledgeResults({ q }: { q: string }) {
   }
   return (
     <>
-      <p className="note" style={{ margin: "10px 0 0" }} role="status">{res.hits.length} page{res.hits.length === 1 ? "" : "s"}</p>
+      <p className="note" style={{ margin: "10px 0 0" }} role="status">{res.hits.length === 20 ? "The 20 closest pages. More words find others." : `${res.hits.length} page${res.hits.length === 1 ? "" : "s"}`}</p>
       <div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>
         {res.hits.map((h) => <KnowledgeHit key={h.path} h={h} />)}
       </div>
@@ -112,51 +113,38 @@ function KnowledgeResults({ q }: { q: string }) {
 /** A page, project, person or repository that can be opened by name. */
 export interface Place { name: string; kind: string; icon: string; to?: string; go?: () => void; also?: string }
 
-/** How well a name fits: 0 is the name itself, 3 a word somewhere inside it, 9 not at all. */
-export function fit(name: string, q: string): number {
-  const text = name.toLowerCase(), want = q.toLowerCase().trim();
-  if (text === want) return 0;
-  if (text.startsWith(want)) return 1;
-  const words = want.split(/\s+/).filter(Boolean);
-  if (words.every((w) => text.split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w)))) return 2;
-  if (words.every((w) => text.includes(w))) return 3;
-  // One wrong, missing or extra letter in a longer word still finds it.
-  return words.every((w) => text.split(/[^\p{L}\p{N}]+/u).some((x) => x.startsWith(w) || (w.length > 3 && [-1, 0, 1].some((d) => slip(w, x.slice(0, w.length + d)))))) ? 4 : 9;
-}
-function slip(a: string, b: string): boolean {
-  if (Math.abs(a.length - b.length) > 1) return false;
-  let n = 0;
-  while (n < a.length && a[n] === b[n]) n++;
-  return a.slice(n + 1) === b.slice(n + 1) || a.slice(n) === b.slice(n + 1) || a.slice(n + 1) === b.slice(n);
-}
 const best = <T,>(list: T[], name: (x: T) => string, q: string, most: number) =>
   list.map((x) => ({ x, at: fit(name(x), q) })).filter((r) => r.at < 9).sort((a, b) => a.at - b.at).slice(0, most);
 
-/** Grouped by kind. The group that holds the closest name comes first. */
+interface Hits { items: Array<{ id: string; n: number | null; title: string; state: string; owner?: string; near: number }>; total: number }
+interface AskHits { asks: Array<{ id: string; from: string; text: string; at: number }>; total: number }
+/** Grouped by kind. The group that holds the closest name comes first. A group that is cut says how many there are, and leads to all of them. */
 export function AllResults({ q, places }: { q: string; places: Place[] }) {
-  const { session, openNew } = useApp(), who = useWho(), now = Date.now();
-  const res = useQuery(api.web.search, { session, q }), stack = useRead<{ items: ItemView[] }>("stack.list"), pages = useRead<{ results: PageRef[] }>("know.search", { q }), rules = useRead<{ guards: Array<{ id: string; title: string; levelName: string }> }>("guard.list");
-  if (res === undefined || !stack || !pages || !rules) return <Skeleton />;
+  const { session, openNew } = useApp(), who = useWho(), now = Date.now(), to = encodeURIComponent(q);
+  const res = useQuery(api.web.search, { session, q }), work = useRead<Hits>("item.find", { q, limit: 6 }), closed = useRead<Hits>("item.find", { q, state: "closed", limit: 4 }), asks = useRead<AskHits>("ask.list", { q, limit: 4 }), answered = useRead<AskHits>("ask.list", { q, closed: true, days: 0, limit: 4 });
+  const pages = useRead<{ results: PageRef[]; total: number }>("know.search", { q, limit: 6 }), rules = useRead<{ guards: Array<{ id: string; title: string; levelName: string }> }>("guard.list");
+  if (res === undefined || !work || !closed || !asks || !answered || !pages || !rules) return <Skeleton />;
   if (!res.ok) return <Denied />;
-  const items = stack.ok ? stack.items : [], open = best(items, (i) => i.title, q, 6), named = new Set(open.map((r) => r.x.id));
-  const words = q.toLowerCase().split(/\s+/).filter(Boolean), about = items.filter((i) => !named.has(i.id) && words.every((w) => [i.title, i.repo, i.project, i.owner, ...i.areas].join(" ").toLowerCase().includes(w)));
-  const past = (res.workItems ?? []).filter((i) => !items.some((x) => x.id === i.itemId)).slice(0, 4);
-  const found = pages.ok ? pages.results.slice(0, 6) : [], guides = found.length ? [] : res.knowledge;
-  const goTo = places.map((p) => ({ x: p, at: Math.min(fit(p.name, q), p.also && fit(p.also, q) < 9 ? 3 : 9) })).filter((r) => r.at < 9).sort((a, b) => a.at - b.at).slice(0, 6);
-  const safe = best(rules.ok ? rules.guards : [], (g) => g.title, q, 4);
-  const work = (i: ItemView) => <Result key={i.id} to={`/a/${i.id}`} icon="checklist-minimalistic" title={i.title} from={`#${i.n} · ${stageName(i.state)} · ${i.owner ? who(i.owner) : "Free"}`} />;
+  const found = pages.ok ? pages.results : [], guides = found.length ? [] : res.knowledge;
+  const goAll = places.map((p) => ({ x: p, at: Math.min(fit(p.name, q), p.also && fit(p.also, q) < 9 ? 3 : 9) })).filter((r) => r.at < 9).sort((a, b) => a.at - b.at), goTo = goAll.slice(0, 6);
+  const repos = goAll.filter((r) => r.x.kind === "Repository").length, people = goAll.filter((r) => r.x.kind === "Person").length;
+  const safeAll = best(rules.ok ? rules.guards : [], (g) => g.title, q, Infinity), safe = safeAll.slice(0, 4);
+  const talk = [...(asks.ok ? asks.asks : []), ...(answered.ok ? answered.asks : [])], talks = (asks.ok ? asks.total : 0) + (answered.ok ? answered.total : 0);
+  const items = work.ok ? work.items : [], named = items.filter((i) => i.near < 8), about = items.filter((i) => i.near >= 8), row = (i: Hits["items"][number]) => <Result key={i.id} to={`/a/${i.id}`} icon="checklist-minimalistic" title={i.title} from={`#${i.n} · ${stageName(i.state)} · ${i.owner ? who(i.owner) : "Free"}`} />;
+  // Work whose name says it, and further down work that only has the words somewhere.
+  const all = (there: string, total: number, shown: number, what: string) => (total > shown ? <Link key="all" className="kall" to={there}>All {total} {what}</Link> : null), more = work.ok ? all(`/?q=${to}`, work.total, items.length, "open assignments") : null;
   const groups = [
-    { name: "Go to", at: goTo[0]?.at ?? 9, rows: goTo.map(({ x: p }) => p.to ? <Result key={p.kind + p.name} to={p.to} icon={p.icon} title={p.name} from={p.kind} /> : <button key={p.name} className="kitem" onClick={p.go}><Icon name={p.icon} /><div><div className="t">{p.name}</div><div className="from">{p.kind}</div></div></button>) },
-    { name: "Work", at: open[0]?.at ?? 9, rows: open.map((r) => work(r.x)) },
-    { name: "Knowledge", at: Math.min(4, ...found.map((p) => fit(p.title, q))), rows: [...found.map((p) => <Result key={p.id} to={pageUrl(p.id)} icon="notebook" title={p.title} from={`${kindName(p.kind)}${p.repo ? ` · ${p.repo}` : ""} · ${p.minutes} min`} />), ...guides.map((h) => <KnowledgeHit key={h.path} h={h} />)] },
-    { name: "Safeguards", at: safe[0]?.at ?? 9, rows: safe.map(({ x: g }) => <Result key={g.id} to={`/safeguards/${g.id}`} icon="shield-check" title={g.title} from={g.levelName} />) },
-    { name: "Questions", at: 5, rows: res.asks.slice(0, 4).map((a) => <Result key={a.askId} to={`/asks?id=${a.askId}`} icon="chat-round-dots" title={a.text} from={`Question from ${who(a.fromLogin, "you")} · ${when(a.createdAt, now)}`} />) },
-    { name: "Finished work", at: 6, rows: past.map((i) => <Result key={i.itemId} to={`/a/${i.itemId}`} icon="check-circle" title={i.title} from={stageName(i.state)} />) },
-    { name: "Related work", at: 7, rows: about.slice(0, 5).map(work) },
+    { name: "Go to", at: goTo[0]?.at ?? 9, rows: goTo.map(({ x: p }) => p.to ? <Result key={p.kind + p.name} to={p.to} icon={p.icon} title={p.name} from={p.kind} /> : <button key={p.name} className="kitem" onClick={p.go}><Icon name={p.icon} /><div><div className="t">{p.name}</div><div className="from">{p.kind}</div></div></button>), rest: goAll.length > goTo.length ? repos >= people ? all(`/repos?q=${to}`, repos, 0, repos === 1 ? "repository" : "repositories") : all(`/people?q=${to}`, people, 0, people === 1 ? "person" : "people") : null },
+    { name: "Work", at: named[0]?.near ?? 9, rows: named.map(row), rest: about.length ? null : more },
+    { name: "Knowledge", at: Math.min(4, ...found.map((p) => fit(p.title, q))), rows: [...found.map((p) => <Result key={p.id} to={pageUrl(p.id)} icon="notebook" title={p.title} from={`${kindName(p.kind)}${p.repo ? ` · ${p.repo}` : ""} · ${p.minutes} min`} />), ...guides.map((h) => <KnowledgeHit key={h.path} h={h} />)], rest: pages.ok ? all(`/knowledge?q=${to}`, pages.total, found.length, "pages") : null },
+    { name: "Safeguards", at: safe[0]?.at ?? 9, rows: safe.map(({ x: g }) => <Result key={g.id} to={`/safeguards/${g.id}`} icon="shield-check" title={g.title} from={g.levelName} />), rest: all("/safeguards", safeAll.length, safe.length, "safeguards") },
+    { name: "Questions", at: 5, rows: talk.slice(0, 4).map((a) => <Result key={a.id} to={`/asks?id=${a.id}`} icon="chat-round-dots" title={a.text} from={`Question from ${who(a.from, "you")} · ${when(a.at, now)}`} />), rest: all(`/asks?q=${to}`, talks, Math.min(4, talk.length), "questions") },
+    { name: "Finished work", at: 6, rows: closed.ok ? closed.items.map((i) => <Result key={i.id} to={`/a/${i.id}`} icon="check-circle" title={i.title} from={stageName(i.state)} />) : [], rest: closed.ok && closed.total > closed.items.length ? <Link key="all" className="kall" to={`/done?q=${to}`}>Search everything finished</Link> : null },
+    { name: "Related work", at: 7, rows: about.map(row), rest: more },
   ].filter((g) => g.rows.length).sort((a, b) => a.at - b.at);
   if (!groups.length) return <div className="found none"><p className="note" role="status">Nothing matches “{q}”. You can carry the words on:</p><div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>
     <Result to={`/asks?new=1&text=${encodeURIComponent(q)}`} icon="chat-round-line" title="Ask a teammate" from="They get your words as a question" />
     <button className="kitem shuts" onClick={() => openNew?.({ title: q })}><Icon name="plus" /><div><div className="t">Add it as an assignment</div><div className="from">You can change it before it is added</div></div></button></div></div>;
-  return <div className="found">{groups.map((g) => <section key={g.name} aria-label={g.name}><h3>{g.name}</h3><div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>{g.rows}</div></section>)}</div>;
+  return <div className="found">{groups.map((g) => <section key={g.name} aria-label={g.name}><h3>{g.name}</h3><div className="klist kn-results" style={{ gridTemplateColumns: "1fr" }}>{g.rows}{g.rest}</div></section>)}</div>;
 }
 const Result = ({ to, icon, title, from }: { to: string; icon: string; title: string; from: string }) => <Link className="kitem" to={to}><Icon name={icon} /><div><div className="t">{title}</div><div className="from">{from}</div></div></Link>;

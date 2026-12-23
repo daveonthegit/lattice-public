@@ -44,4 +44,10 @@ npm run web:verify
 npm run prepub:check -- --all-commits
 ```
 
+### Large workspaces are part of every UI review
+
+`tests/large.ts` plants a synthetic workspace with more than 130 repositories and 1,000 assignments, long names, long questions and repeated records. `tests/large.test.ts` follows every list to its end, and `tests/large.browser.mjs` opens every page on a desktop and a phone and fails when a page grows with the data, hides the navigation or lets someone answer a question they have not read whole.
+
+A design review or council that judges a page looks at it with this workspace as well as with the small team. A new page is added to `PAGES` in the browser suite, and a new list to the vitest suite. “Not tested with a long list” is an open finding, not a note.
+
 Keep PR descriptions sanitized (no internal paths, private links, or operational details) and have an independent reviewer verify both functionality and privacy of the exact outgoing commit SHA before pushing.
