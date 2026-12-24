@@ -4,19 +4,46 @@
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
-import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx } from "./_generated/server";
+import { internalAction, internalMutation, internalQuery, type ActionCtx, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { ACCESS_TTL_MS, atLeast, type Level } from "./lib/access";
 import { automationOn, notify } from "./lib/coord";
-import { HOUR_MS } from "./lib/constants";
+import { DAY_MS, HOUR_MS } from "./lib/constants";
 import { GH_HEADERS, getInstallationToken, readAppCredentials, signAppJwt } from "./lib/github";
 import { normalizeLogin, normalizeRepo } from "./lib/sanitize";
+import { stamp, withLastLook } from "./lib/stamps";
 import { loadTenantMembership } from "./lib/tenantScope";
 import { areasOf, commandsPage, conflictsAmong, MAX_PAGE_BYTES, MAX_PAGES_PER_REPO, mayRead, pageFrom, restate, type Draft } from "./lib/vault";
 
 const target = { tenant: v.string(), repo: v.string() };
 const level = v.union(v.literal("none"), v.literal("read"), v.literal("write"), v.literal("maintain"), v.literal("admin"));
+/** One answer from GitHub. `at`: when it was asked for. */
+const answer = v.object({ repo: v.string(), login: v.string(), level, at: v.optional(v.number()) });
+const requiredChecks = v.object({ branch: v.string(), names: v.optional(v.array(v.string())) });
 
 // ---- storage ------------------------------------------------------------------
+
+/** What a repository was like after its last whole read. Undefined `headSha`: read it again from the start. */
+export const lastRead = internalQuery({
+  args: target,
+  handler: async (ctx, a) => {
+    const s = await sourceOf(ctx, a.tenant, a.repo);
+    if (!s || s.state === "disconnected") return null;
+    return { owner: s.owner, connectedBy: s.connectedBy, claim: s.claim, asked: await lastChange(ctx, a.tenant), headSha: s.state === "ready" && !s.error && s.syncedAt !== undefined ? s.headSha : undefined };
+  },
+});
+
+/** Nothing was pushed since the last whole read: only notes that it was looked at. Refused when anything about it moved meanwhile. */
+export const same = internalMutation({
+  args: { ...target, claim: v.number(), headSha: v.string(), required: v.optional(v.boolean()), checks: v.optional(requiredChecks), access: answer, asked: v.number(), now: v.optional(v.number()) },
+  handler: async (ctx, a) => {
+    const now = a.now ?? Date.now(), s = await sourceOf(ctx, a.tenant, a.repo);
+    if (!s || s.claim !== a.claim || s.state !== "ready" || s.error || s.headSha !== a.headSha) return { ok: false };
+    await stamp(ctx, a.tenant, "source", a.repo, now);
+    if (a.required !== undefined || a.checks) await setRequired(ctx, a.tenant, a.repo, a.required, now, a.checks);
+    await keepAnswers(ctx, a.tenant, [a.access], now, a.asked);
+    return { ok: true };
+  },
+});
 
 export const begin = internalMutation({
   args: { ...target, now: v.optional(v.number()) },
@@ -26,11 +53,11 @@ export const begin = internalMutation({
     const claim = s.claim + 1;
     await ctx.db.patch(s._id, { state: "reading", startedAt: a.now ?? Date.now(), claim, error: undefined });
     const pages = await ctx.db.query("vault_pages").withIndex("by_repo", (q) => q.eq("tenant", a.tenant).eq("repo", a.repo)).collect();
-    return { owner: s.owner, dir: s.dir, headSha: s.syncedAt ? s.headSha : undefined, connectedBy: s.connectedBy, claim, known: pages.filter((p) => p.path).map((p) => ({ path: p.path, sha: p.sha, code: p.codePaths.map((c) => c.path) })) };
+    return { asked: await lastChange(ctx, a.tenant), owner: s.owner, dir: s.dir, headSha: s.syncedAt ? s.headSha : undefined, connectedBy: s.connectedBy, claim, known: pages.filter((p) => p.path).map((p) => ({ path: p.path, sha: p.sha, code: p.codePaths.map((c) => c.path) })) };
   },
 });
 
-const sourceOf = (ctx: { db: MutationCtx["db"] }, tenant: string, repo: string) =>
+const sourceOf = (ctx: { db: QueryCtx["db"] }, tenant: string, repo: string) =>
   ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", tenant).eq("repo", repo)).first();
 
 const draft = v.object({
@@ -58,7 +85,7 @@ export const put = internalMutation({
 });
 
 export const finish = internalMutation({
-  args: { ...target, claim: v.number(), headSha: v.string(), paths: v.array(v.string()), code: v.array(v.object({ path: v.string(), sha: v.string() })), areas: v.array(v.object({ path: v.string(), files: v.number() })), required: v.optional(v.boolean()), checks: v.optional(v.object({ branch: v.string(), names: v.optional(v.array(v.string())) })), now: v.optional(v.number()) },
+  args: { ...target, claim: v.number(), headSha: v.string(), paths: v.array(v.string()), code: v.array(v.object({ path: v.string(), sha: v.string() })), areas: v.array(v.object({ path: v.string(), files: v.number() })), required: v.optional(v.boolean()), checks: v.optional(requiredChecks), now: v.optional(v.number()) },
   handler: async (ctx, a) => {
     const now = a.now ?? Date.now(), s = await sourceOf(ctx, a.tenant, a.repo);
     if (!s || s.claim !== a.claim || s.state !== "reading") return { ok: false as const };
@@ -71,7 +98,9 @@ export const finish = internalMutation({
       // A decision may name its successor by number only: find the page that is meant.
       const by = p.supersededBy && !own.some((o) => o.pageId === p.supersededBy) ? own.find((o) => o.kind === "decision" && o !== p && o.path.includes(p.supersededBy!.split(":")[1]!))?.pageId : p.supersededBy;
       const codePaths = p.codePaths.map((c) => ({ ...c, now: shas.get(c.path) ?? "gone" }));
-      await ctx.db.patch(p._id, { codePaths, supersededBy: by, conflicts: clash.flatMap((x) => (x.a === p.pageId ? [{ pageId: x.b, why: x.why }] : [])), ...restate({ ...p, codePaths }, () => null) });
+      const { status, why } = restate({ ...p, codePaths }, () => null), next = { codePaths, supersededBy: by, conflicts: clash.flatMap((x) => (x.a === p.pageId ? [{ pageId: x.b, why: x.why }] : [])), status, why };
+      // Most pages are as they were. Writing them again would make every open page load again.
+      if (Object.entries(next).some(([k, x]) => !alike(x, p[k as keyof typeof next]))) await ctx.db.patch(p._id, next);
     }
     const changed = await restateArticles(ctx, a.tenant);
     await ctx.db.patch(s._id, { state: "ready", headSha: a.headSha, syncedAt: now, error: undefined, pages: own.filter((p) => p.path).length, held: own.reduce((n, p) => n + p.held, 0), areas: a.areas });
@@ -80,6 +109,9 @@ export const finish = internalMutation({
     return { ok: true as const, pages: own.length, changed };
   },
 });
+
+/** The same value, whatever order the fields of an object came in. */
+const alike = (x: unknown, y: unknown): boolean => x === y || (!!x && !!y && typeof x === "object" && typeof y === "object" && [...new Set([...Object.keys(x), ...Object.keys(y)])].every((k) => alike((x as Record<string, unknown>)[k], (y as Record<string, unknown>)[k])));
 
 async function dropPage(ctx: MutationCtx, p: Doc<"vault_pages">) {
   const text = await ctx.db.query("vault_texts").withIndex("by_pageId", (q) => q.eq("tenant", p.tenant).eq("pageId", p.pageId)).first();
@@ -137,38 +169,118 @@ export const forget = internalMutation({
   },
 });
 
-export const setAccess = internalMutation({
-  args: { tenant: v.string(), rows: v.array(v.object({ repo: v.string(), login: v.string(), level })), now: v.optional(v.number()) },
-  handler: async (ctx, a) => {
-    const checkedAt = a.now ?? Date.now();
-    for (const r of a.rows) {
-      const login = normalizeLogin(r.login);
-      const old = (await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", a.tenant).eq("login", login)).collect()).find((x) => x.repo === r.repo);
-      if (old) await ctx.db.patch(old._id, { level: r.level, checkedAt });
-      else await ctx.db.insert("repo_access", { tenant: a.tenant, repo: r.repo, login, level: r.level, checkedAt });
+type Answer = { repo: string; login: string; level: Level; at?: number };
+/**
+ * An unchanged answer is written down again only when it is this old. Each write
+ * makes every page that person has open load again, and an answer counts for
+ * ACCESS_TTL_MS: with an hourly round, one that GitHub cannot repeat still holds for three hours or more.
+ */
+export const RENEW_MS = 2.5 * HOUR_MS;
+type Kept = Pick<Doc<"repo_access">, "level" | "checkedAt">;
+const isNews = (old: Kept | undefined, r: { level: Level; at: number }) => {
+  if (!old) return true;
+  if (old.level === r.level) return r.at - old.checkedAt >= RENEW_MS;
+  // Two rounds can overlap. The older answer may close something, but never open it again.
+  return !atLeast(r.level, old.level) || r.at >= old.checkedAt;
+};
+
+/** The number of the last report about access in this organization. */
+const lastChange = async (ctx: { db: QueryCtx["db"] }, tenant: string) =>
+  (await ctx.db.query("access_changes").withIndex("by_n", (q) => q.eq("tenant", tenant)).order("desc").first())?.n ?? 0;
+
+/**
+ * Keeps GitHub's answers in one go, and writes only what is news. `asked` is the
+ * last report that was known before GitHub was asked: whatever was reported since
+ * may be newer than these answers, and is asked about again by itself.
+ */
+async function keepAnswers(ctx: MutationCtx, tenant: string, rows: Answer[], now: number, asked?: number): Promise<number> {
+  const since = asked === undefined ? [] : await ctx.db.query("access_changes").withIndex("by_n", (q) => q.eq("tenant", tenant).gt("n", asked)).collect();
+  const by = new Map<string, Array<{ repo: string; level: Level; at: number }>>();
+  for (const r of rows) {
+    const login = normalizeLogin(r.login);
+    if (since.some((x) => (!x.repo || x.repo === r.repo) && (!x.login || x.login === login))) continue;
+    by.set(login, [...(by.get(login) ?? []), { repo: r.repo, level: r.level, at: r.at ?? now }]);
+  }
+  let written = 0;
+  for (const [login, answers] of by) {
+    const known = new Map((await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", tenant).eq("login", login)).collect()).map((x) => [x.repo, x]));
+    for (const r of answers) {
+      const old = known.get(r.repo);
+      if (!isNews(old, r)) continue;
+      if (old) await ctx.db.patch(old._id, { level: r.level, checkedAt: r.at });
+      else await ctx.db.insert("repo_access", { tenant, repo: r.repo, login, level: r.level, checkedAt: r.at });
+      written++;
     }
+  }
+  return written;
+}
+
+export const setAccess = internalMutation({
+  args: { tenant: v.string(), rows: v.array(answer), asked: v.optional(v.number()), now: v.optional(v.number()) },
+  handler: async (ctx, a) => { await keepAnswers(ctx, a.tenant, a.rows, a.now ?? Date.now(), a.asked); },
+});
+
+/** What is known already, for one repository or one person. */
+export const knownAccess = internalQuery({
+  args: { tenant: v.string(), repo: v.string(), login: v.optional(v.string()) },
+  handler: async (ctx, a) => {
+    const rows = a.login ? await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", a.tenant).eq("login", a.login!)).collect() : await ctx.db.query("repo_access").withIndex("by_repo", (q) => q.eq("tenant", a.tenant).eq("repo", a.repo)).collect();
+    return rows.map((r) => ({ repo: r.repo, login: r.login, level: r.level, checkedAt: r.checkedAt }));
   },
 });
 
 /** GitHub said something about access changed: forget what we knew, then ask again. */
 export const accessChanged = internalMutation({
-  args: { tenant: v.string(), repo: v.optional(v.string()), login: v.optional(v.string()) },
+  args: { tenant: v.string(), repo: v.optional(v.string()), login: v.optional(v.string()), now: v.optional(v.number()) },
   handler: async (ctx, a) => {
     const login = a.login && normalizeLogin(a.login);
     const rows = login ? await ctx.db.query("repo_access").withIndex("by_login", (q) => q.eq("tenant", a.tenant).eq("login", login)).collect()
       : a.repo ? await ctx.db.query("repo_access").withIndex("by_repo", (q) => q.eq("tenant", a.tenant).eq("repo", a.repo!)).collect()
         : await ctx.db.query("repo_access").withIndex("by_repo", (q) => q.eq("tenant", a.tenant)).collect();
     for (const r of rows) if ((!a.repo || r.repo === a.repo) && r.level !== "none") await ctx.db.delete(r._id);
+    // Answers that are on their way now may be from before this. A round never takes a day, so older reports can go.
+    const now = a.now ?? Date.now();
+    await ctx.db.insert("access_changes", { tenant: a.tenant, n: (await lastChange(ctx, a.tenant)) + 1, repo: a.repo, login: login || undefined, at: now });
+    for (const x of await ctx.db.query("access_changes").withIndex("by_n", (q) => q.eq("tenant", a.tenant)).take(20)) if (x.at < now - DAY_MS) await ctx.db.delete(x._id);
     await ctx.scheduler.runAfter(0, internal.vaultSync.refreshAccess, { tenant: a.tenant, login, repo: a.repo });
   },
 });
 
+/** How long the hourly round uses the same list of people. */
+export const ROSTER_MS = 5.5 * HOUR_MS;
+const rosterOf = (ctx: { db: QueryCtx["db"] }, tenant: string) => ctx.db.query("rosters").withIndex("by_tenant", (q) => q.eq("tenant", tenant)).first();
+
+/**
+ * Everyone who was named anywhere when the list was made, and everyone who signed in since.
+ * Undefined when the list is missing or too old. Whoever is missing from it has never
+ * signed in: until GitHub was asked about them nothing is open to them, and signing in asks at once.
+ */
+async function listed(ctx: QueryCtx, tenant: string, now: number): Promise<string[] | undefined> {
+  const roster = await rosterOf(ctx, tenant);
+  if (!roster || now - roster.at >= ROSTER_MS) return undefined;
+  const [tokens, sessions] = await Promise.all([
+    ctx.db.query("tokens").withIndex("by_tenant", (q) => q.eq("tenant", tenant)).collect(),
+    ctx.db.query("sessions").withIndex("by_tenant", (q) => q.eq("tenant", tenant)).collect(),
+  ]);
+  return [...new Set([...roster.logins, ...[...tokens, ...sessions].filter((s) => s.revokedAt === undefined).map((s) => normalizeLogin(s.login))])].filter((l) => l !== "lattice");
+}
+
+export const keepRoster = internalMutation({
+  args: { tenant: v.string(), logins: v.array(v.string()), now: v.optional(v.number()) },
+  handler: async (ctx, a) => {
+    const row = { tenant: a.tenant, logins: a.logins, at: a.now ?? Date.now() }, old = await rosterOf(ctx, a.tenant);
+    if (old) await ctx.db.patch(old._id, row); else await ctx.db.insert("rosters", row);
+  },
+});
+
+/** What to ask GitHub. `hourly`: the list of people may be a few hours old. `whole`: it was made just now. */
 export const accessPlan = internalQuery({
-  args: { tenant: v.string(), login: v.optional(v.string()), repo: v.optional(v.string()) },
+  args: { tenant: v.string(), login: v.optional(v.string()), repo: v.optional(v.string()), hourly: v.optional(v.boolean()), now: v.optional(v.number()) },
   handler: async (ctx, a) => {
     const sources = (await ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", a.tenant)).collect()).filter((s) => !a.repo || s.repo === a.repo);
-    const logins = a.login ? [normalizeLogin(a.login)] : [...(await loadTenantMembership(ctx, a.tenant)).authorizedLogins].filter((l) => l !== "lattice");
-    return { repos: sources.map((s) => ({ owner: s.owner, repo: s.repo })), logins };
+    const some = a.login ? [normalizeLogin(a.login)] : a.hourly ? await listed(ctx, a.tenant, a.now ?? Date.now()) : undefined;
+    const logins = some ?? [...(await loadTenantMembership(ctx, a.tenant)).authorizedLogins].filter((l) => l !== "lattice");
+    return { repos: sources.map((s) => ({ owner: s.owner, repo: s.repo })), logins, whole: !some, asked: await lastChange(ctx, a.tenant) };
   },
 });
 
@@ -212,6 +324,9 @@ export const onInstalled = internalMutation({
 
 // ---- GitHub ---------------------------------------------------------------------
 
+/** As many answers as one write takes, well inside what a mutation may do. */
+const MOST_ANSWERS = 1000;
+
 class GitHubError extends Error { constructor(readonly status: number, readonly say: string) { super(say); } }
 function client(token: string) {
   return async function get(path: string): Promise<any> {
@@ -248,9 +363,29 @@ async function requiredNames(get: Get, repo: string, name: string, branch: any):
   } catch (e) { if (e instanceof GitHubError) return undefined; throw e; }
 }
 
+async function rulesFor(get: Get, repo: string, name: string, branch: any): Promise<{ required?: boolean; checks: { branch: string; names?: string[] } }> {
+  const status = branch.protection?.required_status_checks;
+  const required: boolean | undefined = branch.protected === false ? false : status ? [...(status.contexts ?? []), ...(status.checks ?? []).map((x: any) => x.context)].includes("lattice-safeguards") : undefined;
+  return { required, checks: { branch: name, names: await requiredNames(get, repo, name, branch) } };
+}
+
+/** Whether the repository is still at the commit that was read whole. Then no page is read, claimed or written. */
+async function unchanged(ctx: ActionCtx, a: { tenant: string; repo: string }, last: { owner: string; connectedBy: string; claim: number; asked: number; headSha: string }): Promise<boolean> {
+  const creds = readAppCredentials(process.env), token = creds && (await getInstallationToken(creds, { owner: last.owner, repo: a.repo }, Date.now()));
+  if (!token) return false;
+  const get = client(token), repo = at(last.owner, a.repo), checkedAt = Date.now(), mine = await levelOf(get, last.owner, a.repo, last.connectedBy);
+  if (!atLeast(mine, "read")) return false;
+  const name = String((await get(repo)).default_branch), branch = await get(`${repo}/branches/${encodeURIComponent(name)}`);
+  if (branch.commit.sha !== last.headSha) return false;
+  return (await ctx.runMutation(internal.vaultSync.same, { ...a, claim: last.claim, headSha: last.headSha, ...(await rulesFor(get, repo, name, branch)), asked: last.asked, access: { repo: a.repo, login: last.connectedBy, level: mine, at: checkedAt } })).ok;
+}
+
 export const syncRepo = internalAction({
   args: target,
   handler: async (ctx, a): Promise<{ ok: boolean; why?: string; read?: number }> => {
+    const last = await ctx.runQuery(internal.vaultSync.lastRead, a);
+    if (last?.headSha && (await unchanged(ctx, a, { ...last, headSha: last.headSha }).catch(() => false))) return { ok: true, read: 0 };
+    // From here on, what GitHub says is asked after the claim: a slow run never has an older answer under a newer claim.
     const job = await ctx.runMutation(internal.vaultSync.begin, a);
     if (!job) return { ok: false, why: "not_connected" };
     const stop = async (error: string, closed = false) => { await ctx.runMutation(internal.vaultSync.failed, { ...a, claim: job.claim, error, closed }); return { ok: false, why: error }; };
@@ -260,14 +395,12 @@ export const syncRepo = internalAction({
       const token = await getInstallationToken(creds, { owner: job.owner, repo: a.repo }, Date.now());
       if (!token) return await stop("The GitHub App could not open this repository. Check that it is installed there.");
       const get = client(token);
-      const mine = await levelOf(get, job.owner, a.repo, job.connectedBy);
+      const checkedAt = Date.now(), mine = await levelOf(get, job.owner, a.repo, job.connectedBy);
       if (!atLeast(mine, "read")) return await stop(`${job.connectedBy} cannot open this repository on GitHub.`, true);
       const info = await get(at(job.owner, a.repo));
       const branch = await get(`${at(job.owner, a.repo)}/branches/${encodeURIComponent(info.default_branch)}`);
       const headSha: string = branch.commit.sha;
-      const status = branch.protection?.required_status_checks;
-      const required: boolean | undefined = branch.protected === false ? false : status ? [...(status.contexts ?? []), ...(status.checks ?? []).map((x: any) => x.context)].includes("lattice-safeguards") : undefined;
-      const checks = { branch: String(info.default_branch), names: await requiredNames(get, at(job.owner, a.repo), String(info.default_branch), branch) };
+      const { required, checks } = await rulesFor(get, at(job.owner, a.repo), String(info.default_branch), branch);
       const tree = await get(`${at(job.owner, a.repo)}/git/trees/${headSha}?recursive=1`);
       if (tree.truncated) return await stop("This repository has more files than GitHub lists at once. Connect one folder of it with dir.");
       const entries = tree.tree as Array<{ path: string; type: string; sha: string; size?: number }>;
@@ -309,7 +442,7 @@ export const syncRepo = internalAction({
       if (!job.headSha) await ctx.runAction(internal.vaultSync.refreshAccess, a);
       const done = await ctx.runMutation(internal.vaultSync.finish, { ...a, claim: job.claim, headSha, paths: [...kept], code: [...code].flatMap((path) => (shas.has(path) ? [{ path, sha: shas.get(path)! }] : [])).slice(0, 5000), areas: areasOf(entries.filter((e) => e.type === "blob").map((e) => e.path)), required, checks });
       if (!done.ok) return { ok: false, why: "overtaken" };
-      await ctx.runMutation(internal.vaultSync.setAccess, { tenant: a.tenant, rows: [{ repo: a.repo, login: job.connectedBy, level: mine }] });
+      await ctx.runMutation(internal.vaultSync.setAccess, { tenant: a.tenant, asked: job.asked, rows: [{ repo: a.repo, login: job.connectedBy, level: mine, at: checkedAt }] });
       return { ok: true, read: fresh.length };
     } catch (e) {
       return stop(e instanceof GitHubError ? e.say : "Reading stopped half way. It is tried again later.");
@@ -318,23 +451,43 @@ export const syncRepo = internalAction({
 });
 
 export const refreshAccess = internalAction({
-  args: { tenant: v.string(), login: v.optional(v.string()), repo: v.optional(v.string()) },
+  args: { tenant: v.string(), login: v.optional(v.string()), repo: v.optional(v.string()), hourly: v.optional(v.boolean()) },
   handler: async (ctx: ActionCtx, a): Promise<{ checked: number }> => {
     const creds = readAppCredentials(process.env);
     if (!creds) return { checked: 0 };
-    const plan: { repos: Array<{ owner: string; repo: string }>; logins: string[] } = await ctx.runQuery(internal.vaultSync.accessPlan, a);
-    let checked = 0;
+    const plan: { repos: Array<{ owner: string; repo: string }>; logins: string[]; whole: boolean; asked: number } = await ctx.runQuery(internal.vaultSync.accessPlan, { ...a, now: Date.now() });
+    if (a.hourly && plan.whole) await ctx.runMutation(internal.vaultSync.keepRoster, { tenant: a.tenant, logins: plan.logins });
+    let checked = 0, news: Array<Answer & { at: number }> = [], changed = false, kept = Date.now();
+    // One write for the whole round: each one makes every open page of these people load again.
+    const keep = async () => {
+      // By person, so that a very large round still touches each of them once or twice.
+      const rows = news.sort((x, y) => (x.login < y.login ? -1 : x.login > y.login ? 1 : 0)); news = []; changed = false; kept = Date.now();
+      for (let n = 0; n < rows.length; n += MOST_ANSWERS) await ctx.runMutation(internal.vaultSync.setAccess, { tenant: a.tenant, rows: rows.slice(n, n + MOST_ANSWERS), asked: plan.asked });
+    };
+    const know = (repo: string): Promise<Array<Kept & { repo: string; login: string }>> => ctx.runQuery(internal.vaultSync.knownAccess, { tenant: a.tenant, repo, login: a.login && plan.logins[0] });
+    // Everything about one person is one list. Everything about everyone is asked for a repository at a time.
+    const own = a.login && plan.repos.length ? await know(plan.repos[0]!.repo) : undefined;
     for (const r of plan.repos) {
       const token = await getInstallationToken(creds, r, Date.now()).catch(() => null);
       if (!token) continue; // the old answer runs out by itself
-      const get = client(token), rows: Array<{ repo: string; login: string; level: Level }> = [];
+      const get = client(token), known = new Map((own ?? await know(r.repo)).filter((x) => x.repo === r.repo).map((x) => [x.login, x]));
+      let lost = false;
       for (let n = 0; n < plan.logins.length; n += 5) {
-        const part = await Promise.allSettled(plan.logins.slice(n, n + 5).map(async (login) => ({ repo: r.repo, login, level: await levelOf(get, r.owner, r.repo, login) })));
-        for (const p of part) if (p.status === "fulfilled") rows.push(p.value);
+        const part = await Promise.allSettled(plan.logins.slice(n, n + 5).map(async (login) => ({ repo: r.repo, login, at: Date.now(), level: await levelOf(get, r.owner, r.repo, login) })));
+        for (const p of part) {
+          if (p.status !== "fulfilled") continue;
+          checked++;
+          const old = known.get(p.value.login);
+          if (!isNews(old, p.value)) continue;
+          news.push(p.value);
+          changed ||= old?.level !== p.value.level;
+          lost ||= p.value.level === "none" ? old?.level !== "none" : !!old && !atLeast(p.value.level, old.level);
+        }
       }
-      if (rows.length) await ctx.runMutation(internal.vaultSync.setAccess, { tenant: a.tenant, rows });
-      checked += rows.length;
+      // Lost access closes at once. New access waits a few seconds for more of it, and a mere confirmation until the end or a minute.
+      if (lost || (news.length && Date.now() - kept > (changed ? 5_000 : 60_000))) await keep();
     }
+    await keep();
     return { checked };
   },
 });
@@ -368,7 +521,7 @@ export const upkeep = internalAction({
   args: {},
   handler: async (ctx): Promise<void> => {
     for (const tenant of await ctx.runQuery(internal.vaultSync.tenants, {})) {
-      await ctx.runAction(internal.vaultSync.refreshAccess, { tenant });
+      await ctx.runAction(internal.vaultSync.refreshAccess, { tenant, hourly: true });
       for (const repo of await ctx.runQuery(internal.vaultSync.oldSources, { tenant })) await ctx.runAction(internal.vaultSync.syncRepo, { tenant, repo });
     }
   },
@@ -378,7 +531,7 @@ export const oldSources = internalQuery({
   handler: async (ctx, a): Promise<string[]> => {
     if (!(await automationOn(ctx, a.tenant, "vault"))) return [];
     const now = a.now ?? Date.now();
-    return (await ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", a.tenant)).collect())
+    return (await withLastLook(ctx, a.tenant, await ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", a.tenant)).collect()))
       .filter((s) => (s.state === "ready" && now - (s.syncedAt ?? 0) > ACCESS_TTL_MS) || (s.state === "failed" && now - (s.startedAt ?? 0) > HOUR_MS) || (s.state === "reading" && now - (s.startedAt ?? 0) > HOUR_MS / 2) || s.state === "waiting")
       .sort((x, y) => (x.syncedAt ?? 0) - (y.syncedAt ?? 0)).slice(0, 5).map((s) => s.repo);
   },

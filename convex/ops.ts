@@ -7,6 +7,7 @@ import { ACCESS_TTL_MS } from "./lib/access";
 import { sweepAsks } from "./lib/asks";
 import { automationOn, notify, OFFER_TTL_MS } from "./lib/coord";
 import { DAY_MS } from "./lib/constants";
+import { remember } from "./lib/remember";
 import { Refused, runRead, runWrite } from "./lib/ops";
 import { sweepRuns } from "./lib/ops/run";
 import type { Caller, Outcome } from "./lib/ops/types";
@@ -35,8 +36,8 @@ async function settle(run: () => Promise<Outcome>): Promise<Outcome> {
 export const read = query({
   args: { session: v.string(), ...call },
   handler: async (ctx, a): Promise<Outcome> => {
-    const me = await viewer(ctx, a.session);
-    return me ? runRead(ctx, me, a.op, a.args) : SIGNED_OUT;
+    const db = remember(ctx), me = await viewer(db, a.session);
+    return me ? runRead(db, me, a.op, a.args) : SIGNED_OUT;
   },
 });
 
@@ -54,7 +55,7 @@ const agent = (a: { tenant: string; login: string; actor: string; now?: number; 
 
 export const readAs = internalQuery({
   args: { ...who, ...call, claim, now: v.optional(v.number()) },
-  handler: (ctx, a): Promise<Outcome> => runRead(ctx, agent(a), a.op, a.args),
+  handler: (ctx, a): Promise<Outcome> => runRead(remember(ctx), agent(a), a.op, a.args),
 });
 export const actAs = internalMutation({
   args: { ...who, ...call, claim, key: v.optional(v.string()), now: v.optional(v.number()) },
