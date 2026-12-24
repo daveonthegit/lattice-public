@@ -5,6 +5,8 @@ import type { QueryCtx } from "../../_generated/server";
 import { pagesFor, shutRepos } from "../access";
 import { filesOf, samePlace } from "../coord";
 import { coverage, words } from "../similar";
+import { factsAbout } from "./fact";
+import { talksAbout } from "./talk";
 import type { Caller } from "./types";
 
 type Page = Doc<"vault_pages">;
@@ -45,7 +47,9 @@ export async function guardsFor(ctx: { db: QueryCtx["db"] }, c: { tenant: string
 export async function briefFor(ctx: QueryCtx, c: Caller, item: Doc<"work_items">) {
   const [{ pages }, files, guards] = await Promise.all([pagesFor(ctx, c), filesOf(ctx, c.tenant, item.itemId), guardsFor(ctx, c, item.repo)]);
   const reading = readingFor(item, files.map((f) => f.path), pages).slice(0, 4);
+  const talks = await talksAbout(ctx, c, item.itemId), known = await factsAbout(ctx, c, item.projectId, { title: `${item.title} ${item.labels.join(" ")}`, id: item.itemId, talks: talks.map((t) => t.id) });
   return {
+    talks, known,
     reading: reading.map((r) => ({ ...pageRef(r.page), because: r.because })),
     readingMinutes: reading.reduce((n, r) => n + r.page.minutes, 0),
     guards: guards.map((g) => ({ id: g.guardId, title: g.title, remedy: g.remedy, level: g.level })),

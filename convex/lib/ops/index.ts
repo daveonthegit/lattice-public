@@ -3,6 +3,7 @@
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { notify } from "../coord";
 import { sha256Hex } from "../ids";
+import { FACT_OPS } from "./fact";
 import { GUARDS, sightOf } from "./guards";
 import { HANDLE } from "./handle";
 import { KNOW } from "./know";
@@ -10,6 +11,7 @@ import { approvalView, askForApproval, PEOPLE } from "./people";
 import { PLAN } from "./plan";
 import { ROADMAP } from "./roadmap";
 import { checkArgs, fail, inputSchema, opt, pick, str, usage, write, type Caller, type Op, type Outcome } from "./types";
+import { TALK_OPS } from "./talk";
 import { TEAM } from "./team";
 import { WORK } from "./work";
 
@@ -36,7 +38,7 @@ const DECIDE: Op = write({
   },
 });
 
-export const ALL: Op[] = [...WORK, ...ROADMAP, ...PLAN, ...KNOW, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
+export const ALL: Op[] = [...WORK, ...ROADMAP, ...PLAN, ...KNOW, ...FACT_OPS, ...TALK_OPS, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
 export const OPS = new Map(ALL.map((o) => [o.name, o]));
 
 /** Plain descriptions of every action, for command line help and tool lists. */

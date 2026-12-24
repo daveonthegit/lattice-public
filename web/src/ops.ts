@@ -51,13 +51,13 @@ function carryOn(from: HTMLElement | null) {
 export function useAct() {
   const { session, toast } = useApp(), named = useNamed();
   const send = useMutation(api.ops.act);
-  return useCallback(async (op: string, args: Args = {}, how: { quiet?: boolean; undo?: { op: string; args: Args } } = {}): Promise<Reply> => {
+  return useCallback(async (op: string, args: Args = {}, how: { quiet?: boolean; /** The page itself says why it was refused. */ own?: boolean; undo?: { op: string; args: Args } } = {}): Promise<Reply> => {
     let r: Reply;
     const from = document.activeElement as HTMLElement | null;
     try { r = (await send({ session, op, args: clean(args), key: newKey() })) as Reply; } catch (e) {
       r = e instanceof ConvexError ? ((typeof e.data === "string" ? JSON.parse(e.data) : e.data) as Reply) : { ok: false, error: "offline", say: "Lattice did not answer. Look again before you retry." };
     }
-    if (!r.ok) toast(named(r.say ?? "That did not work.")); else carryOn(from);
+    if (!r.ok) { if (!how.own) toast(named(r.say ?? "That did not work.")); } else carryOn(from);
     const undo = how.undo ?? (r.undo as { op: string; args: Args } | undefined);
     if (r.ok && !how.quiet && r.say) toast(brief(named(r.say)), undo && { label: "Undo", run: () => void send({ session, ...undo!, key: newKey() }).then((x) => { const back = x as Reply; toast(!back.ok ? named(back.say ?? "Could not undo that.") : undo!.op === "item.move" ? `Undone. Back at #${undo!.args.to}.` : brief(named(`Undone. ${back.say ?? ""}`))); giveBack(from); }, () => toast("Could not undo that.")) });
     return r;

@@ -491,4 +491,89 @@ export const coordTables = {
     .index("by_sha", ["tenant", "repo", "sha"])
     .index("by_item", ["tenant", "itemId"])
     .index("by_at", ["tenant", "at"]),
+
+  // One thing the team knows, in a sentence, with where it comes from. What an
+  // agent is unsure about, or what looks personal, is "held": only the person it
+  // acts for can see it, until they share it or keep it to themselves.
+  facts: defineTable({
+    tenant: v.string(),
+    factId: v.string(),
+    /** Empty for what holds everywhere in the organization. */
+    projectId: v.optional(v.string()),
+    about: v.string(),
+    text: v.string(),
+    state: v.union(v.literal("held"), v.literal("private"), v.literal("shared"), v.literal("replaced")),
+    heldWhy: v.optional(v.string()),
+    /** The person it is credited to, and the hand that wrote it: `<login>/<agent>`. */
+    login: v.string(),
+    by: v.string(),
+    at: v.number(),
+    /** Others who said the same thing. */
+    also: v.array(v.object({ by: v.string(), at: v.number() })),
+    sources: v.array(v.object({ kind: v.union(v.literal("page"), v.literal("link"), v.literal("item"), v.literal("talk")), ref: v.string(), title: v.string(), sha: v.optional(v.string()) })),
+    /** Repositories of its pages: only a fresh yes from GitHub to every one of them opens it. */
+    citeRepos: v.array(v.string()),
+    /** Repositories of its assignments and conversations: closed like the work in them. */
+    repos: v.array(v.string()),
+    /** Shared facts that say something else about the same thing. Both stay until it is settled. */
+    rivals: v.array(v.string()),
+    /** Facts that someone said hold beside this one. */
+    beside: v.array(v.string()),
+    replacedBy: v.optional(v.string()),
+    until: v.optional(v.number()),
+    /** A person's login, or `<login>/<agent>`: what an agent confirmed never reads as a person's word. */
+    checkedBy: v.optional(v.string()),
+    checkedAt: v.optional(v.number()),
+    checkedWhy: v.optional(v.string()),
+    doubt: v.optional(v.object({ by: v.string(), why: v.string(), at: v.number() })),
+  })
+    .index("by_factId", ["tenant", "factId"])
+    .index("by_state", ["tenant", "state"])
+    .index("by_login", ["tenant", "login"]),
+
+  // A conversation of a project, for people and agents together. It needs no
+  // assignment; when it turns into work, it belongs to exactly one.
+  talks: defineTable({
+    tenant: v.string(),
+    talkId: v.string(),
+    projectId: v.string(),
+    title: v.string(),
+    login: v.string(),
+    by: v.string(),
+    at: v.number(),
+    lastAt: v.number(),
+    lines: v.number(),
+    people: v.array(v.string()),
+    /** Only for those who may open these repositories. */
+    repos: v.array(v.string()),
+    waitsFor: v.optional(v.string()),
+    /** The line that asked for them. */
+    waitsSince: v.optional(v.string()),
+    itemId: v.optional(v.string()),
+    workBy: v.optional(v.string()),
+    workAt: v.optional(v.number()),
+    closedBy: v.optional(v.string()),
+    closedAt: v.optional(v.number()),
+  })
+    .index("by_talkId", ["tenant", "talkId"])
+    .index("by_project", ["tenant", "projectId", "lastAt"])
+    .index("by_item", ["tenant", "itemId"])
+    .index("by_waitsFor", ["tenant", "waitsFor"]),
+
+  talk_lines: defineTable({
+    tenant: v.string(),
+    talkId: v.string(),
+    lineId: v.string(),
+    kind: v.union(v.literal("said"), v.literal("work"), v.literal("apart"), v.literal("closed"), v.literal("opened")),
+    by: v.string(),
+    text: v.string(),
+    itemId: v.optional(v.string()),
+    /** Taken back by whoever said it. The words are gone, not only hidden. */
+    gone: v.optional(v.boolean()),
+    /** The question this answered, open again if the answer is taken back. */
+    answers: v.optional(v.string()),
+    at: v.number(),
+  })
+    .index("by_talk", ["tenant", "talkId", "at"])
+    .index("by_lineId", ["tenant", "lineId"]),
 };

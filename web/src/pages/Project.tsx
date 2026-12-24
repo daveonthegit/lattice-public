@@ -14,7 +14,9 @@ import { Seat, shownOf } from "../Proof";
 import { Icon } from "../ui";
 import { Assignment, useAlone } from "./Assignment";
 import { InboxCards, type Inbox } from "./ForYou";
+import { Facts, Held, type FactView } from "./Facts";
 import { MoveMenu, scrollerOf, StackPage, useDrag } from "./Stack";
+import { Latest, Talk, Talks, type TalkView } from "./Talk";
 import { Answer } from "./Vault";
 
 type Filter = "all" | "active" | "ready" | "free";
@@ -23,7 +25,8 @@ interface Change { id: string; at: number; by: string; op: string; text: string;
 interface Person { login: string; lead: boolean; you: boolean; open: number; helping: number; done: number; agents: Array<{ agent: string; heardAt: number; presence: string; on: Array<{ id: string; title: string }>; onTotal: number }> }
 interface Opened {
   at: number; project: { id: string; name: string; status: string; goal?: string; /** Who last wrote the goal, person or agent. */ goalBy?: string; goalAt?: number; lead?: string }; now?: Goal; goals: Goal[]; counts: Record<Filter, number>; finished: number;
-  plan: ItemView[]; total: number; next?: string; needs: Pick<Inbox, "asks" | "requests" | "offers" | "approvals" | "yours" | "count">;
+  plan: ItemView[]; total: number; next?: string; needs: Pick<Inbox, "asks" | "requests" | "offers" | "approvals" | "yours" | "talks" | "held" | "count">;
+  talks: { total: number; rows: TalkView[] }; facts: { total: number; disputed: number; top: Array<FactView & { use?: false }> };
   changes: { days: number; rows: Change[]; total: number; routine: number; more?: boolean }; people: Person[];
   repos: Array<{ repo: string; access: "none" | "unknown" | "read" | "write"; say?: string; what?: string }>; knowledge: { total: number; check: number; /** What to read first. */ top: Array<Pick<Known, "id" | "title" | "standing" | "says">> };
 }
@@ -61,10 +64,10 @@ function Choose({ r, gone }: { r: { projects: Mine[]; total: number }; gone: boo
 
 // ---- the project ------------------------------------------------------------------
 
-export function ProjectPage({ tab = "plan" }: { tab?: "plan" | "knowledge" | "people" }) {
-  const { projectId = "", id } = useParams(), { org, viewer, openNew } = useApp(), nav = useNavigate(), narrow = useAlone(), [params] = useSearchParams();
+export function ProjectPage({ tab = "plan" }: { tab?: "plan" | "talk" | "knowledge" | "people" }) {
+  const { projectId = "", id, talkId } = useParams(), { org, viewer, openNew } = useApp(), nav = useNavigate(), narrow = useAlone(), [params] = useSearchParams();
   const r = useSteady(useRead<Opened>("project.open", { project: projectId })), base = `/p/${projectId}`, open = r?.ok && (r.project.status === "active" || r.project.status === "paused");
-  useTitle(id ? undefined : r?.ok ? r.project.name : "Project");
+  useTitle(id || talkId ? undefined : r?.ok ? r.project.name : "Project");
   useEffect(() => { if (open) keepLast(org, viewer, projectId); }, [open, org, viewer, projectId]);
   const close = useCallback(() => {
     nav({ pathname: base, search: params.toString() });
@@ -81,27 +84,27 @@ export function ProjectPage({ tab = "plan" }: { tab?: "plan" | "knowledge" | "pe
   const p = r.project, n = r.needs.count, at = tab === "plan" ? base : `${base}/${tab}`;
   const name = <h1><Link to={base} aria-current={!id && tab === "plan" ? "true" : undefined}><Tile id={p.id} name={p.name} big /><span>{p.name}</span></Link></h1>;
   const add = <button className="btn icon addto" aria-label="Add work" title="Add work" onClick={() => openNew?.({ project: p.id })}><Icon name="plus" /></button>;
-  const work = id ? <Assignment key={id} id={id} onClose={close} inPlan /> : null, page = tab === "knowledge" ? <Knowledge d={r} /> : tab === "people" ? <People d={r} /> : null;
+  const work = id ? <Assignment key={id} id={id} onClose={close} inPlan /> : talkId ? <Talk key={talkId} id={talkId} project={p.id} inside={narrow} /> : null, page = tab === "talk" ? <Talks project={p.id} name={p.name} /> : tab === "knowledge" ? <Knowledge d={r} /> : tab === "people" ? <People d={r} /> : null;
   // One thing at a time on a narrow window: the project, and the work in its place once it is opened.
   if (narrow) return (
-    <main className={`two proj one${id ? " has-open" : ""}`}>
+    <main className={`two proj one${work ? " has-open" : ""}`}>
       <div className="listside planpane">
         <header className="projhead">{name}{open ? add : null}</header>
-        <nav className="filters pages" aria-label={p.name}>{([[base, "Plan", 0], [`${base}/knowledge`, "Knowledge", r.knowledge.check], [`${base}/people`, "People", 0]] as const).map(([to, title, check]) => <Link key={to} to={to} aria-current={to === at ? "page" : undefined}>{title}{check ? <i className="dot1" title={`${check} to check`}><span className="sr-only">, {check} to check</span></i> : null}</Link>)}</nav>
-        {page ?? <><Purpose d={r} />{n ? <Strip needs={r.needs} at={r.at} name={p.name} /> : null}<Plan d={r} openId={id} heading /><Changes d={r} /></>}
+        <nav className="filters pages" aria-label={p.name}>{([[base, "Plan", ""], [`${base}/talk`, "Talk", r.needs.talks.length ? `${r.needs.talks.length} for you` : ""], [`${base}/knowledge`, "Knowledge", r.knowledge.check ? `${r.knowledge.check} to check` : ""], [`${base}/people`, "People", ""]] as const).map(([to, title, says]) => <Link key={to} to={to} aria-current={to === at ? "page" : undefined}>{title}{says ? <i className="dot1" title={says}><span className="sr-only">, {says}</span></i> : null}</Link>)}</nav>
+        {page ?? <><Purpose d={r} />{n ? <Strip needs={r.needs} at={r.at} name={p.name} /> : null}<Plan d={r} openId={id} heading /><div className="below"><Latest d={r} base={base} most={2} /><Known1 d={r} base={base} most={3} /></div><Changes d={r} /></>}
       </div>
-      <aside className="panelside" aria-label="Assignment">{work}</aside>
+      <aside className="panelside" aria-label={talkId ? "Conversation" : "Assignment"}>{work}</aside>
     </main>
   );
   return (
     <main className={`two proj wide2${id ? " has-open" : ""}`}>
       <section className="listside planpane ownscroll" aria-label="Plan"><header className="projhead">{name}{open ? add : null}</header><Plan d={r} openId={id} /></section>
-      <section className="panelside pane" key={id ?? tab} aria-label={work ? "Assignment" : page ? undefined : "About this project"}>
-        {work ?? (page ? <div className="about"><header className="panehead"><Link className="btn ghost backto" to={base}><Icon name="arrow-left" size="sm" />{p.name}</Link><h2>{tab === "knowledge" ? "Knowledge" : "People and agents"}</h2></header>{page}</div> : (
+      <section className="panelside pane" key={id ?? talkId ?? tab} aria-label={work ? talkId ? "Conversation" : "Assignment" : page ? undefined : "About this project"}>
+        {work ?? (page ? <div className="about"><header className="panehead"><Link className="btn ghost backto" to={base}><Icon name="arrow-left" size="sm" />{p.name}</Link><h2>{tab === "knowledge" ? "Knowledge" : tab === "talk" ? "Conversations" : "People and agents"}</h2></header>{page}</div> : (
           <div className="about">
             <Purpose d={r} />
             <section className="you needs" aria-labelledby={n ? "needs" : undefined}>{n ? <h2 id="needs">{n === 1 ? "One thing needs you" : `${n} things need you`}</h2> : <p className="calm" tabIndex={-1}><Icon name="check-circle" size="sm" />Nothing here waits for you.</p>}<InboxCards inbox={r.needs} at={r.at} one /></section>
-            <div className="duo"><Around d={r} base={base} /><Known1 d={r} base={base} /></div>
+            <Latest d={r} base={base} /><div className="duo"><Known1 d={r} base={base} /><Around d={r} base={base} /></div>
             <Changes d={r} />
           </div>))}
       </section>
@@ -149,9 +152,15 @@ function Around({ d, base }: { d: Opened; base: string }) {
   );
 }
 
-/** The few pages to read first. Each says how far to trust it. */
-function Known1({ d, base }: { d: Opened; base: string }) {
-  const k = d.knowledge, more = k.total - k.top.length;
+/** What to know before anything else. Until something is known, the few pages to read first. */
+function Known1({ d, base, most = 4 }: { d: Opened; base: string; most?: number }) {
+  const k = d.knowledge, f = d.facts, more = k.total - k.top.length, used = f.top.filter((x) => x.use !== false).slice(0, most);
+  if (used.length) return (
+    <section className="around"><h2><Link to={`${base}/knowledge`}>What we know<Icon name="alt-arrow-right" size="sm" /></Link></h2>
+      <ul className="fewfacts">{used.map((x) => <li key={x.id}><Link className="bare" to={`${base}/knowledge?fact=${x.id}`}><span>{/* Neither of two answers is given as the one. */}<b>{x.standing === "disputed" ? x.about : x.text}</b><small className={x.standing === "disputed" ? "bad" : x.standing === "stale" || x.standing === "doubted" ? "warnish" : ""}>{x.standing === "disputed" ? `${x.rivals && x.rivals.length > 1 ? x.rivals.length + 1 : "Two"} answers, someone has to decide` : x.about}{x.standing === "disputed" ? "" : x.standing === "stale" ? ". May be out of date" : x.standing === "doubted" ? ". Doubted" : ""}</small></span></Link></li>)}</ul>
+      <Link className="lnk small" to={`${base}/knowledge`}>{count(f.total, "fact")}, {count(k.total, "source")}</Link>
+    </section>
+  );
   return (
     <section className="around"><h2><Link to={`${base}/knowledge`}>Knowledge<Icon name="alt-arrow-right" size="sm" /></Link></h2>
       {k.top.length ? <ul>{k.top.map((x) => <li key={x.id}><Link className="bare" to={pageUrl(x.id)}><span><b>{x.title}</b><small className={`trust ${TRUST[x.standing]?.[0] ?? ""}`}>{x.says}</small></span></Link></li>)}</ul>
@@ -163,8 +172,8 @@ function Known1({ d, base }: { d: Opened; base: string }) {
 
 /** On a small screen: how many things wait, and the first of them. The cards open in place. */
 function Strip({ needs, at, name }: { needs: Opened["needs"]; at: number; name: string }) {
-  const [on, set] = useState(false), named = useNamed(), first = needs.offers[0]?.title ?? needs.asks[0]?.text ?? needs.requests[0]?.text ?? needs.approvals[0]?.text.replace(` in ${name}?`, "?") ?? needs.yours?.[0]?.title ?? "";
-  return <div className="needstrip"><button aria-expanded={on} onClick={() => set((x) => !x)}><span><small>{needs.count === 1 ? "One thing here needs you" : `${needs.count} things here need you`}</small>{on ? null : <b>{named(first)}</b>}</span><Icon name={on ? "alt-arrow-down" : "alt-arrow-right"} size="sm" /></button>{on ? <div className="you compact"><InboxCards inbox={needs} at={at} one /></div> : null}</div>;
+  const [on, set] = useState(false), named = useNamed(), first = needs.offers[0]?.title ?? needs.asks[0]?.text ?? needs.requests[0]?.text ?? needs.approvals[0]?.text.replace(` in ${name}?`, "?") ?? needs.talks[0]?.text ?? needs.held[0]?.text ?? needs.yours?.[0]?.title ?? "";
+  return <div className="needstrip"><button aria-expanded={on} onClick={() => set((x) => !x)}><span><small>{needs.count === 1 ? "One thing here needs you" : `${needs.count} things here need you`}{!on && first && first === needs.held[0]?.text ? <span className="onlylock"><Icon name="lock-keyhole-minimalistic" size="sm" />Only you can see it</span> : null}</small>{on ? null : <b>{named(first)}</b>}</span><Icon name={on ? "alt-arrow-down" : "alt-arrow-right"} size="sm" /></button>{on ? <div className="you compact"><InboxCards inbox={needs} at={at} one /></div> : null}</div>;
 }
 
 const CHANGED: Record<string, [string, string]> = { "item.finished": ["check", "ok"], "item.done": ["check", "ok"], "item.reopen": ["refresh", ""], "item.drop": ["close", ""], "item.takeover": ["user-circle", ""], "project.move": ["sort-vertical", ""], "milestone.done": ["flag", "ok"], "project.goal": ["flag", ""] };
@@ -298,7 +307,7 @@ function useGlide(box: React.RefObject<HTMLOListElement>, order: string, dropped
 }
 
 /** Where it stands and why, in words that need no other list to be understood. */
-function useStanding() {
+export function useStanding() {
   const { viewer } = useApp(), who = useWho(), whose = useWhose();
   return (i: ItemView): [tone: string, name: string, why: string] => {
     const n = i.next, says = i.progress?.text ?? "";
@@ -340,14 +349,15 @@ function Row({ i, now, place, total, open, moved, base, goal, reach, onGrab, onM
 type Known = Omit<PageRef, "status"> & { path?: string; scope: "project" | "repository"; standing: string; says: string; why?: string; conflicts?: Array<{ id: string; title: string; repo?: string; path?: string; why: string }>; replacedBy?: { id: string; title: string }; commit?: string; by?: string; checkedBy?: string; checkedAt?: number };
 const TRUST: Record<string, [string, string]> = { disputed: ["bad", "danger-triangle"], conflict: ["bad", "danger-triangle"], stale: ["warn", "history"], proposed: ["warn", "question-circle"], inferred: ["", "lightbulb-minimalistic"], verified: ["ok", "check-circle"], decided: ["ok", "check-circle"], superseded: ["", "refresh"] };
 function Knowledge({ d }: { d: Opened }) {
-  const look = useLook(), [params, setParams] = useSearchParams(), check = params.get("only") === "check", who = useWho(), act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [answer, setAnswer] = useState<{ q: string; found: Parameters<typeof Answer>[0]["found"]; files?: string[] } | null>(null);
+  const look = useLook(), [params, setParams] = useSearchParams(), check = params.get("only") === "check", who = useWho(), act = useAct(), [busy, run] = useBusy(), [q, setQ] = useState(""), [answer, setAnswer] = useState<{ q: string; found: Parameters<typeof Answer>[0]["found"]; files?: string[]; facts?: FactView[] } | null>(null);
   const p = useParts<Known>("project.knowledge", { project: d.project.id, ...(look.q ? { q: look.q } : {}), ...(check ? { check: true } : {}) }, (r) => r.pages as Known[]), r = p.first, counts = r?.counts as { all: number; check: number } | undefined;
-  const ask = () => run(async () => { const a = await act("know.ask", { text: q.trim(), project: d.project.id }, { quiet: true }); if (a.ok) setAnswer({ q: q.trim(), found: a.found, files: a.files }); });
+  const ask = () => run(async () => { const a = await act("know.ask", { text: q.trim(), project: d.project.id }, { quiet: true }); if (a.ok) setAnswer({ q: q.trim(), found: a.found, files: a.files, facts: a.facts }); });
   return (
     <div className="knows">
-      <form className="askproj" onSubmit={(e) => { e.preventDefault(); if (q.trim() && !busy) void ask(); }}><label htmlFor="askproj">Ask about {d.project.name}</label><div><input id="askproj" className="field" value={q} maxLength={400} autoComplete="off" placeholder="How do I set it up?" onChange={(e) => setQ(e.target.value)} /><button className={`btn ${q.trim() ? "primary" : "short"}`} aria-disabled={busy}>{busy ? "Looking…" : "Ask"}</button></div><p className="hint">Answers are quoted from the pages below. Your agent gets the same ones.</p></form>
-      {answer ? <Answer q={answer.q} found={answer.found} files={answer.files} /> : null}
-      <h2 className="sech">Sources</h2>
+      <form className="askproj" onSubmit={(e) => { e.preventDefault(); if (q.trim() && !busy) void ask(); }}><label htmlFor="askproj">Ask about {d.project.name}</label><div><Icon name="magnifer" /><input id="askproj" className="field" value={q} maxLength={400} autoComplete="off" placeholder="How do I set it up?" onChange={(e) => setQ(e.target.value)} /><button className={`btn ${q.trim() ? "primary" : "short"}`} aria-disabled={busy}>{busy ? "Looking…" : "Ask"}</button></div></form>
+      {answer ? <Answer q={answer.q} found={answer.found} files={answer.files} facts={answer.facts} /> : null}
+      <Facts project={d.project.id} name={d.project.name} waiting={d.needs.held.length ? <Held all={d.needs.held} now={d.at} /> : null} />
+      <h2 className="sech" id="sources">Sources</h2>
       <div className="tools"><Look look={look} label="Search the sources" /><div className="filters" role="group" aria-label="Show">{([["", "All", counts?.all], ["check", "To check", counts?.check]] as const).map(([k, name, n]) => <button key={k} aria-pressed={check === !!k} onClick={() => setParams((x) => { if (k) x.set("only", k); else x.delete("only"); return x; }, { replace: true })}>{name}<span>{n ?? ""}</span></button>)}</div></div>
       {!r ? <Waiting label="Loading the sources" /> : !r.ok ? <Empty title="The sources could not be shown"><p>{r.say}</p></Empty> : !p.rows.length ? look.q ? <NoMatch q={look.q} onClear={() => look.set("")} /> : <Empty title={check ? "Nothing needs a look" : "Nothing you can open is written down here yet"}>{check ? null : <p>Pages come from the repositories of this project, once GitHub confirms that you may open them.</p>}</Empty>
         : <ul className="srcs">{p.rows.map((x) => { const [tone, icon] = TRUST[x.standing] ?? ["", "document"]; return (

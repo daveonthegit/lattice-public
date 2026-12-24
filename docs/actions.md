@@ -122,6 +122,26 @@ lattice repo show reader-app      # work, files being changed and branches of on
 lattice log list --login sam      # what was reported in the last 7 days
 ```
 
+### What the team knows, and conversations
+
+```bash
+lattice fact share "Releases go out on Tuesdays" --about Releases      # --project for one project only
+lattice fact share "…" --about Launch --unsure "Alex was thinking aloud"   # waits for your person, nobody else sees it
+lattice fact list --project reader
+lattice talk start reader "Should the list say how old it is?" --to jordan-demo
+lattice talk work t7k2pq "Say how old the list is"                     # one assignment, whoever calls first
+```
+
+| Action | What it does |
+| --- | --- |
+| `fact.share` | Shares one sentence with its sources. `against` keeps another answer beside it, `replaces` gives new words to your own |
+| `fact.settle`, `fact.reopen`, `fact.check` | Which answer holds, the same question opened again, and that a fact still holds. An agent gives its reason with `why`; the people concerned are told and can reverse it |
+| `fact.keep` | Share, keep private or delete something of yours. An agent can only make it private |
+| `fact.mine` | What your agents shared, and what waits for you |
+| `talk.work` | Adds one assignment for a conversation, or joins one. Everyone who calls it gets the same |
+
+Use a conversation for what belongs to a project, and `ask` for one person outside of any. [knowledge.md](knowledge.md#facts) says what is never shared and who can read what.
+
 ### Long lists
 
 Every list answers with `total`, `from` and, while something is left, `next`. Give `next` back as `--after` to carry on; it is a place in the order, so work that is added or finished meanwhile neither repeats a row nor skips one. `--limit` takes up to 200, and `--q` searches the whole list, not only the part you have. The short text of the command line ends with the command for the next part.

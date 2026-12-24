@@ -70,7 +70,8 @@ export function More({ p, one, many = `${one}s`, older }: { p: Parts<unknown & {
 
 /** The same for a list the page already has in full. */
 export function useShown<T>(all: T[], n = 10, step = 50): [T[], ReactNode] {
-  const [size, set] = useState(n), rows = all.length <= size + 2 ? all : all.slice(0, size), left = all.length - rows.length;
+  // What a link leads to may only be known once the rows are here, so more can be asked for later.
+  const [asked, set] = useState(n), size = Math.max(asked, n), rows = all.length <= size + 2 ? all : all.slice(0, size), left = all.length - rows.length;
   return [rows, left > 0 ? <button className="more" onClick={() => set(size + step)}>{left > step ? `Show ${step} more of ${left}` : `Show ${left} more`}</button> : null];
 }
 
@@ -137,15 +138,15 @@ export function Pick({ id, label, value, options, onPick, invalid }: { id?: stri
 type FoundItem = Ref & { repo?: string };
 export type FewItems = (Reply & { items: FoundItem[]; total: number }) | undefined;
 /** Open work for a select, when there is little enough of it. Asked for once for many fields. */
-export const useFewItems = (on = true) => useRead<{ items: FoundItem[]; total: number }>("item.find", { limit: FEW }, on) as FewItems;
+export const useFewItems = (on = true, project?: string) => useRead<{ items: FoundItem[]; total: number }>("item.find", { limit: FEW, ...(project ? { project } : {}) }, on) as FewItems;
 const named = (i: FoundItem) => `${i.n ? `#${i.n} ` : ""}${i.title}`;
 
 /** One open assignment, out of three or out of three thousand. */
-export function ItemPick({ id, label, empty, value = "", onPick, repo, not, few, also = [], invalid }: {
-  id?: string; label: string; /** What stands there while nothing is chosen. */ empty: string; value?: string; onPick: (id: string, title?: string) => void; /** This repository first. */ repo?: string; not?: string; few?: FewItems; also?: Array<[string, string]>; invalid?: Args;
+export function ItemPick({ id, label, empty, value = "", onPick, repo, project, not, few, also = [], invalid }: {
+  id?: string; label: string; /** What stands there while nothing is chosen. */ empty: string; value?: string; onPick: (id: string, title?: string) => void; /** This repository first. */ repo?: string; /** Only from this project. */ project?: string; not?: string; few?: FewItems; also?: Array<[string, string]>; invalid?: Args;
 }) {
-  const own = useFewItems(!few), all = few ?? own, [q, setQ] = useState(""), [on, setOn] = useState(false), [name, setName] = useState(""), small = !!all?.ok && all.total <= FEW;
-  const fresh = useRead<{ items: FoundItem[]; total: number }>("item.find", { q: q.trim(), limit: 20, ...(repo ? { repo } : {}), ...(not ? { not } : {}) }, on && !small), hits = useSteady(fresh);
+  const own = useFewItems(!few, project), all = few ?? own, [q, setQ] = useState(""), [on, setOn] = useState(false), [name, setName] = useState(""), small = !!all?.ok && all.total <= FEW;
+  const fresh = useRead<{ items: FoundItem[]; total: number }>("item.find", { q: q.trim(), limit: 20, ...(repo ? { repo } : {}), ...(project ? { project } : {}), ...(not ? { not } : {}) }, on && !small), hits = useSteady(fresh);
   // Closing the search gives the keyboard back to the field it opened from.
   const field = useRef<HTMLButtonElement>(null), was = useRef(false);
   useEffect(() => { if (was.current && !on && (document.activeElement ?? document.body) === document.body) field.current?.focus({ preventScroll: true }); was.current = on; }, [on]);
