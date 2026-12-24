@@ -72,6 +72,23 @@ describe("reading the change", () => {
     expect(check().row("ui_proof").state).toBe("open");
     expect(check({}, ["--fast", "--pictures", "https://example.com/p"]).row("ui_proof").state).toBe("ok");
   });
+  it("shows a screen with a picture from before and one from after, never with one of them", () => {
+    commit({ "src/page.css": "a{}" });
+    const both = ["--before", "https://example.com/1.png", "--after", "https://example.com/2.png"], r = check({}, ["--fast", ...both]);
+    expect(r).toMatchObject({ files: ["src/page.css"], pictures: [{ before: "https://example.com/1.png", after: "https://example.com/2.png" }] });
+    expect(r.row("ui_proof")).toMatchObject({ state: "ok", text: expect.stringContaining("2.png") });
+    for (const wrong of [both.slice(0, 2), both.slice(2), [...both.slice(0, 3), "2.png"]]) expect(run(["check", "--base", "main", "--rules", rules(), "--fast", ...wrong])).toMatchObject({ code: 2, out: expect.stringContaining("both pictures") });
+  });
+  it("tells the server which files changed only where it asks for them, moved ones under both names", () => {
+    commit({ "src/auth/login.js": "export const a = 1;\n" }); git("branch", "-f", "main"); mkdirSync(path.join(repo, "src/x")); git("mv", "src/auth/login.js", "src/x/page.js"); commit({});
+    const fake = path.join(dir, "lattice"), log = path.join(dir, "sent"), sent = (takes: object) => {
+      writeFileSync(fake, `#!/bin/sh\ncase "$2" in guard.bundle) echo '${JSON.stringify({ ok: true, repo: "reader-app", checks: {}, commands: [], bounds: [], risk: [], guards: [], ...takes })}';; *) printf '%s' "$5" >${JSON.stringify(log)}; echo '{"ok":true}';; esac\n`); chmodSync(fake, 0o755);
+      run(["check", "--base", "main", "--repo", "reader-app", "--fast", "--before", "https://example.com/1.png", "--after", "https://example.com/2.png"], { LATTICE_BIN: fake });
+      return JSON.parse(readFileSync(log, "utf8"));
+    };
+    expect(sent({ takes: ["files", "pictures"] })).toMatchObject({ files: ["src/auth/login.js", "src/x/page.js"], pictures: [{ before: "https://example.com/1.png" }] });
+    const old = sent({}); expect("files" in old || "pictures" in old).toBe(false);
+  });
   it("checks the commit, not files that were not saved in one", () => {
     commit({ "src/list.js": FIXED });
     put("src/late.js", "new Date(z).toString();\n");

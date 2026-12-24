@@ -4,7 +4,7 @@ import { vi } from "vitest";
 
 const hex = (n: number, c = "0") => n.toString(16).padStart(40, c);
 interface Commit { sha: string; files: Record<string, string>; at: string }
-interface Repo { commits: Commit[]; can: Record<string, string>; required?: boolean }
+interface Repo { commits: Commit[]; can: Record<string, string>; required?: boolean; /** Rules of the repository for its main branch. Left out, GitHub does not say. */ rules?: unknown[] }
 
 export function fakeGithub(repos: Record<string, Repo>) {
   const blobs = new Map<string, string>(), ids = new Map<string, string>();
@@ -25,6 +25,7 @@ export function fakeGithub(repos: Record<string, Repo>) {
     if (rest === "/installation") return json({ id: 1 });
     if (rest === "") return json({ default_branch: "main" });
     if (rest === "/branches/main") return json({ commit: { sha: head.sha }, protected: r.required !== undefined, protection: { required_status_checks: { contexts: r.required ? ["lattice-safeguards"] : [] } } });
+    if (rest === "/rules/branches/main" && r.rules) return json(r.rules);
     const who = /^\/collaborators\/([^/]+)\/permission$/.exec(rest);
     if (who) return r.can[who[1]!] ? json({ permission: r.can[who[1]!] === "maintain" ? "write" : r.can[who[1]!], role_name: r.can[who[1]!] }) : json({}, 404);
     const tree = /^\/git\/trees\/(\w+)$/.exec(rest);

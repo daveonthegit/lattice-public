@@ -20,7 +20,7 @@ export interface Inbox {
   asks: Array<{ id: string; from: string; to: string; text: string; reply?: string; state: string; can: string; at: number; about: About; cut?: boolean; replyCut?: boolean }>;
   requests: Array<{ id: string; kind: string; text: string; about: About; from: string; late: boolean; at: number }>;
   offers: Array<{ id: string; title: string; note?: string; from: string; at: number }>;
-  approvals: Array<{ id: string; /** The work it is about, where it is about work. */ itemId?: string; project?: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number; /** The question it is about, whole. */ question?: { id: string; from: string; text: string; cut: boolean } }>;
+  approvals: Array<{ id: string; op: string; /** The work it is about, where it is about work. */ itemId?: string; project?: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number; /** The question it is about, whole. */ question?: { id: string; from: string; text: string; cut: boolean } }>;
   yours?: Array<{ id: string; n: number | null; title: string; kind: string; start?: { how: string } }>;
   /** Conversations where someone waits for this person. */ talks: Array<{ id: string; title: string; project: string; by: string; text: string; at: number }>; /** What an agent was unsure about. Nobody else sees it. */ held: HeldFact[];
   exceptions: Array<{ id: string; guard: string; title: string; repo: string; path: string; why: string; by: string; until: number }>;
@@ -129,11 +129,11 @@ const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => { con
     <div className="btnrow"><Do op="item.accept" args={{ id: o.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: o.id, pass: true }}>Pass</Do><Link className="btn ghost" to={`${workAt}${o.id}`}>Open</Link></div></article>
 ); };
 export function Decide({ a, now }: { a: Inbox["approvals"][number]; now: number }) {
-  const who = useWho(), q = a.question, answers = <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">{a.yes}</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={q ? `/asks?id=${q.id}` : a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div>;
+  const who = useWho(), named = useNamed(), /* Lattice wrote the words about merging, except for a title and a reason in them. */ say = (t: string) => (a.op.startsWith("merge.") ? named(t) : t), q = a.question, answers = <div className="btnrow"><Do op="approval.decide" args={{ approval: a.id, answer: "agree" }} kind="primary">{a.yes}</Do><Do op="approval.decide" args={{ approval: a.id, answer: "refuse" }}>Refuse</Do>{a.link ? <Link className="cabout" to={q ? `/asks?id=${q.id}` : a.link}>See the details<Icon name="alt-arrow-right" size="sm" /></Link> : null}</div>;
   // Agreeing lets an agent carry the question out, so it is here whole, and read before the buttons are there.
   return (
-  <article className="ycard"><Head by={a.byActor} verb={a.yes === "Agree" ? "asks you to decide" : `asks: ${a.yes.toLowerCase()}?`} at={a.at} now={now} />{q ? <p className="qwas">May an agent carry out this question from {who(q.from, false)}?</p> : null}{a.why ? <p className="cwhy">{a.why}</p> : null}
-      {q ? <><Words text={q.text}>{q.cut ? null : answers}</Words>{q.cut ? <CutOff from={q.from} text={q.text}>{answers}</CutOff> : null}</> : <><p className="ctext">{a.text}</p>{answers}</>}</article>
+  <article className="ycard"><Head by={a.byActor} verb={a.yes === "Agree" ? "asks you to decide" : `asks: ${a.yes.toLowerCase()}?`} at={a.at} now={now} />{q ? <p className="qwas">May an agent carry out this question from {who(q.from, false)}?</p> : null}{a.why ? <p className="cwhy">{say(a.why)}</p> : null}
+      {q ? <><Words text={q.text}>{q.cut ? null : answers}</Words>{q.cut ? <CutOff from={q.from} text={q.text}>{answers}</CutOff> : null}</> : <><p className="ctext">{say(a.text)}</p>{answers}</>}</article>
   );
 }
 const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {

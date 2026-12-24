@@ -16,7 +16,7 @@ import {
   type ParsedGithubEvent,
 } from "./lib/github";
 import { automationOn, finish, getItem, notify, prRef } from "./lib/coord";
-import { coverageFor, some, unshown } from "./lib/coverage";
+import { coverageFor, onlyGaps, some, unshown } from "./lib/coverage";
 import { isClosedState } from "./lib/projects";
 import { normalizeLogin, normalizeRepo, sanitizeOneLine } from "./lib/sanitize";
 import type { GithubSignal, PullRequestEvent } from "./lib/github";
@@ -213,7 +213,8 @@ async function trackPr(
     state,
     itemId: item?.itemId ?? row?.itemId,
     updatedAt: now,
-    ...(state === "merged" ? { mergedAt: row?.mergedAt ?? now } : {}),
+    ...(ev.base ? { base: ev.base } : {}), ...(ev.draft !== undefined ? { draft: ev.draft } : {}),
+    ...(state === "merged" ? { mergedAt: row?.mergedAt ?? now, ...(ev.mergedBy ? { mergedBy: normalizeLogin(ev.mergedBy) } : {}) } : {}),
   } as const;
   if (row) await ctx.db.patch(row._id, facts);
   else {
@@ -265,8 +266,10 @@ async function finishMerged(ctx: MutationCtx, tenant: string, ev: PullRequestEve
     await ctx.db.patch(item._id, { linkedPrUrls: [...item.linkedPrUrls, ev.url] });
   }
   const fresh = (await getItem(ctx, tenant, item.itemId))!;
-  const covered = await coverageFor(ctx, fresh);
-  if (covered.unresolved.length && !isClosedState(fresh.state)) {
+  const covered = await coverageFor(ctx, fresh), known = row?.cleared?.sha === ev.headSha ? row.cleared : undefined;
+  // Somebody who was told what nobody could check, and allowed it all the same, has decided about that too. The gap stays in sight.
+  const accepted = known?.under === "person" && onlyGaps(covered);
+  if (covered.unresolved.length && !accepted && !isClosedState(fresh.state)) {
     const what = unshown(covered) ? `${some(unshown(covered), covered.parts.length)} unresolved` : "the request is unresolved";
     const c = { tenant, login: normalizeLogin(ev.author), actor: `${normalizeLogin(ev.author)}/github`, now }, text = `${prRef(ev.url)} merged; ${what}`;
     if (fresh.progress?.text === text) return; // the same delivery again
@@ -274,7 +277,7 @@ async function finishMerged(ctx: MutationCtx, tenant: string, ev: PullRequestEve
     await notify(ctx, c, fresh.ownerLogin, { kind: "unresolved", itemId: fresh.itemId, needsYou: true, evenSelf: true, text: `${prRef(ev.url)} merged, but “${sanitizeOneLine(fresh.title, 60)}” stays open: ${what}. See lattice item show ${fresh.itemId}, then item done with evidence.` });
     return;
   }
-  await finish(ctx, { tenant, login: "lattice", actor: "lattice/auto", now }, fresh, { kind: "merged", ref: ev.url }, ev.title);
+  await finish(ctx, { tenant, login: "lattice", actor: "lattice/auto", now }, fresh, { kind: "merged", ref: ev.url, ...(known ? { under: known.under, allowedBy: known.allowedBy } : {}) }, ev.title);
 }
 
 /** Reviews and check results, kept against the exact revision they are about. */

@@ -131,6 +131,10 @@ export interface PullRequestEvent {
   headSha: string;
   merged: boolean;
   mergeSha?: string;
+  mergedBy?: string;
+  draft?: boolean;
+  /** The branch it goes into. */
+  base?: string;
   installationId?: number;
 }
 
@@ -237,6 +241,9 @@ export function parseGithubEvent(
       headSha,
       merged: pr.merged === true,
       mergeSha: str(pr.merge_commit_sha),
+      mergedBy: str(obj(pr.merged_by)?.login),
+      ...(typeof pr.draft === "boolean" ? { draft: pr.draft } : {}),
+      base: str(obj(pr.base)?.ref),
       installationId,
     };
   }

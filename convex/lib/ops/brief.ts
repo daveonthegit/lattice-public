@@ -8,10 +8,18 @@ const ago = (at: number, now: number) => { const m = Math.max(1, Math.round((now
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const cut = (s: string, max = 160) => { const one = s.replace(/\s+/g, " ").trim(); return one.length > max ? `${one.slice(0, max - 1)}…` : one; };
 const STATE: Record<string, string> = { ready: "ready", in_progress: "in progress", in_review: "in review", blocked: "blocked", done: "done", dropped: "dropped" };
-const STATE_OF_PART: Record<PartState, string> = { shown: "shown", missing: "no evidence yet", partial: "partly there", wrong_place: "shown in the wrong place", unclear: "unclear evidence" };
+const STATE_OF_PART: Record<PartState, string> = { shown: "shown", missing: "no evidence yet", partial: "partly there", wrong_place: "shown in the wrong place", unclear: "unclear evidence", unchecked: "not checked" };
 const state = (s: string) => STATE[s] ?? s.replace(/_/g, " ");
 
 const row = (v: ItemView, now: number) => cut(`${v.n ? `#${v.n} ` : ""}${v.id} · ${v.title} · [${state(v.state)}, ${v.owner ? `${v.owner}${v.agent ? `/${v.agent}` : ""}` : "free"}${v.heardAt ? `, ${ago(v.heardAt, now)}` : ""}] · ${v.next.text}`, 260);
+
+const MARK_OF_LINE: Record<string, string> = { ok: "ok", wait: "waits", failed: "stops it", person: "a person decides" };
+/** What stands between the work and its merge. Nothing is left out: an agent acts on it. */
+function merging(m: any): string[] {
+  if (m.merged) return [cut(`merged: ${m.ref} at ${m.sha.slice(0, 7)}${m.merged.by ? ` by ${m.merged.by}` : ""}${m.merged.under === "rules" ? ", under the rules of the project" : m.merged.under ? `, allowed by ${m.merged.allowedBy}` : ""}`, 260)];
+  return [`merge ${m.ref} at ${m.sha.slice(0, 7)}: ${({ merge: "an agent may merge it", person: "a person decides", wait: "not yet", refuse: "must not merge" } as Record<string, string>)[m.verdict]}`, ...m.lines.filter((l: any) => l.state !== "ok").map((l: any) => cut(`  ${MARK_OF_LINE[l.state]}: ${l.name}: ${l.text}`, 500))];
+}
+const ruled = (x: any) => `merging: ${x.agents ? `agents merge finished work${x.visible ? ", also what people can see" : ", but not what people can see"}` : "a person merges"}${x.review ? ", after an independent review" : ""}`;
 
 const ENDED: Record<string, string> = { finished: "finished its part", handed: "handed it over", stopped: "stopped before the end", quiet: "could not be reached any more", moved: "someone else took it" };
 function item(r: any): Short {
@@ -40,6 +48,7 @@ function item(r: any): Short {
   put("may be the same as", v.closeTo.map((x) => `${x.id} ${x.title}`).join("; "));
   put("pull requests", (r.prs as Array<{ ref: string; state: string }>).map((p) => `${p.ref} ${p.state}`).join(", "));
   put("failing checks", [...new Set((r.prs as Array<{ checks: Array<{ name: string; conclusion: string }> }>).flatMap((p) => p.checks.filter((k) => ["failure", "timed_out", "cancelled", "action_required"].includes(k.conclusion)).map((k) => k.name)))].join(", "));
+  if (r.merge) lines.push(...merging(r.merge));
   put("problems", r.checked?.problems.length && `${r.checked.problems.join(" ")} (at ${r.checked.sha.slice(0, 7)})`);
   put("files", r.files.length > 0 && `${r.files.slice(0, 3).map((f: any) => f.path).join(", ")}${r.files.length > 3 ? ` and ${r.files.length - 3} more` : ""}`);
   for (const f of (r.known ?? []) as any[]) lines.push(fact(f, now));
@@ -81,6 +90,7 @@ const SHORT: Record<string, (r: any) => Short> = {
     lines: r.items.map((v: ItemView) => row(v, r.at)),
   }),
   "item.show": item,
+  "merge.show": (r) => ({ say: r.say ?? `“${r.title}”: ${r.merge.merged ? "merged" : ({ merge: "an agent may merge it now", person: "a person decides about merging it", wait: "not ready to merge", refuse: "must not merge" } as Record<string, string>)[r.merge.verdict]}.`, lines: [...(r.merge ? merging(r.merge) : []), ...(r.rules ? [ruled(r.rules)] : [])] }),
   "guard.list": (r) => ({
     say: r.guards.length || r.patterns.length ? `${some(r.guards.length, "safeguard")}. ${some(r.patterns.length, "mistake")} came back without one.` : "Nothing keeps being corrected.",
     lines: [
@@ -107,7 +117,7 @@ const SHORT: Record<string, (r: any) => Short> = {
   "project.open": (r) => ({
     say: `“${r.project.name}”: ${some(r.counts.all, "assignment")} in the plan, ${r.counts.active} active, ${r.counts.ready} ready. ${r.needs.count ? `${some(r.needs.count, "thing")} for you.` : "Nothing waits for you."}`,
     lines: [
-      ...aim(r), ...(r.now ? [cut(`now: ${r.now.title} · ${r.now.total - r.now.open} of ${r.now.total} done`)] : []),
+      ...aim(r), ruled(r.project.merging), ...(r.now ? [cut(`now: ${r.now.title} · ${r.now.total - r.now.open} of ${r.now.total} done`)] : []),
       ...r.plan.map((v: ItemView) => planned(v, r.at)), ...(r.total > r.plan.length ? [`and ${r.total - r.plan.length} more: lattice project plan ${r.project.id}`] : []),
       ...r.needs.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text}`, 320)), ...r.needs.asks.map((a: any) => question(a, r.at)),
       ...r.changes.rows.map((x: any) => cut(`changed: ${x.item ? `${x.item.title} · ` : ""}${x.text} (${ago(x.at, r.at)})`, 260)),

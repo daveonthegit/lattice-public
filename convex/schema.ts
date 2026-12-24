@@ -95,6 +95,10 @@ const evidenceValidator = v.object({
   ref: v.optional(v.string()), left: v.optional(v.string()), by: v.string(), at: v.number(),
   /** The commit it was seen on. After later changes, whatever they touch is checked again. */
   sha: v.optional(v.string()),
+  /** Why nobody could check it. A gap that is said, never proof. */
+  unchecked: v.optional(v.string()),
+  /** The screen before and after the change, as links. */
+  before: v.optional(v.string()), after: v.optional(v.string()),
 });
 
 export default defineSchema({
@@ -354,6 +358,8 @@ export default defineSchema({
     visionRevision: v.optional(v.number()),
     visionUpdatedAt: v.optional(v.number()),
     visionUpdatedBy: v.optional(v.string()),
+    /** How finished work gets merged here (lib/merging). Absent: a person merges, after an independent review. `repos` are the ones the project had when agents were allowed. */
+    merging: v.optional(v.object({ agents: v.boolean(), visible: v.boolean(), review: v.boolean(), repos: v.array(v.string()), by: v.string(), at: v.number() })),
     createdBy: v.string(),
     updatedBy: v.string(),
     createdAt: v.number(),
@@ -468,7 +474,7 @@ export default defineSchema({
     /** What proves each part of the request, kept with the words of that part (lib/coverage). */
     evidence: v.optional(v.array(evidenceValidator)),
     proof: v.optional(
-      v.object({ kind: v.union(v.literal("merged"), v.literal("said")), ref: v.optional(v.string()), at: v.number() }),
+      v.object({ kind: v.union(v.literal("merged"), v.literal("said")), ref: v.optional(v.string()), at: v.number(), /** What allowed an agent to merge it: the project's rules, or one person for that version. */ under: v.optional(v.union(v.literal("rules"), v.literal("person"))), allowedBy: v.optional(v.string()) }),
     ),
     createdBy: v.string(),
     updatedBy: v.string(),

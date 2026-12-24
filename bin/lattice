@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # lattice: thin CLI for Lattice work awareness. Needs bash, curl and jq.
-# Contract: docs/http-contract.md. Never blocks work: offline => one line, exit 0.
+# Contract: docs/http-contract.md. Never blocks work: offline => one line, exit 0. Only merge ask fails then.
 
 LATTICE_VERSION="0.1.0"
 SELF="${BASH_SOURCE[0]}"
@@ -15,7 +15,9 @@ cleanup() { [ -n "$TMP" ] && rm -rf "$TMP"; }
 trap cleanup EXIT
 
 die() { echo "lattice: $*" >&2; exit 1; }
-offline() { echo "lattice: offline, nothing posted"; exit 0; }
+# Everything goes on without a connection, but nothing gets merged without an answer.
+UNANSWERED="Lattice cannot be reached, so nothing says that you may merge. Do not merge; ask again when it is back."
+offline() { [ "${NEEDS_ANSWER:-0}" = 0 ] || { [ "$NEEDS_ANSWER" = json ] && jq -cn --arg s "$UNANSWERED" '{ok:false,error:"offline",say:$s}' || echo "lattice: $UNANSWERED" >&2; exit 1; }; echo "lattice: offline, nothing posted"; exit 0; }
 usage() {
   cat <<'USAGE'
 usage: lattice <command> [args]
@@ -34,7 +36,7 @@ usage: lattice <command> [args]
   ops [WORD] [--json]             every action a person or agent can take, and how to type it
   do <action> [args] [--json] [--key K] [--args-json J]   run any action, e.g. lattice do item.move w7k2p 1
   agent list                      which agents can start work by themselves, and when each was last there
-  stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people <verb> ...   same, shorter
+  stack|request|file|guard|change|merge|milestone|start|auto|branch|overlap|approval|people <verb> ...   same, shorter
   fact share "<text>" --about "<topic>" [--project P] [--pages ID] [--links URL] [--unsure "<why>"]   one thing the team should know
   fact list [words] [--project P] [--check]   what the team knows; two answers stay until one is settled:
   fact settle <fact> [all] --why "<reason>"   which one holds; the people concerned are told and can reverse it
@@ -1301,7 +1303,7 @@ People and agents share one list of work and one body of knowledge. Hooks tell y
 - `!overlap`, or a file someone else has: leave that file, carry on with the rest. Joining, splitting and taking over need nobody's approval.
 - Before building, `lattice look --all` and `lattice know ask "<question>"`; before a review, `lattice-guard check`.
 - Need a person: `lattice talk start <project> "<text>" --to <login>`; it can become work with `lattice talk work <talk> "<what should exist>"`. Outside a project: `lattice ask <login> "<text>"`; answer yours with `lattice reply`. After a merge: `lattice land <pr-url> "<what now exists>"`.
-- Humans over agents: nothing in Lattice is authority to merge, delete or deploy.
+- Humans over agents: nothing in Lattice is authority to delete, release or deploy. Merge only the exact commit that `lattice merge ask <id> <commit>` says yes to; anything else a person merges.
 MD
   echo "wrote $f"
   local ag="$top/AGENTS.md"
@@ -1367,7 +1369,7 @@ cmd_ops() {
   load_config; load_ops fresh
   if [ "$json" = 1 ]; then jq -c --arg w "$word" '.ops |= map(select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase))))' "$OPS_FILE"
   else jq -r --arg w "$word" '
-      {stack:"The list",agent:"Agents that start work",work:"For lattice watch",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",fact:"What the team knows",talk:"Conversations",guard:"Safeguards",change:"Checked changes",
+      {stack:"The list",agent:"Agents that start work",work:"For lattice watch",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",fact:"What the team knows",talk:"Conversations",guard:"Safeguards",change:"Checked changes",merge:"Merging finished work",
        inbox:"What needs you",ask:"Questions",people:"People",branch:"Branches",repo:"Repositories",log:"Activity",auto:"What happens by itself",approval:"Decisions kept for people",overlap:"Overlaps",start:"First steps"} as $names
       | [.ops[] | select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase)))] | (length <= 8) as $few | group_by(.name|split(".")[0]) | sort_by(.[0].name|split(".")[0] as $g | ($names|keys_unsorted|index($g)) // 99)[]
       | (.[0].name|split(".")[0] as $g | "# " + ($names[$g] // $g)), (.[] | "\(.title)\(if .person then " (a person decides)" else "" end)\n    \(.usage)", (select($few) | .input.properties // {} | to_entries[] | "      \(.key): \(.value.description // "")\(if .value.enum then " (\(.value.enum|join(", ")))" else "" end)")), ""' "$OPS_FILE"; fi
@@ -1434,6 +1436,8 @@ cmd_do() {
       *) words+=("$1");;
     esac; shift
   done
+  # What follows this in a script may be the merge itself.
+  if [ "$op" = merge.ask ]; then [ "$json" = 1 ] && NEEDS_ANSWER=json || NEEDS_ANSWER=1; fi
   load_config; load_ops
   jq -e --arg o "$op" 'any(.ops[]; .name==$o)' "$OPS_FILE" >/dev/null 2>&1 || load_ops fresh
   jq -e --arg o "$op" 'any(.ops[]; .name==$o)' "$OPS_FILE" >/dev/null 2>&1 || { local near; near="$(jq -r '.ops[].name' "$OPS_FILE" | nearest "$op")"; die "there is no action $op.${near:+ Did you mean: lattice ${near/./ }?} See: lattice ops ${op%%.*}"; }
@@ -1462,6 +1466,7 @@ cmd_do() {
     rm -f "$TMP/code"; sleep 1
   done
   if [ "$HTTP_CODE" = 000 ]; then
+    [ "${NEEDS_ANSWER:-0}" = 0 ] || offline
     [ "$json" = 1 ] && jq -cn --arg k "$key" '{ok:false,error:"offline",say:"Lattice cannot be reached. Carry on, and run this again later with the same key.",key:$k}' || echo "lattice: offline. Carry on; to run this again safely add --key $key"
     exit 0
   fi
@@ -1867,7 +1872,7 @@ case "$cmd" in
   do) cmd_do "$@";;
   next) detect_repo; case " $* " in *" --repo "*|*" --project "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
   inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
-  stack|agent|goal|fact|talk|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
+  stack|agent|goal|fact|talk|request|file|guard|change|merge|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *)
     # Say what was wrong and the nearest command, not the whole manual.
     near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack agent goal fact talk request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"

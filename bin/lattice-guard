@@ -211,7 +211,8 @@ export function check(top, b, o = {}) {
   const debt = code.flatMap((f) => addedLines(f.before, f.after, DEBT).map((n) => `${f.path}:${n}`)), grew = code.flatMap((f) => { const [x, y] = [longest(f.before ?? ""), longest(f.after)]; return y > 80 && y > x * 1.25 ? [`${f.path} has a block of ${y} lines`] : []; });
   row("debt", debt.length || grew.length ? "note" : "ok", debt.length || grew.length ? [debt.length && `Left for later: ${debt.slice(0, 4).join(", ")}`, ...grew.slice(0, 2)].filter(Boolean).join(". ") + "." : "Nothing left for later.");
   const drawn = texts.some((f) => UI.test(f.path) && !TEST.test(f.path));
-  row("ui_proof", !drawn ? "note" : o.pictures ? "ok" : "open", !drawn ? "Nothing visible changed." : o.pictures ? `Shown at ${o.pictures}.` : "This changes what people see. Show it with --pictures <link>.");
+  const both = o.before && o.after ? [{ before: o.before, after: o.after }] : [];
+  row("ui_proof", !drawn ? "note" : both.length || o.pictures ? "ok" : "open", !drawn ? "Nothing visible changed." : both.length ? `Before: ${o.before}. After: ${o.after}.` : o.pictures ? `Shown at ${o.pictures}.` : "This changes what people see. Show it with --before <link> --after <link>.");
   if (o.fast) { for (const id of ["break_once", "clean_runs"]) row(id, "open", "Not run."); row("commands", (b.commands ?? []).length ? "open" : "note", (b.commands ?? []).length ? "Not run." : "This repository has named no commands."); }
   else {
     const t = proveTests(top, c, o.test);
@@ -220,7 +221,7 @@ export function check(top, b, o = {}) {
     row("commands", !(b.commands ?? []).length ? "note" : failed.length ? "failed" : "ok", !(b.commands ?? []).length ? "This repository has named no commands." : failed.length ? `Failed: ${failed.join("; ")}.` : `${b.commands.length} passed.`);
   }
   const level = (id) => b.guards.find((g) => g.id === id)?.level ?? b.checks?.[id] ?? "observe";
-  return { sha: c.sha, base: c.base, dirty: c.dirty, risk, rows: rows.map((r) => ({ ...r, level: level(r.id) })), hits, blocked: rows.some((r) => r.state === "failed" && level(r.id) === "block") };
+  return { sha: c.sha, base: c.base, dirty: c.dirty, risk, files: c.files.map((f) => f.path), pictures: both, rows: rows.map((r) => ({ ...r, level: level(r.id) })), hits, blocked: rows.some((r) => r.state === "failed" && level(r.id) === "block") };
 }
 
 function say(r) {
@@ -236,11 +237,14 @@ function say(r) {
 }
 
 function doCheck(o) {
+  if (!o.before !== !o.after || [o.before, o.after].some((l) => l && !/^https:\/\/\S+$/.test(l))) stop("Give both pictures as https links: --before <link> --after <link>.");
   const top = root(), b = rules(top, o), r = check(top, b, o);
   if (o.json) console.log(JSON.stringify(r)); else say(r);
   if (!o["no-report"] && !o.rules) {
     // The same revision can be reported again for another assignment or base, so the key covers all that is sent.
-    const report = { repo: b.repo, sha: r.sha, base: r.base, risk: r.risk, rows: r.rows.map(({ id, state, text }) => ({ id, state, text })), hits: r.hits, ...(o.item ? { item: o.item } : {}) };
+    const report = { repo: b.repo, sha: r.sha, base: r.base, risk: r.risk, rows: r.rows.map(({ id, state, text }) => ({ id, state, text })), hits: r.hits, ...(o.item ? { item: o.item } : {}),
+      // Only what this server says it understands. More files than it takes are not named, and then a person looks.
+      ...(b.takes?.includes("files") && r.files.length <= 500 && r.files.every((f) => f.length <= 400) ? { files: r.files } : {}), ...(b.takes?.includes("pictures") && r.pictures.length ? { pictures: r.pictures } : {}) };
     const sent = lattice("change.report", report, `guard-${r.sha}-${createHash("sha256").update(JSON.stringify(report)).digest("hex").slice(0, 12)}`);
     if (!o.json) console.log(sent.say ?? "Not reported.");
   }
@@ -294,7 +298,7 @@ function doFix(o) {
   console.log(done ? `Fixed ${done}. Look at them before you commit.` : "Nothing to fix.");
 }
 
-const HELP = `lattice-guard check [--base BRANCH] [--item ID] [--fast] [--test 'CMD {files}'] [--pictures LINK] [--json] [--no-report]
+const HELP = `lattice-guard check [--base BRANCH] [--item ID] [--fast] [--test 'CMD {files}'] [--before LINK --after LINK] [--pictures LINK] [--json] [--no-report]
 lattice-guard prove <safeguard> [--broken COMMIT]   show that a safeguard finds the mistake it was made for
 lattice-guard fix [--base BRANCH]                    apply safe fixes to new lines
   --rules FILE   use rules from a file instead of the server (nothing is reported)

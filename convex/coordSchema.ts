@@ -266,6 +266,14 @@ export const coordTables = {
     openedAt: v.number(),
     updatedAt: v.number(),
     mergedAt: v.optional(v.number()),
+    mergedBy: v.optional(v.string()),
+    draft: v.optional(v.boolean()),
+    /** The branch it goes into. */
+    base: v.optional(v.string()),
+    /** Lattice said that an agent may merge exactly this version. */
+    cleared: v.optional(v.object({ sha: v.string(), by: v.string(), at: v.number(), under: v.union(v.literal("rules"), v.literal("person")), allowedBy: v.string(), lines: v.array(v.object({ id: v.string(), name: v.string(), state: v.string(), text: v.string() })) })),
+    /** One person allowed exactly this version, for the agent that had the work then, knowing what a person has to decide (`knew`). */
+    allowed: v.optional(v.object({ sha: v.string(), by: v.string(), at: v.number(), for: v.string(), knew: v.array(v.string()) })),
   })
     .index("by_url", ["tenant", "url"])
     .index("by_item", ["tenant", "itemId"])
@@ -536,6 +544,8 @@ export const coordTables = {
     /** Whether GitHub refuses a merge without the Lattice check, as last read. */
     required: v.optional(v.boolean()),
     requiredCheckedAt: v.optional(v.number()),
+    /** Every check GitHub requires on one branch, as last read. Absent: not known, which is not the same as none. */
+    requiredChecks: v.optional(v.object({ branch: v.string(), names: v.array(v.string()), at: v.number() })),
     updatedBy: v.string(),
     updatedAt: v.number(),
   }).index("by_repo", ["tenant", "repo"]),
@@ -557,6 +567,11 @@ export const coordTables = {
       }),
     ),
     blocked: v.boolean(),
+    /** What in it only a person decides (lib/merging), from the files it changes. Absent: the files were not reported. */
+    kept: v.optional(v.array(v.string())),
+    /** It changes what people see. */
+    visible: v.optional(v.boolean()),
+    pictures: v.optional(v.array(v.object({ where: v.optional(v.string()), before: v.string(), after: v.string() }))),
     by: v.string(),
     at: v.number(),
     reviews: v.array(

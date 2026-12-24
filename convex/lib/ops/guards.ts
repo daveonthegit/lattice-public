@@ -5,9 +5,11 @@ import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { accessOf, atLeast, openPage, shutRepos as closedRepos, type Level } from "../access";
 import { reachOf } from "../shared";
-import { attemptsOf, getItem, newId, notify, record } from "../coord";
+import { getItem, newId, notify, record } from "../coord";
 import { DAY_MS } from "../constants";
+import { PICTURE } from "../coverage";
 import { badRule, BUILTINS, enforcement, LEVEL_NAME, LEVELS, METHOD_NAME, METHODS, missingFor, needsFor, recurring, type Guard, type GuardLevel, type Rule } from "../guards";
+import { authorsOf, keptFor, seenByPeople } from "../merging";
 import { normalizeFilePath, normalizeRepo, parseActor, sanitizeOneLine } from "../sanitize";
 import { holdSecrets, slug } from "../vault";
 import { pageRef } from "./context";
@@ -340,7 +342,7 @@ export const GUARDS: Op[] = [
       const mine = guards.filter((g) => g.repos.includes(repo) && g.level !== "retired");
       return {
         ok: true, repo, checks: Object.fromEntries(BUILTINS.map((b) => [b.id, p?.levels.find((l) => l.id === b.id)?.level ?? org?.levels.find((l) => l.id === b.id)?.level ?? "observe"])),
-        commands: p?.commands ?? [], bounds: p?.bounds ?? [], risk: p?.risk ?? [],
+        commands: p?.commands ?? [], bounds: p?.bounds ?? [], risk: p?.risk ?? [], /** What change.report understands here beyond the results. */ takes: ["files", "pictures"],
         // The rule holds here, so it is given in full. Its name and author may belong to a repository that is closed to the caller.
         guards: await Promise.all(mine.map(async (g) => ({ id: g.guardId, ...(g.repos.some((r) => shut.has(r)) ? { title: `A rule for ${repo}` } : { title: g.title, by: g.proposedBy }), level: g.level, rule: g.rule, command: g.command, remedy: g.remedy, known: (await knownOf(ctx, c, g.guardId)).filter((k) => k.repo === repo).map((k) => ({ path: k.path, print: k.print })), exceptions: exceptions.filter((e) => e.guardId === g.guardId && e.repo === repo && e.state === "agreed" && e.until > c.now).map((e) => ({ path: e.path, until: e.until })), past: corrections.filter((r) => r.cause === g.cause && !shut.has(r.repo) && (r.bad || r.good)).map((r) => ({ path: r.path, bad: r.bad, good: r.good })) }))),
       };
@@ -348,13 +350,15 @@ export const GUARDS: Op[] = [
   }),
   write({
     name: "change.report", title: "Report the checks for one revision", core: true, typed: ["repo", "sha"],
-    args: { repo: REPO, sha: SHA, base: SHA, item: opt(str("Assignment id", 40)), risk: pick("How risky the change is", ["low", "normal", "high"]), rows: rows("Results: {id, state: ok|open|failed|note, text}"), hits: opt(rows("Safeguard hits: {guard, path, line, print, outcome}")) },
+    args: { repo: REPO, sha: SHA, base: SHA, item: opt(str("Assignment id", 40)), risk: pick("How risky the change is", ["low", "normal", "high"]), rows: rows("Results: {id, state: ok|open|failed|note, text}"), hits: opt(rows("Safeguard hits: {guard, path, line, print, outcome}")), files: opt(list("Every file the change touches; without them a person has to look before an agent may merge", 400)), pictures: opt(rows("Screens before and after: {before, after, where}, links")) },
     run: async (ctx, c, a) => {
       const repo = normalizeRepo(a.repo);
       if ((await shutRepos(ctx, c)).has(repo)) return fail(404, "not_found", `There is no repository ${repo}.`);
       if (![a.sha, a.base].every((s) => /^[0-9a-f]{40}$/.test(s))) return fail(400, "bad_sha", "Give full commit ids. A check counts for one exact revision.");
       const item = a.item ? await findItem(ctx, c, a.item) : null;
       if (item && "ok" in item) return item;
+      const pictures = ((a.pictures ?? []) as any[]).slice(0, 40).map((x) => ({ before: String(x.before ?? ""), after: String(x.after ?? ""), ...(x.where ? { where: sanitizeOneLine(String(x.where), 120) } : {}) }));
+      if (pictures.some((x) => ![x.before, x.after].every((l) => l.length <= 400 && PICTURE.test(l)))) return fail(400, "bad_link", "Give each picture as two https links, before and after.");
       const profiles = await profilesOf(ctx, c), p = profiles.find((r) => r.repo === repo), org = profiles.find((r) => r.repo === "");
       const guards = new Map((await guardsOf(ctx, c)).filter((g) => g.repos.includes(repo)).map((g) => [g.guardId, g]));
       // Levels come from the server, never from the report.
@@ -363,7 +367,8 @@ export const GUARDS: Op[] = [
       const results = (a.rows as any[]).filter((r) => known.has(String(r.id)) && r.id !== "review").slice(0, 100).map((r) => ({ id: String(r.id), state: (["ok", "open", "failed", "note"].includes(r.state) ? r.state : "open") as "ok" | "open" | "failed" | "note", text: sanitizeOneLine(String(r.text ?? ""), 400), level: levelOf(String(r.id)) }));
       const blocked = results.some((r) => r.level === "block" && r.state === "failed");
       const row = await ctx.db.query("change_checks").withIndex("by_sha", (q) => q.eq("tenant", c.tenant).eq("repo", repo).eq("sha", a.sha)).first();
-      const facts = { base: a.base, itemId: item?.itemId ?? row?.itemId, risk: a.risk, rows: results, blocked, by: c.actor, at: c.now };
+      const facts = { base: a.base, itemId: item?.itemId ?? row?.itemId, risk: a.risk, rows: results, blocked, by: c.actor, at: c.now,
+        kept: a.files ? keptFor(a.files, p?.risk) : undefined, visible: (a.files && seenByPeople(a.files)) || !["note", undefined].includes(results.find((r) => r.id === "ui_proof")?.state), pictures: pictures.length ? pictures : undefined };
       if (row) await ctx.db.patch(row._id, facts); else await ctx.db.insert("change_checks", { tenant: c.tenant, repo, sha: a.sha, reviews: [], ...facts });
       for (const h of ((a.hits ?? []) as any[]).slice(0, 200)) {
         const g = guards.get(String(h.guard));
@@ -398,8 +403,7 @@ export const GUARDS: Op[] = [
       if (!k) return fail(404, "not_found", "Nothing was reported for that exact revision. Run lattice-guard on it first.");
       const item = k.itemId ? await getItem(ctx, c.tenant, k.itemId) : null;
       // Whoever did any part of it, also long ago, cannot judge it.
-      const before = k.itemId ? await attemptsOf(ctx, c.tenant, k.itemId) : [];
-      const made = new Set([k.by, item?.ownerActor, item?.earlier?.actor, ...before.map((x) => x.actor), ...(item?.helpers ?? []).map((h) => h.actor)].filter(Boolean));
+      const made = await authorsOf(ctx, item, k);
       if (made.has(c.actor) || (c.person && item?.ownerLogin === c.login)) return fail(403, "not_independent", "You worked on this change. Someone else, or a different agent, has to review it.");
       const view = await changeView(ctx, c, k);
       if (view.old) return fail(409, "old_revision", `There are newer commits. Review ${view.newest!.slice(0, 7)} instead.`, { newest: view.newest });

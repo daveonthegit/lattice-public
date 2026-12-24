@@ -43,13 +43,15 @@ It checks one exact commit, never unsaved files, and reports a line for each che
 | Packages | New dependencies, which someone should decide about |
 | Size and risk | How much changed, how many files use it, and whether a risky path is touched |
 | Left for later | New `TODO`s and blocks that grew very long |
-| Pictures | A visible change shows a picture (`--pictures <link>`) |
+| Pictures | A visible change is shown before and after (`--before <link> --after <link>`, or `--pictures <link>` for a page that has both) |
 
 A safeguard can also be a command: a type check, one test, or a machine-checked model (method `formal`). Such a check exists only where a repository proposed one and a person started it.
 
 Every check starts at **Counts only**. `lattice guard set` (a person decides) changes a check, for every repository or for one.
 
 **Independent review.** `lattice change review <repo> <sha> pass --note "…"` is about one exact revision. Nobody who worked on the change can review it, and a new commit needs a new review. A low-risk change needs only that tests are kept and warnings are not silenced. A normal one also needs the repository's own checks, the test proofs and a review. A high-risk one adds its size and its new packages to what has to be settled.
+
+The report also names the files the change touches. They decide whether a [merge](actions.md#merging-finished-work) always needs a person. Only `--before` with `--after` counts as pictures there.
 
 Agents name themselves with `X-Lattice-Agent`. Lattice can tell two *people* apart from their sign-in, but two agents of one person only by that name. Where that is not enough, require a person's review.
 

@@ -80,7 +80,7 @@ If the brief lists several things or names a screen, both ways of finishing need
 
 - **No silent field loss**: unrecognized fields are rejected with `400 unsupported_fields`.
 - **No blind overwrites**: pass `--expected-version` on item mutations and `--expected-vision-revision` on vision edits (`409` on stale revision).
-- **Humans over agents**: Lattice posts, asks, and item transitions never authorize merges, deploys, or destructive actions.
+- **Humans over agents**: Lattice posts, asks, and item transitions never authorize merges, deploys, or destructive actions. The one yes to a merge is `lattice merge ask <id> <commit>`, for exactly that commit; see [Merging finished work](actions.md#merging-finished-work).
 - **Canonical artifacts**:
   - Contract specification: [docs/project-agent-contract.md](project-agent-contract.md)
   - Machine-readable JSON Schema: [contracts/lattice-project-1.schema.json](../contracts/lattice-project-1.schema.json)

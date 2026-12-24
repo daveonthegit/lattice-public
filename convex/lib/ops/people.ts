@@ -13,6 +13,8 @@ import { MAX_TRIES } from "../claims";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { DAY_MS, MAX_ASK_LENGTH } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
+import { judgeMerge, mergeFacts, sameShown } from "../merging";
+import { rulesText } from "./merge";
 import { isClosedState } from "../projects";
 import { normalizeLogin, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
@@ -69,10 +71,23 @@ export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">
     if ( a.state === "open" && id === args.id && isClosedState(item.state)) return null;
     project = item.projectId;
   }
+  // A yes is for one exact version of work that is still open. After that there is nothing left to decide.
+  if (a.op === "merge.allow") {
+    const item = await getItem(ctx, c.tenant, args.item), f = item && (await mergeFacts(ctx, c, item, args.sha)), pr = f?.pr;
+    if (!item || !f || !pr || pr.headSha !== args.sha || (item.repo && !sight.repo(item.repo)) || (a.state === "open" && (pr.state !== "open" || isClosedState(item.state)))) return null;
+    // Nor is it about a gap, a risk or an agent that came after the question.
+    if (a.state === "open" && !args.off) { const { verdict, lines } = judgeMerge(f); if (verdict !== "person" || !sameShown(f, lines, args)) return null; }
+    project = item.projectId;
+  }
+  if (a.op === "merge.rules") {
+    const p = await projectOf(ctx, c, args.project);
+    if (!p || (a.state === "open" && rulesText(p, args as { agents: boolean; visible: boolean; review: boolean }) !== a.text)) return null;
+    project = p.projectId;
+  }
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
   // The stored text quotes the beginning. Nobody should agree to something they have not read whole.
-  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: args.id as string } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : "Agree") };
+  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: (args.id ?? args.item) as string | undefined } : {}), id: a.approvalId, op: a.op, text: a.text, /* Whole: the stored reason is cut. */ why: a.op === "merge.allow" && args.knew ? args.knew.join(" ") : a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : a.op === "merge.allow" ? "Let it merge" : a.op === "merge.rules" ? "Change the rules" : "Agree") };
 }
 
 /** News about a safeguard, a page or a request is closed with the thing it is about. */

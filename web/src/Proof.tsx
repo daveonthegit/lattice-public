@@ -6,7 +6,7 @@ import { ago, count, Face } from "./bits";
 import { useWho, useWhose } from "./ctx";
 import { Icon } from "./ui";
 
-export interface ShownPart { n: number; text: string; where?: string; state: PartState; evidence?: { where: string; shows: string; ref?: string; left?: string; by: string; at: number; /** The commit it was seen on. */ sha?: string } }
+export interface ShownPart { n: number; text: string; where?: string; state: PartState; evidence?: { where: string; shows: string; ref?: string; left?: string; by: string; at: number; /** The commit it was seen on. */ sha?: string; /** Why nobody could check it. */ unchecked?: string; before?: string; after?: string } }
 /** The only kind of link that is shown as one. Anything else an agent wrote is text. */
 const PR = /^https:\/\/[a-z0-9.-]+\/[\w.-]+\/([\w.-]+)\/pull\/(\d+)$/i;
 /** Above this many parts, single stretches are too short to be told apart. */
@@ -31,15 +31,15 @@ export function Seat({ login, parts, big, there }: { login?: string; parts?: Par
   return <span className={`seat${big ? " big" : ""}`} title={parts ? inWords(parts) : undefined}>{parts ? <Ring parts={parts} /> : null}<Face login={login} />{there ? <i className="there" aria-hidden="true" /> : null}{parts ? <span className="sr-only">{inWords(parts)}</span> : null}</span>;
 }
 
-const MARK: Record<PartState, [string, string]> = { shown: ["ok", "check"], missing: ["", ""], partial: ["warn", "hourglass"], wrong_place: ["warn", "map"], unclear: ["warn", "question-circle"] };
+const MARK: Record<PartState, [string, string]> = { shown: ["ok", "check"], missing: ["", ""], partial: ["warn", "hourglass"], wrong_place: ["warn", "map"], unclear: ["warn", "question-circle"], unchecked: ["warn", "eye-closed"] };
 /** Every part of the request with what proves it, in the order it was asked for. */
 export function Proof({ parts, now, closed, head }: { parts: ShownPart[]; now: number; closed: boolean; /** The newest commit that was reported. */ head?: string }) {
-  const who = useWho(), whose = useWhose(), left = parts.length - shownOf(parts.map((p) => p.state));
+  const who = useWho(), whose = useWhose(), left = parts.length - shownOf(parts.map((p) => p.state)), gaps = parts.filter((p) => p.state === "unchecked").length;
   const by = (x: string) => { const agent = x.split("/")[1]; return agent && agent !== "web" ? `${whose(x)} ${agent}` : who(x); };
   return (
     <section className="proof" aria-labelledby="proof">
-      <h3 id="proof">{left ? `${parts.length - left} of ${count(parts.length, "part")} shown` : parts.length === 1 ? "What was asked for is shown" : `All ${parts.length} parts shown`}</h3>
-      {left && !closed ? <p className="proofsay">This stays open until each part you asked for is shown, in the place you asked for.</p> : null}
+      <h3 id="proof">{left ? `${parts.length - left} of ${count(parts.length, "part")} shown${gaps ? `, ${gaps} not checked` : ""}` : parts.length === 1 ? "What was asked for is shown" : `All ${parts.length} parts shown`}</h3>
+      {left && !closed ? <p className="proofsay">{gaps === left ? `Nobody could check ${gaps === 1 ? "one of them" : `${gaps} of them`}. That stays in sight here, also after a merge.` : "This stays open until each part you asked for is shown, in the place you asked for."}</p> : null}
       <ol>{parts.map((p) => {
         const e = p.evidence, [tone, icon] = MARK[p.state], pr = e?.ref ? PR.exec(e.ref) : null;
         return (
@@ -47,9 +47,10 @@ export function Proof({ parts, now, closed, head }: { parts: ShownPart[]; now: n
             <span className={`pmark ${tone || "none"}`} aria-hidden="true">{icon ? <Icon name={icon} size="sm" /> : null}</span>
             <div>
               <b>{p.text}</b>{p.where && !p.text.startsWith(`${p.where}:`) ? <span className="pwhere">Asked for on {p.where}</span> : null}
-              {e ? <p>{e.shows}</p> : <p className="quiet">Nothing shows this yet.</p>}
+              {e?.unchecked ? <p className="warnish">Not checked: {e.unchecked}</p> : e ? <p>{e.shows}</p> : <p className="quiet">Nothing shows this yet.</p>}
               {p.state === "partial" ? <p className="warnish">Still missing: {e?.left}</p> : p.state === "wrong_place" ? <p className="warnish">Shown on {e?.where}, which is not where it was asked for.</p> : p.state === "unclear" ? <p className="warnish">It is not clear that “{e?.where}” is the place that was meant.</p> : null}
-              {e ? <small>{p.state === "wrong_place" || p.state === "unclear" ? null : <>Seen on {e.where} · </>}{by(e.by)}, {ago(e.at, now)}{e.ref ? <> · {pr ? <a className="lnk" href={e.ref} target="_blank" rel="noreferrer">{pr[1]}#{pr[2]}</a> : <span className="mono">{e.ref}</span>}</> : null}{e.sha && head && e.sha !== head ? <> · at <span className="mono">{e.sha.slice(0, 7)}</span>, before the last commit</> : null}</small> : null}
+              {e?.before && e.after ? <p className="pics"><a className="btn sm" href={e.before} target="_blank" rel="noreferrer" aria-label={`Before: ${p.text}`}>Before</a><a className="btn sm" href={e.after} target="_blank" rel="noreferrer" aria-label={`After: ${p.text}`}>After</a></p> : null}
+              {e ? <small>{p.state === "wrong_place" || p.state === "unclear" || p.state === "unchecked" ? null : <>Seen on {e.where} · </>}{by(e.by)}, {ago(e.at, now)}{e.ref ? <> · {pr ? <a className="lnk" href={e.ref} target="_blank" rel="noreferrer">{pr[1]}#{pr[2]}</a> : <span className="mono">{e.ref}</span>}</> : null}{e.sha && head && e.sha !== head ? <> · at <span className="mono">{e.sha.slice(0, 7)}</span>, before the last commit</> : null}</small> : null}
             </div>
           </li>
         );

@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { Agent, ago, count, Do, Empty, Face, file, Fold, Form, ItemLink, PageRow, Stage, Waiting, type Field, type ItemView, type PageRef } from "../bits";
 import { Attempts, KeepReady, Moved, Stuck, useAgent, useStart, type Attempt } from "../Handoff";
 import { told, useApp, useNamed, useNum, useWho, useWhose } from "../ctx";
+import type { MergeView } from "../../../convex/lib/merging";
 import { MAX_TRIES } from "../../../convex/lib/claims";
 import { MAX_ASK_LENGTH } from "../../../convex/lib/constants";
 import { clock, copyText } from "../format";
@@ -12,6 +13,7 @@ import { foldRuns, isOpen, toggled } from "../groups";
 import { More, useParts } from "../lists";
 import { inline } from "../Markdown";
 import { useRead, useSteady, useTitle } from "../ops";
+import { Merging } from "../Merging";
 import { Proof, Seat, type ShownPart } from "../Proof";
 import { Icon } from "../ui";
 import { Doubt, From, useVoice, Voice, type FactView } from "./Facts";
@@ -23,7 +25,7 @@ interface Shown {
   at: number; item: ItemView; history: Told[]; historyNext?: string; listed: number;
   files: Array<{ path: string; state: "planned" | "holding" | "waiting"; waitsFor?: string; editedAt?: number; unplanned: boolean }>;
   requests: Array<{ id: string; kind: string; to: string; from: string; text: string; state: string; late: boolean; at: number; dueAt: number; answer?: string; mine: boolean; itemId: string }>; /** Who had it before, the latest first. */ attempts: Attempt[];
-  prs: Array<{ ref: string; url: string; state: string }>; unresolved?: string[]; /** Each thing the request asks for, and what shows it. */ parts?: ShownPart[];
+  prs: Array<{ ref: string; url: string; state: string }>; /** What stands between it and its merge, or how it was merged. */ merge?: MergeView; unresolved?: string[]; /** Each thing the request asks for, and what shows it. */ parts?: ShownPart[];
   reading: Array<PageRef & { because: string }>; readingMinutes: number; guards: Array<{ id: string; title: string; remedy: string; level: string }>;
   /** The conversations it came from, and what is known about it. */ talks: Array<{ id: string; title: string; project: string; by: string; at: number; lines: number; last?: { by: string; text: string } }>; known: Array<FactView & { use?: false; because?: string }>;
 }
@@ -118,7 +120,7 @@ function Body({ d, inPlan }: { d: Shown; inPlan?: boolean }) {
   return (
     <>
       {inPlan ? acts : facts}
-      {closed ? <Closed i={i} now={now} onReopen={() => setMode("reopen")} /> : (
+      {closed ? <Closed i={i} now={now} parts={d.parts} onReopen={() => setMode("reopen")} /> : (
         <dl className="facts big">
           {i.progress || i.owner ? <Fact name={inPlan ? "Last reported" : "Works now"}>{i.progress ? <span><b>{i.progress.text}</b><small>{whose(i.progress.by, true)} {i.progress.by.split("/")[1] === "web" ? "note" : i.progress.by.split("/")[1]} · {ago(i.progress.at, now)}</small></span> : <span className="quiet">Nothing reported yet</span>}</Fact> : null}
           {i.presence === "silent" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : i.next.kind === "free" ? i.nextStep ? <Fact name="Next"><b>{i.nextStep}</b></Fact> : null : inPlan && stuck(i) ? null : inPlan && i.next.kind === "connect" && !i.next.step && (i.start?.agent || i.byHand) ? null : <Fact name="Next"><span className="nextbig"><NextLine i={i} viewer={viewer} /></span></Fact>}
@@ -128,7 +130,8 @@ function Body({ d, inPlan }: { d: Shown; inPlan?: boolean }) {
       <Callouts d={d} setMode={setMode} later={inPlan} />
       {inPlan ? null : acts}
 
-      {d.parts ? <Proof parts={d.parts} now={now} closed={closed} head={i.head?.sha} /> : inPlan && !closed ? <OneThing d={d} /> : null}
+      {d.parts ? <Proof parts={d.parts} now={now} closed={closed} head={i.head?.sha} /> : inPlan && !closed && !d.merge?.lines.some((l) => l.id === "proof" && l.state === "ok") ? <OneThing d={d} /> : null}
+      {d.merge ? <Merging m={d.merge} i={i} now={now} parts={!!d.parts} /> : null}
       {inPlan ? i.shared.filter((s) => !s.both).map((s) => <SharedCard key={s.path} s={s} i={i} />) : null}
       {inPlan && d.parts && i.brief ? <section className="dsec folds"><Fold title="The whole request"><Brief text={i.brief} /></Fold></section> : null}
       {d.talks.length ? <section className="dsec"><h3>{d.talks.length === 1 ? "Where it came from" : "Conversations about it"}</h3><ul className="talklist">{d.talks.map((t) => <li key={t.id}><Link className="talkrow" to={`/p/${t.project}/talk/${t.id}`}><Voice by={t.last?.by ?? t.by} /><span><b>{t.title}</b><small>{t.last ? `${voice(t.last.by)}: ${t.last.text.replace(/[`*]/g, "")}` : ""}</small></span><Icon name="alt-arrow-right" size="sm" /></Link></li>)}</ul></section> : null}
@@ -159,9 +162,9 @@ function History({ d }: { d: Shown }) {
   return <><ol className="hist">{foldRuns(p.rows).flatMap((run) => { const on = isOpen(open, run); return [line(run[0]!, run.length > 1 ? <> <button className="more inline" aria-expanded={on} onClick={() => setOpen((o) => toggled(o, run))}>{on ? "Show less" : `${run.length} times`}</button></> : null), ...(on ? run.slice(1).map((h) => line(h)) : [])]; })}</ol><More p={p} one="entry" many="entries" older="Load older" /></>;
 }
 
-function Closed({ i, now, onReopen }: { i: ItemView; now: number; onReopen: () => void }) {
-  const proved = i.proof?.kind === "merged";
-  return <div className="note-card"><p className="nt">{i.state === "done" ? i.summary ?? "Done" : "Dropped"}</p><p>{i.state === "done" ? proved ? <>GitHub confirms that {i.proof?.ref ?? "the pull request"} was merged.</> : "Someone said this is done. No merged pull request shows it yet." : null}{i.doneAt ? ` ${ago(i.doneAt, now)}.` : ""}</p><div className="btnrow"><button className="btn" onClick={onReopen}>Open it again</button></div></div>;
+function Closed({ i, now, parts = [], onReopen }: { i: ItemView; now: number; parts?: ShownPart[]; onReopen: () => void }) {
+  const proved = i.proof?.kind === "merged", gaps = i.state === "done" ? parts.filter((p) => p.state !== "shown") : [];
+  return <div className="note-card"><p className="nt">{i.state === "done" ? i.summary ?? "Done" : "Dropped"}</p><p>{i.state === "done" ? proved ? <>GitHub confirms that {i.proof?.ref ?? "the pull request"} was merged.</> : "Someone said this is done. No merged pull request shows it yet." : null}{i.doneAt ? ` ${ago(i.doneAt, now)}.` : ""}</p>{gaps.length ? <p className="warnish gapsay"><Icon name="eye-closed" size="sm" /><span>{gaps.length === 1 ? "One gap" : `${gaps.length} gaps`}: {gaps.slice(0, 3).map((p) => `${p.text}${p.evidence?.unchecked ? ` (not checked: ${p.evidence.unchecked})` : " (not shown)"}`).join("; ")}{gaps.length > 3 ? `; and ${gaps.length - 3} more` : ""}</span></p> : null}<div className="btnrow"><button className="btn" onClick={onReopen}>Open it again</button></div></div>;
 }
 
 /** Cards for the few situations where the plan changed. Each says what happens if nobody acts. */
