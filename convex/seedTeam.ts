@@ -64,7 +64,7 @@ export const plant = internalMutation({
       }
     }
     if (a.step === "github") {
-      const pr = (repo: string, number: number, title: string, author: string, itemId: string | undefined, over: object = {}) => ctx.db.insert("pull_requests", { tenant: TENANT, repo, number, url: `https://github.com/${TENANT}/${repo}/pull/${number}`, title, author, branch: `work/${number}`, headSha: hex(`${repo}${number}`), state: "open", itemId, reviews: [], checks: [], openedAt: t0 - 5 * HOUR, updatedAt: t0 - HOUR, ...over });
+      const pr = (repo: string, number: number, title: string, author: string, itemId: string | undefined, over: object = {}) => ctx.db.insert("pull_requests", { tenant: TENANT, repo, number, url: `https://github.com/${TENANT}/${repo}/pull/${number}`, title, author, branch: `work/${number}`, headSha: hex(`${repo}${number}`), base: "main", state: "open", itemId, reviews: [], checks: [], openedAt: t0 - 5 * HOUR, updatedAt: t0 - HOUR, ...over });
       const ran = (repo: string, n: number) => ({ checks: [{ name: "lattice-safeguards", sha: hex(`${repo}${n}`), conclusion: "success", at: t0 - HOUR }] });
       await pr("sync-service", 61, "Send articles in pages", JO, d.pages, ran("sync-service", 61));
       for (const [n, ok, title] of [[48, true, "Show dates in the reader’s language"], [49, true, "Open the last article at once"], [50, false, "Remember the text size"], [52, true, "Make the list scroll smoothly"], [53, true, "Say when the phone is full"]] as const) {
@@ -76,7 +76,7 @@ export const plant = internalMutation({
     if (a.step === "guards") {
       const g = await ctx.db.query("guards").collect();
       for (const x of g) if (x.level !== "proposed") await ctx.db.patch(x._id, { at: t0 - 48 * DAY, startedAt: t0 - 45 * DAY, history: x.history.map((h, n) => ({ ...h, at: t0 - (48 - n) * DAY })) });
-      for (const repo of Object.keys(DOCS).slice(0, 2)) { const p = await ctx.db.query("repo_profiles").withIndex("by_repo", (q) => q.eq("tenant", TENANT).eq("repo", repo)).first(); if (p) await ctx.db.patch(p._id, { required: repo === "reader-app", requiredCheckedAt: t0 }); }
+      for (const repo of Object.keys(DOCS).slice(0, 2)) { const p = await ctx.db.query("repo_profiles").withIndex("by_repo", (q) => q.eq("tenant", TENANT).eq("repo", repo)).first(); if (p) await ctx.db.patch(p._id, { required: repo === "reader-app", requiredCheckedAt: t0, requiredChecks: { branch: "main", names: repo === "reader-app" ? ["lattice-safeguards", "test"] : [], at: t0 } }); }
     }
     if (a.step === "code") for (const p of await ctx.db.query("vault_pages").withIndex("by_pageId", (q) => q.eq("tenant", TENANT).eq("pageId", "sync-service:docs/architecture.md")).collect()) {
       // The limits code changed after its page was written.

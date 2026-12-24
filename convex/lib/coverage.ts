@@ -9,7 +9,7 @@ import { MAX_DESCRIPTION } from "./constants";
 type Item = Doc<"work_items">;
 export type Evidence = NonNullable<Item["evidence"]>[number];
 export interface Part { n: number; text: string; where?: string }
-export type PartState = "shown" | "missing" | "partial" | "wrong_place" | "unclear";
+export type PartState = "shown" | "missing" | "partial" | "wrong_place" | "unclear" | "unchecked";
 
 const ENTRY = /^(\s*)(?:[-*+•]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?(\S.*)$/;
 const SCREEN = /(?:^|\|)[\s*_]*(?:screens?|where)[\s*_]*:[\s*_]*([^|\n]+)/i;
@@ -70,6 +70,7 @@ export const isFor = (e: Evidence, p: Part) => e.part === p.text && e.place === 
 
 function judge(part: Part, all: Part[], e?: Evidence): PartState {
   if (!e) return "missing";
+  if (e.unchecked) return "unchecked";
   if (e.left) return "partial";
   const said = words(e.where);
   if (part.where) {
@@ -83,7 +84,7 @@ function judge(part: Part, all: Part[], e?: Evidence): PartState {
 }
 
 export interface Coverage {
-  parts: Array<Part & { state: PartState; evidence?: Pick<Evidence, "where" | "shows" | "ref" | "left" | "by" | "at" | "sha"> }>;
+  parts: Array<Part & { state: PartState; evidence?: Pick<Evidence, "where" | "shows" | "ref" | "left" | "by" | "at" | "sha" | "unchecked" | "before" | "after"> }>;
   /** The brief was longer than Lattice keeps, so part of the request is not here. */
   cut: boolean;
   /** One line for each thing that stands in the way of "done". */
@@ -95,10 +96,11 @@ export function coverageOf(item: Pick<Item, "title" | "description" | "evidence"
   const cut = item.description?.length === MAX_DESCRIPTION && item.description.endsWith("…");
   const parts = all.map((p) => {
     const e = item.evidence?.find((x) => isFor(x, p));
-    return { ...p, state: judge(p, all, e), ...(e ? { evidence: { where: e.where, shows: e.shows, ref: e.ref, left: e.left, by: e.by, at: e.at, sha: e.sha } } : {}) };
+    return { ...p, state: judge(p, all, e), ...(e ? { evidence: { where: e.where, shows: e.shows, ref: e.ref, left: e.left, by: e.by, at: e.at, sha: e.sha, ...(e.unchecked ? { unchecked: e.unchecked } : {}), ...(e.before && e.after ? { before: e.before, after: e.after } : {}) } } : {}) };
   });
   const lines = parts.filter((p) => p.state !== "shown").map((p) => {
     const name = `Part ${p.n}${p.where ? ` on ${sanitizeOneLine(p.where, 60)}` : ""} (“${sanitizeOneLine(p.text, 80)}”)`;
+    if (p.state === "unchecked") return `${name} was not checked: ${p.evidence!.unchecked}.`;
     if (p.state === "missing") return `${name} has no evidence.`;
     if (p.state === "partial") return `${name} is only partly there: ${p.evidence!.left}.`;
     if (p.state === "wrong_place") return `${name} was shown on “${p.evidence!.where}”, which is not where it was asked for.`;
@@ -135,7 +137,10 @@ export async function requestFor(ctx: Db, item: Item, login: string) {
   };
 }
 
-export const EVIDENCE_ABOUT = "What proves each part: {part: its number, where: the screen or place you checked, shows: what it does there, ref: link or file (optional), left: what is still missing (optional)}";
+/** A link a page may offer to open. */
+export const PICTURE = /^https:\/\/[a-z0-9.-]+(?::\d+)?\/[^\s<>"']*$/i;
+
+export const EVIDENCE_ABOUT = "What proves each part: {part: its number, where: the screen or place you checked, shows: what it does there, ref: link or file (optional), left: what is still missing (optional), before and after: links to pictures of a screen (optional)}. For a part that could not be checked: {part, unchecked: why}";
 
 /** Puts new evidence with what was given before, or says what is wrong with it. */
 export function withEvidence(item: Pick<Item, "title" | "description" | "evidence">, rows: Array<Record<string, unknown>> | undefined, by: string, at: number, sha?: string): { evidence?: Evidence[] } | { wrong: string } {
@@ -146,20 +151,35 @@ export function withEvidence(item: Pick<Item, "title" | "description" | "evidenc
   for (const r of rows) {
     const part = parts.find((p) => p.n === Number(r.part));
     if (!part) return { wrong: `There is no part ${String(r.part).slice(0, 20)}. It has parts 1 to ${parts.length}.` };
-    const extra = Object.keys(r).find((k) => !["part", "where", "shows", "ref", "left"].includes(k));
+    const extra = Object.keys(r).find((k) => !["part", "where", "shows", "ref", "left", "unchecked", "before", "after"].includes(k));
     if (extra) return { wrong: `Evidence has no “${extra.slice(0, 40)}”.` };
     const text = (k: string) => (typeof r[k] === "string" ? sanitizeOneLine(r[k] as string) : "");
-    for (const [k, max] of [["where", 120], ["shows", 280], ["ref", 300], ["left", 280]] as const) {
+    for (const [k, max] of [["where", 120], ["shows", 280], ["ref", 300], ["left", 280], ["unchecked", 200], ["before", 400], ["after", 400]] as const) {
       if (r[k] !== undefined && typeof r[k] !== "string") return { wrong: `“${k}” for part ${part.n} must be text.` };
       if (text(k).length > max) return { wrong: `“${k}” for part ${part.n} is longer than ${max} characters.` };
     }
+    const only = (e: Evidence) => { evidence = [...evidence.filter((x) => !isFor(x, part)), e]; };
+    if (r.unchecked !== undefined) {
+      if (!words(text("unchecked"))) return { wrong: `Say why part ${part.n} could not be checked.` };
+      if (["shows", "left", "before", "after"].some((k) => text(k))) return { wrong: `Part ${part.n} is either shown or not checked, not both.` };
+      only({ part: part.text, place: part.where, where: text("where") || part.where || "", shows: "", unchecked: text("unchecked").replace(/[.\s]+$/, ""), by, at, ...(sha ? { sha } : {}) });
+      continue;
+    }
+    if (!text("before") !== !text("after")) return { wrong: `Part ${part.n} needs both pictures, before and after.` };
+    if (["before", "after"].some((k) => text(k) && !PICTURE.test(text(k)))) return { wrong: `The pictures for part ${part.n} must be https links.` };
     if (!words(text("where")) || !text("shows")) return { wrong: `Part ${part.n} needs “where” you checked it and what it “shows” there.` };
-    evidence = [...evidence.filter((e) => !isFor(e, part)), {
-      part: part.text, place: part.where, where: text("where"), shows: text("shows"), ...(text("ref") ? { ref: text("ref") } : {}), ...(text("left") ? { left: text("left") } : {}), by, at, ...(sha ? { sha } : {}),
-    }];
+    only({
+      part: part.text, place: part.where, where: text("where"), shows: text("shows"), ...(text("ref") ? { ref: text("ref") } : {}), ...(text("left") ? { left: text("left") } : {}), ...(text("before") ? { before: text("before"), after: text("after") } : {}), by, at, ...(sha ? { sha } : {}),
+    });
   }
   return { evidence };
 }
 
 export const some = (n: number, of: number) => `${n} of ${of} ${of === 1 ? "part" : "parts"}`;
 export const unshown = (c: Coverage) => c.parts.filter((p) => p.state !== "shown").length;
+/** What was asked for and nobody checked, in words that still say it after the merge. */
+export const gapsOf = (c: Coverage) => c.parts.filter((p) => p.state === "unchecked").map((p) => `${sanitizeOneLine(p.text, 100)}: ${p.evidence!.unchecked}`);
+/** Everything asked for that was not shown when the work was closed. */
+export const leftOpen = (c: Coverage) => c.parts.filter((p) => p.state !== "shown").map((p) => `${sanitizeOneLine(p.text, 100)}: ${p.state === "unchecked" ? p.evidence!.unchecked : p.state === "partial" ? p.evidence!.left : "not shown"}`);
+/** Nothing but gaps a person can know and accept stands in the way. */
+export const onlyGaps = (c: Coverage) => !c.cut && c.unresolved.length > 0 && c.unresolved.length === gapsOf(c).length;

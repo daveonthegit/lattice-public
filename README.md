@@ -88,7 +88,7 @@ lattice hook session-start|prompt|git|stop [--json]   # internal, for hooks (Pha
 
 The repo name comes from the `origin` remote (falling back to the directory name). Environment: `LATTICE_AGENT` (actor suffix, default `cli`), `LATTICE_TASK` (task id on posts), `LATTICE_STEWARD_MANAGED=1` (Steward-managed session: Steward posts the intent at dispatch, so the git hook never posts or touches one), `LATTICE_QUIET=1` (session-start hook prints only when an overlap exists; no waiter), `LATTICE_WAIT=1` (opt in: the Stop hook waits up to `LATTICE_WAIT_TIMEOUT` seconds, default 20, for an ask), `LATTICE_IDENTITY` (named sign-in), `LATTICE_CONFIG_DIR`, `LATTICE_CACHE_DIR`.
 
-**Failure rule:** if the server cannot be reached, every command prints `lattice: offline, nothing posted` and exits 0; `hook` subcommands always exit 0, print at most a few lines, and stay silent on any error. Lattice never stops work.
+**Failure rule:** if the server cannot be reached, every command prints `lattice: offline, nothing posted` and exits 0, except `lattice merge ask`, which fails because no answer is not a yes; `hook` subcommands always exit 0, print at most a few lines, and stay silent on any error. Lattice never stops work.
 
 ### CLI tests
 

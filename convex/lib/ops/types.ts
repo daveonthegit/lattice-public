@@ -44,6 +44,8 @@ export interface Op {
   settles?: (ctx: QueryCtx, c: Caller, asked: Args, did: Args) => Promise<boolean>;
   /** Offered to agents by default; the rest are reached through `lattice_do`. */
   core?: boolean;
+  /** Answered anew each time, also with the same retry key. An old answer could say yes to what has failed since. */
+  anew?: boolean;
   write: boolean;
   run: (ctx: any, c: Caller, a: Args) => Promise<Outcome>;
 }

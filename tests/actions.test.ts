@@ -12,7 +12,7 @@ const HOUR = 3_600_000;
 describe("one action list for people and agents", () => {
   it("lets an agent do everything a person can, except the decisions kept for people", () => {
     expect(ALL.filter((o) => o.person || o.name === "approval.decide").map((o) => o.name).sort()).toEqual([
-      "approval.decide", "ask.clear", "auto.set", "guard.decide", "guard.level", "guard.set", "know.check",
+      "approval.decide", "ask.clear", "auto.set", "guard.decide", "guard.level", "guard.set", "know.check", "merge.allow", "merge.rules",
     ]);
     expect(new Set(ALL.map((o) => o.name)).size).toBe(ALL.length);
   });

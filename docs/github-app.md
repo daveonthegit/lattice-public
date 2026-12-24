@@ -25,6 +25,8 @@ Events: `create`, `push`, `pull_request`.
 
 Set `LATTICE_APP_FULL_EVENTS=1` before the setup to also subscribe to `pull_request_review`, `check_run`, `member`, `membership`, `organization` and `repository`. Lattice then hears about reviews, the `lattice-safeguards` result and lost access at once, not at the next hourly look. For an App that exists, tick these events on its settings page. Permissions stay the same, and nothing extra is written.
 
+Letting agents merge finished work needs these events: without `check_run` no required check is ever seen to pass, and every merge waits for a person on GitHub. Which checks are required is read for the default branch of a connected repository, from its protection and its rulesets, each time it is read. Legacy commit statuses are not events here; a branch that requires one keeps waiting. See [actions.md](actions.md#merging-finished-work).
+
 The `lattice` check described here is always neutral. The separate, optional `lattice-safeguards` check is one that a repository adds itself; see [safeguards.md](safeguards.md).
 
 ## Setup (done by a person; see [deploy.md](deploy.md))

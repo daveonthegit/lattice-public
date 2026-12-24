@@ -409,7 +409,7 @@ export async function endIntents(ctx: MutationCtx, c: Ident, item: Item, actor?:
 /** Marks work done, frees its files and tells whoever was waiting for it. */
 export async function finish(
   ctx: MutationCtx, c: Ident, item: Item,
-  proof: { kind: "merged" | "said"; ref?: string }, summary?: string,
+  proof: { kind: "merged" | "said"; ref?: string; under?: "rules" | "person"; allowedBy?: string }, summary?: string,
 ): Promise<{ unblocked: Item[] }> {
   if (item.state === "done" && (item.proof?.kind === "merged" || proof.kind === "said")) return { unblocked: [] };
   const already = item.state === "done";
@@ -444,8 +444,11 @@ export async function finish(
   for (const u of unblocked) {
     await notify(ctx, c, u.ownerLogin, { kind: "unblocked", itemId: u.itemId, evenSelf: true, text: `“${u.title}” can start: ${await titleFor(ctx, c.tenant, u.ownerLogin, item)} is done.` });
   }
-  await notify(ctx, c, item.ownerLogin, { kind: "done", itemId: item.itemId, text: `“${item.title}” is done${proof.kind === "merged" ? ", merged" : ""}.` });
-  await record(ctx, c, "item.done", { itemId: item.itemId, projectId: item.projectId, proof: proof.kind, ref: proof.ref });
+  const how = proof.under === "rules" ? ", merged by an agent under the project’s rules" : proof.under === "person" ? `, merged by an agent after ${proof.allowedBy} allowed it` : proof.kind === "merged" ? ", merged" : "";
+  await notify(ctx, c, item.ownerLogin, { kind: "done", itemId: item.itemId, text: `“${item.title}” is done${how}.` });
+  // Whoever let agents merge hears what they merged, also when somebody else had the work.
+  if (proof.under === "rules" && proof.allowedBy !== item.ownerLogin && proof.allowedBy && !(item.repo && (await shutRepos(ctx, { tenant: c.tenant, login: proof.allowedBy })).has(item.repo))) await notify(ctx, c, proof.allowedBy, { kind: "done", itemId: item.itemId, text: `“${item.title}” is done${how}.` });
+  await record(ctx, c, "item.done", { itemId: item.itemId, projectId: item.projectId, proof: proof.kind, ref: proof.ref, ...(proof.under ? { under: proof.under, allowedBy: proof.allowedBy } : {}) });
   return { unblocked };
 }
 

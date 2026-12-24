@@ -10,7 +10,8 @@ import {
   type Ident,
 } from "../coord";
 import { DAY_MS, EXPIRE_AFTER_TOUCH_MS, QUIET_AFTER_MS } from "../constants";
-import { coverageFor, coverageOf, EVIDENCE_ABOUT, requestFor, some, unshown, withEvidence } from "../coverage";
+import { mergeView } from "../merging";
+import { coverageFor, coverageOf, EVIDENCE_ABOUT, leftOpen, requestFor, some, unshown, withEvidence } from "../coverage";
 import { allocateIntentId, appendEvent, ensurePersonAndActor, recomputeOverlapsForIntent } from "../dbHelpers";
 import { hasDependencyCycle, isClosedState, normalizeDescription, normalizeSlug } from "../projects";
 import { normalizeLogin, parseActor, sanitizeOneLine } from "../sanitize";
@@ -354,7 +355,7 @@ export const WORK: Op[] = [
       const w = await loadWorld(ctx, c), fits = matcher(a.q), login = a.login && normalizeLogin(a.login), since = a.days ? c.now - Math.max(0, a.days) * DAY_MS : 0;
       const part = partOf(w.items.filter((i) => i.state === (a.dropped ? "dropped" : "done") && (i.completedAt ?? i.updatedAt) >= since && (!a.project || i.projectId === a.project) && (!a.repo || i.repo === a.repo) && (!login || finishedBy(i, login)) && (!a.proof || (i.proof?.kind ?? "said") === a.proof) && fits(...wordsIn(w, i), i.proof?.ref)), byFinish, a);
       if (isFailure(part)) return part;
-      return { ok: true, at: c.now, items: part.rows.map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, by: didIt(i), byActor: i.completedBy, repo: i.repo, projectId: i.projectId, project: w.projects.get(i.projectId)?.name ?? i.projectId, at: i.completedAt ?? i.updatedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref })), ...factsOf(part) };
+      return { ok: true, at: c.now, items: part.rows.map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, by: didIt(i), byActor: i.completedBy, repo: i.repo, projectId: i.projectId, project: w.projects.get(i.projectId)?.name ?? i.projectId, at: i.completedAt ?? i.updatedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref, ...(i.proof?.under ? { under: i.proof.under } : {}), ...(i.state === "done" && leftOpen(coverageOf(i)).length ? { gaps: leftOpen(coverageOf(i)) } : {}) })), ...factsOf(part) };
     },
   }),
   read({
@@ -402,7 +403,7 @@ export const WORK: Op[] = [
         files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor, editedAt: f.editedAt, unplanned: f.unplanned ?? false })),
         requests: requests.sort((x, y) => y.createdAt - x.createdAt).map((r) => ({ ...reqView(r), mine: r.toLogin === c.login })),
         prs: prs.map((p) => ({ ref: `${p.repo}#${p.number}`, url: p.url, state: p.state, headSha: p.headSha, reviews: p.reviews, checks: p.checks.filter((k) => k.sha === p.headSha) })),
-        checked: await problemsOf(ctx, c, item.itemId), attempts: (await attemptsOf(ctx, c.tenant, item.itemId)).map(attemptView(c.login)),
+        checked: await problemsOf(ctx, c, item.itemId), merge: await mergeView(ctx, c, item), attempts: (await attemptsOf(ctx, c.tenant, item.itemId)).map(attemptView(c.login)),
         ...(await requestFor(ctx, item, c.login)), ...(await briefFor(ctx, c, item)),
       };
     },
@@ -1110,7 +1111,9 @@ export function storyOf(type: string, p: Record<string, any>): string {
     case "item.request": return `Asked for it${p.why ? `: ${p.why}` : ""}`;
     case "item.byhand": return p.off ? "Left it to an agent" : "Does it without an agent";
     case "item.takeover": return `Took over${p.from ? ` from ${p.from.replace("/", "’s ")}` : ""}${p.why ? `: ${p.why}` : ""}`;
-    case "item.done": return p.proof === "merged" ? "Done, merged" : "Reported done";
+    case "item.done": return p.under === "rules" ? "Done, merged by an agent under the project’s rules" : p.under === "person" ? `Done, merged by an agent after ${p.allowedBy} allowed it` : p.proof === "merged" ? "Done, merged" : "Reported done";
+    case "merge.ask": return `May merge ${p.ref} at ${String(p.sha).slice(0, 7)}, ${p.under === "rules" ? "under the project’s rules" : `allowed by ${p.allowedBy}`}`;
+    case "merge.allow": return p.off ? `Took back the yes to merge ${p.ref}` : `Let its agent merge ${p.ref} at ${String(p.sha).slice(0, 7)}${p.knew?.length ? `, knowing: ${p.knew.join(" ")}` : ""}`;
     case "item.offer": return `Offered it to ${p.to}`;
     case "item.accept": return "Accepted it";
     case "item.pass": return "Passed on the offer";

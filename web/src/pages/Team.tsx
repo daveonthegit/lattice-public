@@ -27,10 +27,10 @@ export function WorkRows({ items, now, people = true }: { items: ItemView[]; now
       <span className="whom">{people ? <span className="owner"><Face login={i.owner} /><span>{i.owner ? who(i.owner) : "Free"}</span></span> : null}<Agent i={i} now={now} /></span>
     </Link></li>))}</ul>;
 }
-interface Finished { id: string; title: string; summary?: string; by?: string; owner?: string; proof?: string | { kind: string }; ref?: string; at?: number; doneAt?: number; repo?: string }
+interface Finished { id: string; title: string; summary?: string; by?: string; owner?: string; proof?: string | { kind: string }; ref?: string; at?: number; doneAt?: number; repo?: string; /** What was asked for and never shown. */ gaps?: string[] }
 function DoneRows({ items, now, people, repo }: { items: Finished[]; now: number; people?: boolean; repo?: boolean }) {
   const who = useWho();
-  return <ul className="held donel">{items.map((i) => { const at = i.at ?? i.doneAt, proof = typeof i.proof === "string" ? i.proof : i.proof?.kind; return <li key={i.id}><Link to={`/a/${i.id}`}><b>{i.title}</b>{i.summary && i.summary !== i.title ? <span className="came">{i.summary}</span> : null}<span>{people ? `${who(i.by ?? i.owner)} · ` : ""}{repo && i.repo ? <><span className="mono">{i.repo}</span> · </> : null}{proof === "merged" ? `merged${i.ref ? ` in ${i.ref}` : ""}` : "no proof yet"}{at ? ` · ${ago(at, now)}` : ""}</span></Link></li>; })}</ul>;
+  return <ul className="held donel">{items.map((i) => { const at = i.at ?? i.doneAt, proof = typeof i.proof === "string" ? i.proof : i.proof?.kind; return <li key={i.id}><Link to={`/a/${i.id}`}><b>{i.title}</b>{i.summary && i.summary !== i.title ? <span className="came">{i.summary}</span> : null}<span>{people ? `${who(i.by ?? i.owner)} · ` : ""}{repo && i.repo ? <><span className="mono">{i.repo}</span> · </> : null}{proof === "merged" ? `merged${i.ref ? ` in ${i.ref}` : ""}` : "no proof yet"}{i.gaps?.length ? <>, <span className="warnish">{i.gaps.length === 1 ? "one gap" : `${i.gaps.length} gaps`}</span></> : null}{at ? ` · ${ago(at, now)}` : ""}</span></Link></li>; })}</ul>;
 }
 /** A section of a page that goes on where the page itself stopped. */
 interface Section { rows: unknown[]; total: number; next?: string }

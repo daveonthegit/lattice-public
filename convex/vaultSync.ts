@@ -58,7 +58,7 @@ export const put = internalMutation({
 });
 
 export const finish = internalMutation({
-  args: { ...target, claim: v.number(), headSha: v.string(), paths: v.array(v.string()), code: v.array(v.object({ path: v.string(), sha: v.string() })), areas: v.array(v.object({ path: v.string(), files: v.number() })), required: v.optional(v.boolean()), now: v.optional(v.number()) },
+  args: { ...target, claim: v.number(), headSha: v.string(), paths: v.array(v.string()), code: v.array(v.object({ path: v.string(), sha: v.string() })), areas: v.array(v.object({ path: v.string(), files: v.number() })), required: v.optional(v.boolean()), checks: v.optional(v.object({ branch: v.string(), names: v.optional(v.array(v.string())) })), now: v.optional(v.number()) },
   handler: async (ctx, a) => {
     const now = a.now ?? Date.now(), s = await sourceOf(ctx, a.tenant, a.repo);
     if (!s || s.claim !== a.claim || s.state !== "reading") return { ok: false as const };
@@ -75,7 +75,7 @@ export const finish = internalMutation({
     }
     const changed = await restateArticles(ctx, a.tenant);
     await ctx.db.patch(s._id, { state: "ready", headSha: a.headSha, syncedAt: now, error: undefined, pages: own.filter((p) => p.path).length, held: own.reduce((n, p) => n + p.held, 0), areas: a.areas });
-    if (a.required !== undefined) await setRequired(ctx, a.tenant, a.repo, a.required, now);
+    if (a.required !== undefined || a.checks) await setRequired(ctx, a.tenant, a.repo, a.required, now, a.checks);
     if (!s.syncedAt) await notify(ctx, { tenant: a.tenant, login: "lattice", actor: "lattice/auto", now }, s.connectedBy, { kind: "source", link: "/knowledge", text: `Read ${own.length} pages from ${a.repo}.` });
     return { ok: true as const, pages: own.length, changed };
   },
@@ -101,10 +101,12 @@ async function restateArticles(ctx: MutationCtx, tenant: string): Promise<number
   return changed;
 }
 
-async function setRequired(ctx: MutationCtx, tenant: string, repo: string, required: boolean, now: number) {
+async function setRequired(ctx: MutationCtx, tenant: string, repo: string, required: boolean | undefined, now: number, checks?: { branch: string; names?: string[] }) {
   const p = await ctx.db.query("repo_profiles").withIndex("by_repo", (q) => q.eq("tenant", tenant).eq("repo", repo)).first();
-  if (p) await ctx.db.patch(p._id, { required, requiredCheckedAt: now });
-  else await ctx.db.insert("repo_profiles", { tenant, repo, levels: [], commands: [], bounds: [], risk: [], debt: [], required, requiredCheckedAt: now, updatedBy: "lattice/auto", updatedAt: now });
+  // A list that could not be read is unknown. The old one is not kept: it may have grown.
+  const facts = { ...(required !== undefined ? { required, requiredCheckedAt: now } : {}), ...(checks ? { requiredChecks: checks.names && { branch: checks.branch, names: checks.names, at: now } } : {}) };
+  if (p) await ctx.db.patch(p._id, facts);
+  else await ctx.db.insert("repo_profiles", { tenant, repo, levels: [], commands: [], bounds: [], risk: [], debt: [], ...facts, updatedBy: "lattice/auto", updatedAt: now });
 }
 
 export const failed = internalMutation({
@@ -234,6 +236,18 @@ function decode(base64: string): string {
   return new TextDecoder().decode(bytes);
 }
 
+/** Every check GitHub waits for before a merge into this branch: from its protection and from the rules of the repository. Undefined when either could not be read. */
+async function requiredNames(get: Get, repo: string, name: string, branch: any): Promise<string[] | undefined> {
+  const status = branch.protection?.required_status_checks;
+  if (branch.protected !== false && !status) return undefined;
+  try {
+    const rules = await get(`${repo}/rules/branches/${encodeURIComponent(name)}?per_page=100`);
+    if (!Array.isArray(rules) || rules.length >= 100) return undefined;
+    const ruled = rules.filter((r: any) => r?.type === "required_status_checks").flatMap((r: any) => r.parameters?.required_status_checks ?? []);
+    return [...new Set([...(status?.contexts ?? []), ...(status?.checks ?? []).map((x: any) => x.context), ...ruled.map((x: any) => x.context)].map(String))].slice(0, 100);
+  } catch (e) { if (e instanceof GitHubError) return undefined; throw e; }
+}
+
 export const syncRepo = internalAction({
   args: target,
   handler: async (ctx, a): Promise<{ ok: boolean; why?: string; read?: number }> => {
@@ -253,6 +267,7 @@ export const syncRepo = internalAction({
       const headSha: string = branch.commit.sha;
       const status = branch.protection?.required_status_checks;
       const required: boolean | undefined = branch.protected === false ? false : status ? [...(status.contexts ?? []), ...(status.checks ?? []).map((x: any) => x.context)].includes("lattice-safeguards") : undefined;
+      const checks = { branch: String(info.default_branch), names: await requiredNames(get, at(job.owner, a.repo), String(info.default_branch), branch) };
       const tree = await get(`${at(job.owner, a.repo)}/git/trees/${headSha}?recursive=1`);
       if (tree.truncated) return await stop("This repository has more files than GitHub lists at once. Connect one folder of it with dir.");
       const entries = tree.tree as Array<{ path: string; type: string; sha: string; size?: number }>;
@@ -292,7 +307,7 @@ export const syncRepo = internalAction({
       if (!(await flush())) return { ok: false, why: "overtaken" };
       // Once it is read, only a fresh yes opens its assignments. So everyone is asked about first.
       if (!job.headSha) await ctx.runAction(internal.vaultSync.refreshAccess, a);
-      const done = await ctx.runMutation(internal.vaultSync.finish, { ...a, claim: job.claim, headSha, paths: [...kept], code: [...code].flatMap((path) => (shas.has(path) ? [{ path, sha: shas.get(path)! }] : [])).slice(0, 5000), areas: areasOf(entries.filter((e) => e.type === "blob").map((e) => e.path)), required });
+      const done = await ctx.runMutation(internal.vaultSync.finish, { ...a, claim: job.claim, headSha, paths: [...kept], code: [...code].flatMap((path) => (shas.has(path) ? [{ path, sha: shas.get(path)! }] : [])).slice(0, 5000), areas: areasOf(entries.filter((e) => e.type === "blob").map((e) => e.path)), required, checks });
       if (!done.ok) return { ok: false, why: "overtaken" };
       await ctx.runMutation(internal.vaultSync.setAccess, { tenant: a.tenant, rows: [{ repo: a.repo, login: job.connectedBy, level: mine }] });
       return { ok: true, read: fresh.length };

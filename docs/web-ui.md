@@ -69,7 +69,7 @@ A question is always shown whole. One longer than 600 characters opens before it
 
 Keys: P adds an assignment. / or Control/Command + K searches work, pages, people and repositories. Y, N and C reply only while a button of that ask has focus. Escape closes. A message with **Undo** follows moves, answers and decisions that can be taken back. On a phone the five tabs are Now, Projects, Knowledge, Safeguards and More.
 
-Replies never authorize a merge. Only the asker settles a suggestion. No reported work does not mean that nobody is working; the pages say so where it matters.
+Replies never authorize a merge. An assignment with a pull request says what stands between it and its merge, and who can decide; how a project merges is set on its **People** tab ([actions.md](actions.md#merging-finished-work)). Only the asker settles a suggestion. No reported work does not mean that nobody is working; the pages say so where it matters.
 
 Light is the default look and dark follows the system setting. Every colour lives in `web/src/tokens.css` under the job it does: blue acts or is chosen, green is proved or live, amber waits, red stops. The other style files use those names, and `tests/theme.test.ts` checks that and the contrast of text in both looks.
 

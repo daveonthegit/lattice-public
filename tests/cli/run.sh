@@ -731,11 +731,20 @@ check "a changed goal is never cut off behind other news" "$([[ "$out" == *"Read
 rm -f "$MOCK/hear.json" "$MOCK/look.json" "$W/cache/"*.stamp "$W/cache/"*.seen
 "$LATTICE" goal undo reader 3 --why "It was a slip" >/dev/null
 check "goal undo names the goal that goes back" "$(jqlast '.path=="/api/act" and .body.op=="goal.undo" and .body.args=={project:"reader",goal:3,why:"It was a slip"}' && echo 0 || echo 1)" "$(last)"
+v="$(printf 'a%.0s' $(seq 40))"; rm -f "$W/merged"
+"$LATTICE" merge ask ready "$v" >/dev/null && touch "$W/merged"
+check "merge ask sends the assignment and the exact version, and a yes lets the next command run" "$(jqlast '.path=="/api/act" and .body.op=="merge.ask" and (.body.args.sha|length)==40 and .body.args.id=="ready"' && [ -e "$W/merged" ] && echo 0 || echo 1)" "$(last)"
+rm -f "$W/merged"; out="$("$LATTICE" merge ask w7k2p "$v" 2>&1 && touch "$W/merged")"
+check "a no from merge ask stops the command after it, and says who decides" "$([ ! -e "$W/merged" ] && [[ "$out" == *"A person decides this one."*"merge.allow w7k2p $v"* ]] && echo 0 || echo 1)" "$out"
 "$LATTICE" project vision-set reader --summary "Read anywhere" --why "People travel" >/dev/null
 check "project vision-set sends the reason" "$(jqlast '.path=="/api/projects/vision" and .body.why=="People travel"' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" ops >/dev/null # the list was read while the server could be reached
 cp "$W"/cache/ops-*.json "$W/cache/ops-$(printf '%s' "$DEAD" | cksum | cut -d' ' -f1).json"
 write_cfg "$DEAD"
+out="$("$LATTICE" item move w7k2p 1 2>&1)"; rc=$?
+out="$("$LATTICE" merge ask ready "$v" 2>&1 && touch "$W/merged")"; js="$("$LATTICE" merge ask ready "$v" --json && touch "$W/merged")"
+rm -rf "$W/cache.kept"; mv "$W/cache" "$W/cache.kept"; none="$("$LATTICE" merge ask ready "$v" 2>&1 && touch "$W/merged")"; rm -rf "$W/cache"; mv "$W/cache.kept" "$W/cache"
+check "offline: merge ask is not a yes, with or without the list of actions" "$([ ! -e "$W/merged" ] && [[ "$out" == *"Do not merge"* && "$none" == *"Do not merge"* ]] && [ "$(jq -r .error <<<"$js")" = offline ] && echo 0 || echo 1)" "$out / $js / $none"
 out="$("$LATTICE" item move w7k2p 1 2>&1)"; rc=$?
 check "offline: an action never blocks and gives a key to repeat it" "$([ $rc = 0 ] && [[ "$out" == *"offline"*"--key cli-"* ]] && echo 0 || echo 1)" "rc=$rc $out"
 write_cfg "$URL"

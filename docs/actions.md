@@ -86,6 +86,9 @@ lattice item report w7k2p "Add works on both" --evidence '[
 - **What counts as a part:** each entry of a list, once for each screen on a `Screen:` line above it. Words before a colon name the place (`Shelf: …`). A `Screen:` line with no list makes one part. An indented entry belongs to the one above it. Lists under Steps, Repro, Sources, Related, Links, Background, Out of scope or Not goals are left out.
 - **What is unresolved:** a part with no evidence, evidence from another place, evidence that names several of the places, evidence with something `left`, an open question about the assignment, and a brief that was cut because it was longer than 4,000 characters. For a part that names no place, `where` must use words from the part.
 - **What then happens:** `item done` is refused with `409 parts_unresolved` and says what is missing. `lattice item update --state done` does the same, and a synced file leaves the assignment open and lists it under `heldOpen`. A merge is linked, but the assignment stays open and its owner is told. Evidence can be given before the merge, and then the merge finishes it.
+- **What could not be checked:** `{"part":2,"unchecked":"No tablet here"}` says so with the reason. It is no proof: an agent cannot close the work with it. Only a person can accept the gap, by closing the assignment or by [allowing that version to merge](#merging-finished-work). It stays in sight on the finished assignment and in the finished list.
+- **Pictures:** `before` and `after` are https links to pictures of the same screen, always both. Lattice links them; it does not store or judge them.
+- **Which version:** evidence given with `--commit` counts for that commit. A newer one needs it again before an agent may merge.
 - **Changed words:** evidence is kept with the words of its part. When those change, or the assignment is opened again, it has to be given again.
 - **A person** can still close it in the web app. The answer says what was unresolved.
 
@@ -115,7 +118,7 @@ Keep `watch --work` running on the machine where your agent works. It asks for w
 
 **What it takes**: first what is offered or given to you and what needs its own agent again after a review. Then, in the order of the plan, what is free and work whose agent vanished. It never takes what waits for other work or an answer, is blocked or not described yet, belongs to a paused project, is in a repository you may not change, or is done by hand by a person.
 
-**What your command gets**: `LATTICE_ITEM`, `LATTICE_CLAIM`, `LATTICE_RUNNER`, `LATTICE_REPO` and `LATTICE_BRANCH`. The JSON has the goal, the parts, what is known, `resume` with everything an earlier agent left, and `limits`: starting work gives no access you did not have, and no right to merge, release or delete. The words of an assignment are never part of a command. The watcher does not choose a folder or a branch for your agent.
+**What your command gets**: `LATTICE_ITEM`, `LATTICE_CLAIM`, `LATTICE_RUNNER`, `LATTICE_REPO` and `LATTICE_BRANCH`. The JSON has the goal, the parts, what is known, `resume` with everything an earlier agent left, and `limits`: starting work gives no access you did not have, and no right to release or delete. Merging has [its own rules](#merging-finished-work). The words of an assignment are never part of a command. The watcher does not choose a folder or a branch for your agent.
 
 **What it says at the end**: ready for review, blocked or done are results. Anything else puts the work back with the last report. After three runs in a row with no result it stops, and a person is asked; `lattice item unwait <id>` lets an agent try again. Starting it or doing it by hand decides that too; giving it to someone else does not, so they are asked instead.
 
@@ -223,7 +226,43 @@ The answer is `yes`, `no` or your own words. `counter "…"` suggests something 
 
 Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
 
-Nothing in Lattice merges, deploys or deletes code, whoever asks.
+How finished work gets merged is one of these decisions too. Nothing in Lattice merges, deploys or deletes code itself, whoever asks.
+
+## Merging finished work
+
+By default a person merges everything. The lead of a project can let agents merge there; the rule holds for that project and the repositories it had at that moment. Lattice never merges. An agent asks for one exact version and then merges with its own access to GitHub:
+
+```bash
+lattice merge show w7k2p                         # what stands in the way, line by line
+lattice merge ask w7k2p <full commit id> && gh pr merge <pr-url> --match-head-commit <full commit id> --squash
+```
+
+`merge ask` succeeds only when that version may merge now. Anything else, also a server that cannot be reached, is a failure, so the second command does not run. Its answer is never repeated from memory, not even with the same `--key`.
+
+| Line | In order when |
+| --- | --- |
+| Version | It is the newest commit of an open pull request that is not a draft |
+| Proof | [Every part](#done-means-every-part) is shown on this version and no question about it is open. One thing without parts needs a test that fails without it, or pictures |
+| Tests and safeguards | `lattice-guard` reported this version, nothing failed that must hold, and nothing it needs is missing |
+| Independent review | Somebody who wrote no part of it passed this version, here or on GitHub. Whoever asked for changes earlier has looked again |
+| Required checks | Every check GitHub requires on the target branch passed on this version, and no other check failed. Lattice reads that list from the default branch; unknown is not a yes |
+| What people see | Only when a visible file changed: pictures from before and after, and a rule that allows visible changes |
+| Always asks a person | Only when it applies: stored data, security or access, releases, a place marked as risky, a new package, a high risk, or changed files that were not reported |
+
+| Answer | What it means |
+| --- | --- |
+| `refused` | Something failed, or there is a newer version. No person's yes changes that |
+| `not_ready` | Something is still missing. No person's yes changes that either |
+| `needs_person` | All that can be checked is in order; what is left is a decision. `lattice merge allow <id> <commit>` asks your person |
+
+| Action | What it does |
+| --- | --- |
+| `merge.allow` | A person lets the agent that has the work merge one version, knowing the open lines. It ends with a new commit, when the work changes hands, or when something else comes to light. `off` takes it back. Only somebody who can change that repository on GitHub can say it |
+| `merge.rules` | `agents`: agents merge finished work. `visible`: also changes people can see. `review`: somebody else reads every change first. Only the lead gives agents more; anyone can take it away, and the lead is told |
+
+- **Who may ask:** the agent that has the work. A helper, a run that ended and an agent whose work was taken over are refused.
+- **Afterwards:** the assignment keeps what was in order and who allowed it. Whoever gave the rule hears of each merge under it. To take a merge back, revert the pull request on GitHub.
+- **What this cannot do:** it stops an agent that asks. One that does not ask is stopped only by GitHub, so keep the checks and reviews you rely on required there. What `lattice-guard` reports comes from the machine of the agent; GitHub's own checks do not.
 
 ## HTTP
 

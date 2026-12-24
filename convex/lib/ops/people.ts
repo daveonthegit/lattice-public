@@ -13,6 +13,7 @@ import { MAX_TRIES } from "../claims";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { DAY_MS, MAX_ASK_LENGTH } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
+import { prsOf } from "../merging";
 import { isClosedState } from "../projects";
 import { normalizeLogin, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
@@ -69,10 +70,17 @@ export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">
     if ( a.state === "open" && id === args.id && isClosedState(item.state)) return null;
     project = item.projectId;
   }
+  // A yes is for one exact version of work that is still open. After that there is nothing left to decide.
+  if (a.op === "merge.allow") {
+    const item = await getItem(ctx, c.tenant, args.item), pr = item && (await prsOf(ctx, c, item)).find((x) => x.headSha === args.sha);
+    if (!item || !pr || (item.repo && !sight.repo(item.repo)) || (a.state === "open" && (pr.state !== "open" || isClosedState(item.state)))) return null;
+    project = item.projectId;
+  }
+  if (a.op === "merge.rules") project = args.project;
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
   // The stored text quotes the beginning. Nobody should agree to something they have not read whole.
-  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: args.id as string } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : "Agree") };
+  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: (args.id ?? args.item) as string | undefined } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : a.op === "merge.allow" ? "Let it merge" : a.op === "merge.rules" ? "Change the rules" : "Agree") };
 }
 
 /** News about a safeguard, a page or a request is closed with the thing it is about. */

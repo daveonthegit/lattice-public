@@ -11,6 +11,7 @@ import { told, useApp, useNamed, useWho, useWhose } from "../ctx";
 import { initial, avClass } from "../format";
 import { keepLast, lastProject } from "../lastProject";
 import { Look, More, NoMatch, useLook, useParts } from "../lists";
+import { MergeRules, type Rules } from "../Merging";
 import { useAct, useBusy, useRead, useSteady, useTitle } from "../ops";
 import { Seat, shownOf } from "../Proof";
 import { Icon } from "../ui";
@@ -26,7 +27,7 @@ interface Goal { id: string; title: string; target?: string; reached: boolean; o
 interface Change { id: string; at: number; by: string; op: string; text: string; said?: boolean; item?: { id: string; title: string }; /** Takes this move back. */ undo?: { op: string; args: Record<string, unknown> } }
 interface Person { login: string; lead: boolean; you: boolean; open: number; helping: number; done: number; agents: Array<{ agent: string; heardAt: number; presence: string; /** It can start work by itself: there now, or away since `seenAt`. */ there?: boolean; seenAt?: number; busy?: boolean; on: Array<{ id: string; title: string }>; onTotal: number }> }
 interface Opened {
-  at: number; project: { id: string; name: string; status: string; goal?: string; /** Who last wrote the goal, person or agent. */ goalBy?: string; goalAt?: number; goalNumber: number; /** The change that made the goal what it is. */ change?: GoalView; lead?: string }; now?: Goal; goals: Goal[]; counts: Record<Filter, number>; finished: number;
+  at: number; project: { id: string; name: string; status: string; goal?: string; /** Who last wrote the goal, person or agent. */ goalBy?: string; goalAt?: number; goalNumber: number; /** The change that made the goal what it is. */ change?: GoalView; lead?: string; /** Whether agents may merge finished work here. */ merging: Rules }; now?: Goal; goals: Goal[]; counts: Record<Filter, number>; finished: number;
   plan: ItemView[]; total: number; next?: string; needs: Pick<Inbox, "asks" | "requests" | "offers" | "approvals" | "yours" | "talks" | "held" | "count">;
   talks: { total: number; rows: TalkView[] }; facts: { total: number; disputed: number; top: Array<FactView & { use?: false }> };
   changes: { days: number; rows: Change[]; total: number; routine: number; more?: boolean }; people: Person[];
@@ -184,13 +185,13 @@ function Strip({ needs, at, name }: { needs: Opened["needs"]; at: number; name: 
   return <div className="needstrip"><button aria-expanded={on} onClick={() => set((x) => !x)}><span><small>{needs.count === 1 ? "One thing here needs you" : `${needs.count} things here need you`}{!on && first && first === needs.held[0]?.text ? <span className="onlylock"><Icon name="lock-keyhole-minimalistic" size="sm" />Only you can see it</span> : null}</small>{on ? null : <b>{named(first)}</b>}</span><Icon name={on ? "alt-arrow-down" : "alt-arrow-right"} size="sm" /></button>{on ? <div className="you compact"><InboxCards inbox={needs} at={at} one /></div> : null}</div>;
 }
 
-const CHANGED: Record<string, [string, string]> = { "item.finished": ["check", "ok"], "item.done": ["check", "ok"], "item.reopen": ["refresh", ""], "item.drop": ["close", ""], "item.takeover": ["user-circle", ""], "project.move": ["sort-vertical", ""], "milestone.done": ["flag", "ok"], "project.goal": ["flag", ""] };
+const CHANGED: Record<string, [string, string]> = { "item.finished": ["check", "ok"], "item.done": ["check", "ok"], "item.reopen": ["refresh", ""], "item.drop": ["close", ""], "item.takeover": ["user-circle", ""], "project.move": ["sort-vertical", ""], "milestone.done": ["flag", "ok"], "project.goal": ["flag", ""], "merge.rules": ["git-merge", ""] };
 function Changes({ d }: { d: Opened }) {
   const named = useNamed(), c = d.changes, to = `/activity?project=${encodeURIComponent(d.project.id)}`;
   const doer = useDoer(), act = useAct(), [busy, run] = useBusy();
   return (
     <section className="changed"><h2>What changed</h2>
-      {c.rows.length ? <ul>{c.rows.map((x) => { const [icon, tone] = CHANGED[x.op] ?? ["history", ""], body = <><span className={`chico ${tone}`} aria-hidden="true"><Icon name={icon} size="sm" /></span><span><b>{x.item?.title ?? d.project.name}</b><small>{doer(x.by, false)}{named(told(x))} · {ago(x.at, d.at)}</small></span></>; return <li key={x.id}>{x.item ? <Link to={`/p/${d.project.id}/a/${x.item.id}`}>{body}</Link> : <div>{body}</div>}{x.undo ? <button className="btn" aria-disabled={busy} aria-label={`Undo: ${x.item?.title}`} onClick={() => void run(() => act(x.undo!.op, x.undo!.args))}>Undo</button> : null}</li>; })}</ul>
+      {c.rows.length ? <ul>{c.rows.map((x) => { const [icon, tone] = CHANGED[x.op] ?? ["history", ""], body = <><span className={`chico ${tone}`} aria-hidden="true"><Icon name={icon} size="sm" /></span><span><b>{x.item?.title ?? d.project.name}</b><small>{doer(x.by, false)}{named(told(x))} · {ago(x.at, d.at)}</small></span></>; return <li key={x.id}>{x.item ? <Link to={`/p/${d.project.id}/a/${x.item.id}`}>{body}</Link> : <div>{body}</div>}{x.undo ? <button className="btn" aria-disabled={busy} aria-label={`Undo: ${x.item?.title ?? x.text}`} onClick={() => void run(() => act(x.undo!.op, x.undo!.args))}>Undo</button> : null}</li>; })}</ul>
         : <p className="calm">Nothing was finished, moved or handed over {c.more ? "lately" : "this week"}.</p>}
       {c.routine || c.total > c.rows.length ? <Link className="lnk small" to={to}>{c.total > c.rows.length ? `${c.total - c.rows.length} more and ` : ""}{c.routine}{c.more ? "+" : ""} routine {c.routine === 1 ? "update" : "updates"}</Link> : null}
     </section>
@@ -397,6 +398,7 @@ function People({ d }: { d: Opened }) {
       </li>)}</ul> : <Empty title="Nobody takes part yet"><p>Whoever takes something from the plan stands here.</p></Empty>}
       <h2 className="sech">Repositories</h2>
       {d.repos.length ? <ul className="srcs">{d.repos.map((x) => { const [tone, icon, name] = ACCESS[x.access]!; return <li key={x.repo}><Link to={`/repos/${encodeURIComponent(x.repo)}`}><b className="mono">{x.repo}</b>{x.what ? <span className="srcwhere">{x.what}</span> : null}</Link><p className="srctrust"><span className={`chip1 ${tone}`}><Icon name={icon} size="sm" />{name}</span>{x.say ? <span className="quiet">{x.say}</span> : null}</p></li>; })}</ul> : <p className="calm">No repository belongs to this project yet.</p>}
+      <MergeRules r={d.project.merging} project={d.project.id} name={d.project.name} now={d.at} />
       <Fold title="Let your agents start work by themselves"><KeepReady project={d.project.id} /></Fold>
       <Fold title="Use it from an agent"><p className="hint">An agent finds this project by its name, before it has the code: <code>lattice project find "{d.project.name}"</code></p></Fold>
     </>

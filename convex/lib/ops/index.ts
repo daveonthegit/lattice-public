@@ -10,6 +10,7 @@ import { following, GOAL } from "./goal";
 import { GUARDS, sightOf } from "./guards";
 import { HANDLE } from "./handle";
 import { KNOW } from "./know";
+import { MERGE } from "./merge";
 import { approvalView, askForApproval, PEOPLE } from "./people";
 import { PLAN } from "./plan";
 import { ROADMAP } from "./roadmap";
@@ -42,7 +43,7 @@ const DECIDE: Op = write({
   },
 });
 
-export const ALL: Op[] = [...WORK, ...RUN, ...ROADMAP, ...PLAN, ...GOAL, ...KNOW, ...FACT_OPS, ...TALK_OPS, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
+export const ALL: Op[] = [...WORK, ...RUN, ...ROADMAP, ...PLAN, ...GOAL, ...KNOW, ...FACT_OPS, ...TALK_OPS, ...GUARDS, ...MERGE, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
 export const OPS = new Map(ALL.map((o) => [o.name, o]));
 
 /** Plain descriptions of every action, for command line help and tool lists. */
@@ -81,7 +82,7 @@ export class Refused extends Error {
 const LATE = new Set(["item.stopped", "item.request", "work.keep", "work.end", "work.take"]);
 /** One place refuses what an earlier run still sends, whichever action it uses and whatever name it signs with. */
 async function staleClaim(ctx: MutationCtx, c: Caller, name: string, a: Record<string, unknown>): Promise<Outcome | null> {
-  if (!/^(item|file|change|guard|branch|request)\./.test(name)) return null;
+  if (!/^(item|file|change|guard|branch|request|merge)\./.test(name)) return null;
   const r = a.request ? await ctx.db.query("coord_requests").withIndex("by_requestId", (q) => q.eq("tenant", c.tenant).eq("requestId", a.request as string)).first() : null;
   // It may still confirm that it stopped, and take back what it asked for itself.
   const about = r ? (r.kind === (name === "request.answer" ? "stop" : "hand_over") ? [] : [r.itemId, r.otherItemId]) : [a.id, a.item, a.into];
@@ -103,6 +104,7 @@ export async function runWrite(ctx: MutationCtx, c: Caller, name: string, raw: u
   if (!op.write) return fail(405, "is_read", `${name} only reads. Ask for it as a read.`);
   const checked = checkArgs(op, raw);
   if ("ok" in checked) return checked;
+  if (op.anew) key = undefined;
   const argsHash = await sha256Hex(JSON.stringify([name, Object.entries(checked.args).sort(([x], [y]) => (x < y ? -1 : 1))]));
   if (key) {
     if (key.length > 120) return fail(400, "bad_key", "The retry key is longer than 120 characters.");

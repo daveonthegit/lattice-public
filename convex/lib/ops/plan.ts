@@ -16,6 +16,7 @@ import { lastChange } from "./goal";
 import { factsAbout, viewer } from "./fact";
 import { belongs, sourceLink, toCheck } from "./know";
 import { factsOf, firstOf, isFailure, LOOK, matcher, paging, partOf } from "./page";
+import { mergingOf, undoRules } from "./merge";
 import { needsYou } from "./people";
 import { projectOf, stonesOf } from "./roadmap";
 import { readyFor, withStart } from "./run";
@@ -58,6 +59,7 @@ async function changesIn(ctx: QueryCtx, c: Caller, w: World, projectId: string) 
     const p = JSON.parse(e.payloadJson) as Record<string, any>, item = p.itemId ? w.byId.get(p.itemId) : undefined;
     if (!item) {
       if (p.itemId || p.projectId !== projectId) return null;
+      if (p.op === "merge.rules") return { id: e._id as string, at: e.at, by: e.actor, op: p.op as string, text: `Changed how work gets merged: ${String(p.text).replace(/^./, (x) => x.toLowerCase())}`, ...(c.person && w.projects.get(projectId)?.merging?.at === e.at ? { undo: undoRules(c, w.projects.get(projectId)!, p.before) } : {}) };
       if (e.type === "project.vision.updated") return goals.some((g) => g.revision === p.visionRevision) ? null : { id: e._id as string, at: e.at, by: e.actor, op: "project.goal", text: "Changed the goal" };
       return p.op === "milestone.done" ? { id: e._id as string, at: e.at, by: e.actor, op: p.op as string, text: `Reached “${p.title}”` } : null;
     }
@@ -214,7 +216,7 @@ export const PLAN: Op[] = [
         return { id: m.milestoneId, title: m.title, target: m.targetDate, reached: m.status === "done", open: left, total: own.length, under: own.some((i) => SHOW.active(i)) };
       });
       return {
-        ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: goalText(p), goalNumber: goalNumber(p), ...(p.vision && p.visionUpdatedBy ? { goalBy: p.visionUpdatedBy, goalAt: p.visionUpdatedAt } : {}), ...(change ? { change } : {}), lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [] },
+        ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: goalText(p), goalNumber: goalNumber(p), ...(p.vision && p.visionUpdatedBy ? { goalBy: p.visionUpdatedBy, goalAt: p.visionUpdatedAt } : {}), ...(change ? { change } : {}), lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [], merging: await mergingOf(ctx, c, p) },
         now: goals.find((g) => !g.reached), goals, counts: countsOf(plan, w, c.now), finished: all.filter((i) => i.state === "done").length,
         plan: await withStart(ctx, c, w, part.rows.map((i) => toView(w, i, c.now))), ...factsOf(part),
         needs: needsIn(needs, w, p.projectId), changes: await changesIn(ctx, c, w, p.projectId), people: await peopleIn(ctx, c, w, p), repos, talks, facts,
