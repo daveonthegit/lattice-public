@@ -80,8 +80,11 @@ export class Refused extends Error {
 const LATE = new Set(["item.stopped", "item.request", "work.keep", "work.end", "work.take"]);
 /** One place refuses what an earlier run still sends, whichever action it uses and whatever name it signs with. */
 async function staleClaim(ctx: MutationCtx, c: Caller, name: string, a: Record<string, unknown>): Promise<Outcome | null> {
-  const id = a.id ?? a.item;
-  if (id !== c.claim!.item || !/^(item|file|change|guard)\./.test(name)) return null;
+  if (!/^(item|file|change|guard|branch|request)\./.test(name)) return null;
+  const r = a.request ? await ctx.db.query("coord_requests").withIndex("by_requestId", (q) => q.eq("tenant", c.tenant).eq("requestId", a.request as string)).first() : null;
+  // It may still confirm that it stopped, and take back what it asked for itself.
+  const about = r ? (r.kind === (name === "request.answer" ? "stop" : "hand_over") ? [] : [r.itemId, r.otherItemId]) : [a.id, a.item, a.into];
+  if (!about.includes(c.claim!.item)) return null;
   const item = await getItem(ctx, c.tenant, c.claim!.item);
   if (!item || !isStale(item, c)) return null;
   return fail(409, "moved_on", `“${item.title}” has moved on since you started. Stop here, push what you have to your own branch, and say so with item.stopped.`, { owner: item.ownerLogin, do: `item.stopped ${item.itemId}` });

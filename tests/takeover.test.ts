@@ -136,6 +136,32 @@ describe("one run has the work", () => {
     expect((await row(x, id)).ownerLogin).toBe("alex-demo");
   });
 
+  it("refuses late answers, folds and links from a run that was replaced", async () => {
+    const x = await team(), first = runner(x, x.jordanAgent, "studio-codex"), id = await x.add("One");
+    expect(await first.take()).toMatchObject({ id });
+    const other = await x.add("Two"); await first.act("item.plan", { id, paths: ["src/app.ts"] }); await first.act("item.report", { id, text: "Half", files: ["src/app.ts"] });
+    await x.alexAgent.act("item.start", { id: other, paths: ["src/app.ts"] });
+    const asked = await x.alexAgent.act("file.settle", { id: other, path: "src/app.ts", how: "first" });
+    expect(asked).toMatchObject({ request: expect.any(String) });
+    const mine = await first.act("item.request", { id: other, why: "I know it" });
+    expect(mine.ok).toBe(true);
+    const branch = await x.t.run((ctx) => ctx.db.insert("gh_activity", { tenant: "acme", repo: "reader-app", branch: "late", author: "jordan-demo", firstSeenAt: t0 }));
+    // Its watcher restarts, so a second run has the work under a new number.
+    const late = first.claim!, second = runner(x, x.jordanAgent, "studio-codex");
+    expect(await second.take(t0 + MIN)).toMatchObject({ id, again: true });
+    const files = () => x.t.run(async (ctx) => (await ctx.db.query("item_files").collect()).map((f) => [f.itemId, f.path, f.state]));
+    const before = await files(), send = (op: string, args: Record<string, unknown>) => x.t.mutation(internal.ops.actAs, { tenant: "acme", login: "jordan-demo", actor: "jordan-demo/codex", op, args, now: t0 + 2 * MIN, claim: late });
+    for (const [op, args] of [["request.answer", { request: asked.request, answer: "done" }], ["request.answer", { request: asked.request, answer: "cannot", note: "No" }], ["item.merge", { id: other, into: id }], ["branch.match", { id: branch, item: id }]] as const)
+      expect(await send(op, args).catch((e: any) => (typeof e.data === "string" ? JSON.parse(e.data) : e.data))).toMatchObject({ ok: false, status: 409, error: "moved_on" });
+    expect(await files()).toEqual(before);
+    expect((await row(x, id)).branch).toBeUndefined();
+    expect((await item(x, id)).requests.find((r: any) => r.id === asked.request).state).toBe("open");
+    // The run that has it answers, and what a run asked of others stays its own to take back.
+    expect(await second.act("request.answer", { request: asked.request, answer: "done" }, t0 + 3 * MIN)).toMatchObject({ ok: true });
+    const again = await send("item.request", { id, why: "I was not done" });
+    for (const request of [mine.request, again.request]) expect(await send("request.withdraw", { request })).toMatchObject({ ok: true, state: "withdrawn" });
+  });
+
   it("counts one run as one agent, whatever name a part of it signs with", async () => {
     const x = await team(), codex = runner(x, x.jordanAgent, "studio-codex"), id = await x.add("One"), sha = "a".repeat(40);
     await codex.take();
@@ -230,6 +256,51 @@ describe("a run that ends", () => {
     expect((await x.alex.read("inbox.list")).notices.some((n: any) => n.kind === "stuck" && n.itemId === id && n.needsYou)).toBe(true);
     await x.alex.act("item.unwait", { id });
     expect(await codex.take(t0 + 2 * HOUR)).toMatchObject({ id });
+  });
+
+  it("lets a person out of stuck work every way they can take it, and never hides the choice", async () => {
+    const x = await team(), stuck = async (title: string) => {
+      const id = await x.add(title), codex = runner(x, x.jordanAgent, `studio-${title}`);
+      for (let n = 0; n < MAX_TRIES; n++) { expect(await codex.take()).toMatchObject({ id }); await codex.end(); }
+      expect(await row(x, id)).toMatchObject({ state: "blocked", tries: MAX_TRIES });
+      return { id, codex };
+    };
+    // By hand: it is under way at once, and an agent may have it again afterwards.
+    const hand = await stuck("Hand");
+    await x.alex.act("item.byhand", { id: hand.id });
+    let now = await row(x, hand.id);
+    expect([now.state, now.blockedReason, now.byHand]).toEqual(["in_progress", undefined, true]);
+    await x.alex.act("item.byhand", { id: hand.id, off: true });
+    await x.alex.act("item.release", { id: hand.id });
+    expect(await hand.codex.take()).toMatchObject({ id: hand.id });
+    // Only another owner: nothing is decided yet, so the new one is asked.
+    const given = await stuck("Given");
+    expect((await x.alex.act("item.give", { id: given.id, to: "jordan-demo" })).say).toBe("Gave “Given” to jordan-demo. It stands still: Agents started this 3 times and none finished it.");
+    expect((await item(x, given.id)).item).toMatchObject({ owner: "jordan-demo", state: "blocked", tries: MAX_TRIES });
+    expect((await x.jordan.read("inbox.list")).yours).toMatchObject([{ id: given.id, kind: "stuck" }]);
+    await x.alex.act("item.takeover", { id: given.id });
+    expect(await row(x, given.id)).toMatchObject({ ownerLogin: "alex-demo", state: "blocked", tries: MAX_TRIES });
+    await x.alex.act("item.offer", { id: given.id, to: "jordan-demo" }); await x.jordan.act("item.accept", { id: given.id });
+    expect(await row(x, given.id)).toMatchObject({ ownerLogin: "jordan-demo", state: "blocked", tries: MAX_TRIES });
+    // Whoever lets it go on has decided, whichever way: the count starts again.
+    await x.jordanAgent.act("item.start", { id: given.id });
+    now = await row(x, given.id);
+    expect([now.state, now.blockedReason, now.tries]).toEqual(["in_progress", undefined, undefined]);
+    const base = { tenant: "acme", login: "alex-demo", actor: "alex-demo/claude" }, p = internal.projects;
+    const back = await stuck("Back");
+    await x.alex.act("item.give", { id: back.id, to: "jordan-demo" });
+    await x.jordanAgent.act("item.takeover", { id: back.id }); await x.alex.act("item.takeover", { id: back.id });
+    expect(await x.alex.act("item.return", { id: back.id })).toMatchObject({ ok: true });
+    expect(await row(x, back.id)).toMatchObject({ ownerActor: "jordan-demo/codex", state: "blocked", tries: MAX_TRIES });
+    await x.jordanAgent.act("item.report", { id: back.id, text: "It goes on" });
+    now = await row(x, back.id);
+    expect([now.state, now.blockedReason, now.tries]).toEqual(["in_progress", undefined, undefined]);
+    for (const [name, open] of [["Changed", (itemId: string) => x.t.mutation(p.changeItem, { ...base, itemId, state: "ready" })], ["Released", (itemId: string) => x.t.mutation(p.releaseItem, { ...base, itemId })], ["Passed on", (itemId: string) => x.t.mutation(p.handoffItem, { ...base, itemId, note: "Anyone" })]] as const) {
+      const old = await stuck(name);
+      if (name !== "Changed") await x.alex.act("item.give", { id: old.id, to: "me" });
+      expect(await open(old.id)).toMatchObject({ ok: true });
+      expect(await old.codex.take()).toMatchObject({ id: old.id });
+    }
   });
 
   it("counts runs that disappeared as well", async () => {

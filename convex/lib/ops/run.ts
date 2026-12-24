@@ -253,7 +253,7 @@ export const RUN: Op[] = [
       if (there && !alone) await ask(ctx, c, { kind: "stop", item, toLogin: c.login, toActor: item.ownerActor, text: `${c.login} does “${item.title}” without an agent now. Stop, push what you have to ${item.branch ?? "your branch"}, and say what is left.` });
       await ctx.db.patch(item._id, {
         ownerLogin: c.login, ownerActor: undefined, claimedAt: c.now, claimVersion: item.claimVersion + 1, hold: undefined, tries: undefined, vouched: undefined, offer: undefined, byHand: true,
-        state: item.state === "ready" || item.state === "backlog" ? "in_progress" : item.state, ...(there ? { earlier: { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false, ...(alone ? { alone } : {}) } } : {}), updatedAt: c.now, updatedBy: c.actor,
+        state: item.state === "in_review" ? item.state : "in_progress", blockedReason: undefined, ...(there ? { earlier: { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false, ...(alone ? { alone } : {}) } } : {}), updatedAt: c.now, updatedBy: c.actor,
       });
       await record(ctx, c, "item.byhand", { itemId: item.itemId, projectId: item.projectId });
       return { ok: true, id: item.itemId, undo: { op: "item.byhand", args: { id: item.itemId, off: true } }, say: `“${item.title}” is yours to do. No agent starts it.${!there ? "" : alone ? " Yours stops when it checks in next." : " Yours was asked to stop."}` };

@@ -189,6 +189,7 @@ export async function begin(ctx: MutationCtx, c: Caller, item: Item, a: { branch
   await ctx.db.patch(item._id, {
     offer: undefined, byHand: undefined, ...(a.branch ? { branch: a.branch } : {}), ...(repo && !item.repo ? { repo } : {}),
     ...(again ? {} : { progress: keepReport(item) ?? { text: "Started", by: c.actor, at: c.now }, state: item.state === "in_review" ? item.state : ("in_progress" as const) }),
+    ...(item.state === "blocked" ? { tries: undefined, blockedReason: undefined } : {}),
   });
   const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
   if (!again) await openIntent(ctx, c, fresh, repo, a.branch);
@@ -268,7 +269,7 @@ export async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why
   await ensurePersonAndActor(ctx, { ...c });
   await ctx.db.patch(item._id, {
     ownerLogin: c.login, ownerActor: c.actor, claimedAt: c.now, claimLeaseUntil: undefined, claimVersion: item.claimVersion + 1, offer: undefined, branch,
-    hold: undefined, tries: undefined, byHand: undefined, vouched: undefined, helpers: item.helpers?.filter((h) => h.actor !== c.actor),
+    hold: undefined, tries: item.state === "blocked" ? item.tries : undefined, byHand: undefined, vouched: undefined, helpers: item.helpers?.filter((h) => h.actor !== c.actor),
     state: item.state === "backlog" || item.state === "ready" ? "in_progress" : item.state,
     progress: keepReport(item) ?? { text: before.login && before.login !== c.login ? `Took over from ${before.login}` : "Took over", by: c.actor, at: c.now },
     earlier: before.agent ? { actor: before.actor!, branch: oldBranch, ...(startFrom(item) !== oldBranch ? { from: startFrom(item) } : {}), at: c.now, stopped: over, ...(run ? { alone: true } : {}) } : undefined,
@@ -560,12 +561,13 @@ export const WORK: Op[] = [
       if (nobody) return nobody;
       if (item.ownerLogin && item.ownerLogin !== to) return fail(409, "already_claimed", `${who(item)} has it. Offer it to them, or take it over.`, { choices: [`item.offer ${item.itemId} ${to}`, `item.takeover ${item.itemId}`] });
       if (item.ownerLogin === to) return { ok: true, id: item.itemId, say: `${to} already has “${item.title}”.` };
-      await ctx.db.patch(item._id, { ownerLogin: to, ownerActor: undefined, claimVersion: item.claimVersion + 1, claimedAt: c.now, hold: undefined, tries: undefined, byHand: undefined, updatedAt: c.now, updatedBy: c.actor });
-      await notify(ctx, c, to, { kind: "given", itemId: item.itemId, text: `${c.login} gave you “${item.title}”. Your agent picks it up when it next asks for work.` });
+      const still = item.state === "blocked" ? `It stands still: ${item.blockedReason ?? "blocked"}.` : "";
+      await ctx.db.patch(item._id, { ownerLogin: to, ownerActor: undefined, claimVersion: item.claimVersion + 1, claimedAt: c.now, hold: undefined, /* Another owner alone decides nothing about work that is stuck. */ tries: item.state === "blocked" ? item.tries : undefined, byHand: undefined, updatedAt: c.now, updatedBy: c.actor });
+      await notify(ctx, c, to, { kind: "given", itemId: item.itemId, text: `${c.login} gave you “${item.title}”. ${still || "Your agent picks it up when it next asks for work."}` });
       await record(ctx, c, "item.give", { itemId: item.itemId, to });
       // Told is not started: say what will happen now, and what it waits for.
       const w = await loadWorld(ctx, c), start = (await withStart(ctx, c, w, [toView(w, w.byId.get(item.itemId)!, c.now)]))[0]!.start, then = startText(start, c);
-      return { ok: true, id: item.itemId, ...(start ? { start } : {}), say: to === c.login ? `“${item.title}” is yours. ${then || "Your agent starts it when it next asks for work."}` : `Gave “${item.title}” to ${to}.${then ? ` ${then}` : ""}` };
+      return { ok: true, id: item.itemId, ...(start ? { start } : {}), say: to === c.login ? `“${item.title}” is yours. ${then || still || "Your agent starts it when it next asks for work."}` : `Gave “${item.title}” to ${to}.${then || still ? ` ${then || still}` : ""}` };
     },
   }),
   write({
@@ -602,7 +604,7 @@ export const WORK: Op[] = [
       const state = a.blocked ? "blocked" : a.state ?? (a.pr ? "in_review" : item.state === "blocked" || item.state === "ready" || item.state === "backlog" ? "in_progress" : item.state);
       await ctx.db.patch(item._id, {
         progress: { text: sanitizeOneLine(a.text, 160), by: c.actor, at: c.now }, ...(a.evidence ? { evidence: given.evidence } : {}),
-        ...(helper ? {} : { state, blockedReason: a.blocked ? sanitizeOneLine(a.blocked, 240) : undefined }),
+        ...(helper ? {} : { state, blockedReason: a.blocked ? sanitizeOneLine(a.blocked, 240) : undefined, ...(item.state === "blocked" && state !== "blocked" && !runOf(item) ? { tries: undefined } : {}) }),
         ...(a.next !== undefined ? { nextStep: sanitizeOneLine(a.next, 160) || undefined } : {}), ...(a.branch ? { branch: a.branch } : {}),
         ...(sha ? { head: { sha, branch: a.branch ?? item.branch, by: c.actor, at: c.now } } : {}),
         ...(a.pr ? { linkedPrUrls: [...new Set([...item.linkedPrUrls, a.pr as string])] } : {}), updatedAt: c.now, updatedBy: c.actor,
@@ -872,7 +874,7 @@ export const WORK: Op[] = [
         if (r.kind === "stop") await ctx.db.patch(r._id, { state: "withdrawn", updatedAt: c.now });
         else if (r.toLogin === c.login) await ctx.db.patch(r._id, { toLogin: theirs, toActor: e.actor, updatedAt: c.now });
       }
-      await ctx.db.patch(item._id, { ownerLogin: theirs, ownerActor: alone ? undefined : e.actor, hold: undefined, tries: undefined, byHand: undefined, /* Giving it back is not a report from that agent. */ claimedAt: item.progress?.at ?? e.at, claimVersion: item.claimVersion + 1, offer: undefined, vouched: undefined, branch: e.branch ?? item.branch, earlier: undefined, updatedAt: c.now, updatedBy: c.actor });
+      await ctx.db.patch(item._id, { ownerLogin: theirs, ownerActor: alone ? undefined : e.actor, hold: undefined, tries: item.state === "blocked" ? item.tries : undefined, byHand: undefined, /* Giving it back is not a report from that agent. */ claimedAt: item.progress?.at ?? e.at, claimVersion: item.claimVersion + 1, offer: undefined, vouched: undefined, branch: e.branch ?? item.branch, earlier: undefined, updatedAt: c.now, updatedBy: c.actor });
       if (!alone) await resumeIntent(ctx, c, item, e.actor);
       await notify(ctx, c, theirs, { kind: "given", itemId: item.itemId, text: `${c.login} gave “${item.title}” back. Your ${agentOf(e.actor)} can carry on${e.branch ? ` on ${e.branch}` : ""}.` });
       await record(ctx, c, "item.return", { itemId: item.itemId, to: e.actor });
@@ -1023,7 +1025,7 @@ export async function accept(ctx: MutationCtx, c: Caller, item: Item, branch?: s
   // A person accepts for their agent: it is theirs, and their agent starts it.
   let out: Outcome;
   if (!from || (from && c.person && !agentOf(item.ownerActor))) {
-    await ctx.db.patch(item._id, { ownerLogin: c.login, ownerActor: undefined, claimedAt: c.now, claimVersion: item.claimVersion + 1, offer: undefined, hold: undefined, tries: undefined, byHand: undefined, updatedAt: c.now, updatedBy: c.actor });
+    await ctx.db.patch(item._id, { ownerLogin: c.login, ownerActor: undefined, claimedAt: c.now, claimVersion: item.claimVersion + 1, offer: undefined, hold: undefined, tries: item.state === "blocked" ? item.tries : undefined, byHand: undefined, updatedAt: c.now, updatedBy: c.actor });
     const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
     out = c.person ? { ok: true, id: item.itemId } : await begin(ctx, c, fresh, { branch });
   } else {

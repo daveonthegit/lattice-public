@@ -97,7 +97,7 @@ Keep `watch --work` running on the machine where your agent works. It asks for w
 
 **What your command gets**: `LATTICE_ITEM`, `LATTICE_CLAIM`, `LATTICE_RUNNER`, `LATTICE_REPO` and `LATTICE_BRANCH`. The JSON has the goal, the parts, what is known, `resume` with everything an earlier agent left, and `limits`: starting work gives no access you did not have, and no right to merge, release or delete. The words of an assignment are never part of a command. The watcher does not choose a folder or a branch for your agent.
 
-**What it says at the end**: ready for review, blocked or done are results. Anything else puts the work back with the last report. After three runs in a row with no result it stops, and a person is asked; `lattice item unwait <id>` lets an agent try again.
+**What it says at the end**: ready for review, blocked or done are results. Anything else puts the work back with the last report. After three runs in a row with no result it stops, and a person is asked; `lattice item unwait <id>` lets an agent try again. Starting it or doing it by hand decides that too; giving it to someone else does not, so they are asked instead.
 
 | Action | What it does |
 | --- | --- |
