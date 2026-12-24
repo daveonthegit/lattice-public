@@ -7,8 +7,10 @@ import { hasDependencyCycle, isClosedState, normalizeSlug, type ProjectVision } 
 import { sanitizeOneLine } from "../sanitize";
 import { updateVisionCore, upsertMilestoneCore, upsertProjectCore } from "../../projects";
 import { pagesFor, shutRepos } from "../access";
+import { byWhom, goalNumber, goalText, lastGoal, sameGoal, takenBack } from "../goals";
 import { pageRef } from "./context";
-import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
+import { lastChange } from "./goal";
+import { fail, FOLLOWS, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { factsOf, firstOf, inOrder, isFailure, LOOK, matcher, paging, partOf, type Order } from "./page";
 import { loadWorld, toView, type ItemView, type World, wordsIn } from "./views";
 import { byFinish, inPlan } from "./work";
@@ -117,7 +119,7 @@ export const ROADMAP: Op[] = [
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);
       if (!p) return fail(404, "not_found", `There is no project ${a.project}.`);
-      const [w, stones, { pages }] = await Promise.all([loadWorld(ctx, c), stonesOf(ctx, c, p.projectId), pagesFor(ctx, c)]);
+      const [w, stones, { pages }, change] = await Promise.all([loadWorld(ctx, c), stonesOf(ctx, c, p.projectId), pagesFor(ctx, c), lastChange(ctx, c, p)]);
       const items = w.items.filter((i) => i.projectId === p.projectId);
       const milestones = stones.map((m) => stoneView(w, c, m, stones));
       const known = new Set(stones.map((m) => m.milestoneId));
@@ -127,7 +129,7 @@ export const ROADMAP: Op[] = [
         .map((i) => ({ id: i.itemId, title: i.title, summary: i.completedSummary, at: i.completedAt, proof: i.proof?.kind ?? "said", ref: i.proof?.ref }));
       return {
         ok: true, at: c.now,
-        project: { id: p.projectId, name: p.name, status: p.status, lead: p.lead, target: p.targetDate, repos: p.repos, summary: p.summary, goal: p.vision?.summary ?? p.summary, outcomes: p.vision?.goals ?? [], notGoals: p.vision?.nonGoals ?? [], vision: p.vision, revision: p.visionRevision ?? 0 },
+        project: { id: p.projectId, name: p.name, status: p.status, lead: p.lead, target: p.targetDate, repos: p.repos, summary: p.summary, goal: p.vision?.summary ?? p.summary, outcomes: p.vision?.goals ?? [], notGoals: p.vision?.nonGoals ?? [], vision: p.vision, revision: goalNumber(p), ...(change ? { change } : {}) },
         progress: tally(items), milestones, loose: loose.rows.map((i) => toView(w, i, c.now)), looseTotal: loose.total, looseNext: loose.next, proofTotal: items.filter((i) => i.state === "done").length, blockers: blockersOf(open), next: movable(open).slice(0, 5), proof,
         reading: pages.filter((x) => x.projectId === p.projectId || (x.kind === "architecture" && p.repos.includes(x.repo))).slice(0, 6).map(pageRef),
       };
@@ -154,18 +156,27 @@ export const ROADMAP: Op[] = [
     },
   }),
   write({
-    name: "project.goal", title: "Set the goal", typed: ["project", "goal"], args: { project: PROJECT, goal: str("What is true when it is finished", 400), outcomes: opt(list("Things people can then do", 200)), notGoals: opt(list("What it will not do", 200)), revision: opt(num("Goal number you last saw; refused if it changed")) },
+    name: "project.goal", title: "Set the goal", core: true, typed: ["project", "goal"], args: { project: PROJECT, goal: str("What is true when it is finished", 400), why: opt(str("Why it changes; everyone it concerns reads it at once", 280)), outcomes: opt(list("Things people can then do", 200)), notGoals: opt(list("What it will not do", 200)), revision: opt(num("Goal number you last saw; refused if it changed")) },
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);
       if (!p) return fail(404, "not_found", `There is no project ${a.project}.`);
-      const vision = { ...p.vision, summary: a.goal, ...(a.outcomes ? { goals: a.outcomes } : {}), ...(a.notGoals ? { nonGoals: a.notGoals } : {}) } as ProjectVision;
-      const r = await updateVisionCore(ctx, { ...c, projectId: p.projectId, vision, expectedVisionRevision: a.revision });
-      return r.ok ? { ok: true, id: p.projectId, revision: r.visionRevision, say: `The goal of ${p.name} is set. Agents see it with every assignment.` }
+      const vision = { ...p.vision, summary: a.goal, ...(a.outcomes ? { goals: a.outcomes } : {}), ...(a.notGoals ? { nonGoals: a.notGoals } : {}) } as ProjectVision, was = goalText(p), n = goalNumber(p);
+      const stale = a.revision !== undefined && a.revision !== n;
+      if (!stale && sameGoal(p, { ...p, vision })) return { ok: true, id: p.projectId, revision: n, say: `That is already the goal of ${p.name}. Nobody was told.` };
+      if (!stale && was && !c.person) {
+        const last = await lastGoal(ctx, c.tenant, p.projectId), back = await takenBack(ctx, p, a.goal);
+        if (!a.why?.trim()) return fail(400, "say_why", `Say why the goal changes: what was said, by whom. Everyone it concerns reads it at once. Goal ${n} is now: “${was}”.`, { goal: n, text: was });
+        if (back) return fail(403, "taken_back", `${byWhom(back.undoneBy!)} took this goal back. Only a person brings it back.`, { goal: n, text: was });
+        // Someone else changed it: whoever writes over that has to have read it.
+        if (a.revision === undefined && last?.fromText && last.actor !== c.actor) return fail(409, "say_revision", `${byWhom(last.actor)} changed this goal${last.why ? `: ${last.why.replace(/[.\s]+$/, "")}` : ""}. Goal ${n} is now: “${was}”. If it still has to change, send revision ${n}.`, { goal: n, text: was });
+      }
+      const r = await updateVisionCore(ctx, { ...c, projectId: p.projectId, vision, expectedVisionRevision: a.revision, why: a.why });
+      return r.ok ? { ok: true, id: p.projectId, revision: r.visionRevision, say: !was ? `The goal of ${p.name} is set. Agents see it with every assignment.` : `The goal of ${p.name} changed, and everyone it concerns was told.${c.person ? "" : ` Now look at the plan. Send follows ${r.visionRevision} with each change this goal is the reason for, so that one step takes all of it back.`}`, ...(was ? { undo: { op: "goal.undo", args: { project: p.projectId, goal: r.visionRevision } } } : {}) }
         : fail(r.status, r.error, r.error === "vision_revision_conflict" ? `Someone changed the goal since you read it. It now says: ${p.vision?.summary ?? ""}` : "The goal could not be saved.", { revision: p.visionRevision ?? 0 });
     },
   }),
   write({
-    name: "milestone.add", title: "Add a milestone", typed: ["project", "title"], args: { project: PROJECT, title: str("What is true when it is reached", 120), summary: opt(str("More detail", 1000)), after: opt(list("Milestones that must be reached first", 80)), target: opt(str("Target date, YYYY-MM-DD", 10)) },
+    name: "milestone.add", title: "Add a milestone", typed: ["project", "title"], args: { project: PROJECT, title: str("What is true when it is reached", 120), summary: opt(str("More detail", 1000)), after: opt(list("Milestones that must be reached first", 80)), target: opt(str("Target date, YYYY-MM-DD", 10)), follows: FOLLOWS },
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);
       if (!p) return fail(404, "not_found", `There is no project ${a.project}.`);
@@ -183,7 +194,7 @@ export const ROADMAP: Op[] = [
   }),
   write({
     name: "milestone.edit", title: "Change a milestone", typed: ["project", "milestone"],
-    args: { project: PROJECT, milestone: STONE, title: opt(str("Title", 120)), summary: opt(str("More detail", 1000)), after: opt(list("Milestones that must be reached first", 80)), target: opt(str("Target date, or none", 10)), at: opt(num("Place on the roadmap; 1 is first")), drop: opt(yes("Drop it")), reopen: opt(yes("Open it again")) },
+    args: { project: PROJECT, milestone: STONE, title: opt(str("Title", 120)), summary: opt(str("More detail", 1000)), after: opt(list("Milestones that must be reached first", 80)), target: opt(str("Target date, or none", 10)), at: opt(num("Place on the roadmap; 1 is first")), drop: opt(yes("Drop it")), reopen: opt(yes("Open it again")), follows: FOLLOWS },
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project), stones = p ? await stonesOf(ctx, c, p.projectId) : [];
       const m = stones.find((x) => x.milestoneId === a.milestone);

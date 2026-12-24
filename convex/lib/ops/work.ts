@@ -1,4 +1,5 @@
 // Assignments: one ranked list, taking work, sharing files, handing over.
+import { goalNumber } from "../goals";
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { accessOf, atLeast, shutRepos } from "../access";
@@ -16,7 +17,7 @@ import { normalizeLogin, parseActor, sanitizeOneLine } from "../sanitize";
 import { loadTenantMembership } from "../tenantScope";
 import { changeItemCore, claimItemCore, createItemCore } from "../../projects";
 import { briefFor } from "./context";
-import { fail, ID, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
+import { FOLLOWS, fail, ID, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
 import { closeness, CLOSE, fit } from "../similar";
 import { cursorOf, badCursor, factsOf, isFailure, LOOK, matcher, paging, partOf, readCursor, sizeOf, type Order } from "./page";
 import { startText, withStart } from "./run";
@@ -453,7 +454,7 @@ export const WORK: Op[] = [
       project: str("Project id"), title: str("What should exist when it is done", 160), brief: opt(str("What done looks like", 4000)),
       repo: opt(str("Repository name")), areas: opt(list("Short area names, such as reader", 40)), paths: opt(PATHS), after: opt(list("Assignments that must be done first", 40)),
       milestone: opt(str("Milestone id")), at: opt(num("Place in the list; 1 is the top")), next: opt(str("First step", 160)), owner: opt(str("Who is responsible")),
-      size: opt(pick("S hours, M a day or two, L longer", ["S", "M", "L"])), fresh: opt(yes("Say it is different from similar work")),
+      size: opt(pick("S hours, M a day or two, L longer", ["S", "M", "L"])), fresh: opt(yes("Say it is different from similar work")), follows: FOLLOWS,
     },
     run: async (ctx, c, a) => {
       const nobody = a.owner ? await unknownPerson(ctx, c, normalizeLogin(a.owner)) : null;
@@ -479,7 +480,7 @@ export const WORK: Op[] = [
   }),
   write({
     name: "item.edit", title: "Change an assignment", typed: ["id"],
-    args: { id: ID, title: opt(str("Title", 160)), brief: opt(str("What done looks like", 4000)), next: opt(str("Next step", 160)), repo: opt(str("Repository name")), areas: opt(list("Areas", 40)), milestone: opt(str("Milestone id, or none")), size: opt(pick("Size", ["S", "M", "L"])) },
+    args: { id: ID, title: opt(str("Title", 160)), brief: opt(str("What done looks like", 4000)), next: opt(str("Next step", 160)), repo: opt(str("Repository name")), areas: opt(list("Areas", 40)), milestone: opt(str("Milestone id, or none")), size: opt(pick("Size", ["S", "M", "L"])), follows: FOLLOWS },
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
@@ -494,7 +495,7 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      // The order of a project is for people to decide. An agent that moves work in the list of the team leaves the plan as it is.
+      // The plan of a project changes with project.move, where an agent weighs it against the goal. The list of the team is not a way around that.
       if (!c.person) await keepPlan(ctx, c.tenant, item.projectId);
       const { from, to } = await placeInStack(ctx, c, item.itemId, a.to);
       if (from === to) return { ok: true, id: item.itemId, from, to, say: `“${item.title}” is already #${to}.` };
@@ -509,7 +510,7 @@ export const WORK: Op[] = [
     },
   }),
   write({
-    name: "item.wait", title: "Make it wait for another", typed: ["id", "on"], args: { id: ID, on: str("The assignment to wait for", 40) },
+    name: "item.wait", title: "Make it wait for another", typed: ["id", "on"], args: { id: ID, on: str("The assignment to wait for", 40), follows: FOLLOWS },
     run: async (ctx, c, a) => {
       const [item, other] = [await openItem(ctx, c, a.id), await findItem(ctx, c, a.on)];
       if (bad(item)) return item;
@@ -523,7 +524,7 @@ export const WORK: Op[] = [
     },
   }),
   write({
-    name: "item.unwait", title: "Let it start", typed: ["id", "on"], args: { id: ID, on: opt(str("Stop waiting for this one; all of them if left out", 40)) },
+    name: "item.unwait", title: "Let it start", typed: ["id", "on"], args: { id: ID, on: opt(str("Stop waiting for this one; all of them if left out", 40)), follows: FOLLOWS },
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
@@ -669,7 +670,7 @@ export const WORK: Op[] = [
     },
   }),
   write({
-    name: "item.drop", title: "Drop it", typed: ["id", "why"], args: { id: ID, why: str("Reason", 200) },
+    name: "item.drop", title: "Drop it", typed: ["id", "why"], args: { id: ID, why: str("Reason", 200), follows: FOLLOWS },
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
@@ -1046,7 +1047,7 @@ export async function openAgain(ctx: MutationCtx, c: Caller, item: Item, why: st
   await record(ctx, c, "item.reopen", { itemId: item.itemId, why });
 }
 
-async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, into?: string): Promise<void> {
+export async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, into?: string): Promise<void> {
   const run = runOf(item), elsewhere = !!agentOf(item.ownerActor) && (run ? !isRun(run, item, c) : item.ownerActor !== c.actor);
   await endAttempt(ctx, c, item, { how: elsewhere ? "moved" : "stopped", why });
   if (elsewhere && !run) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin!, toActor: item.ownerActor, text: `${c.login} dropped “${item.title}”: ${why}. Stop and push what you have.` });
@@ -1072,7 +1073,7 @@ export async function packFor(ctx: QueryCtx, c: Caller, item: Item) {
   const files = await filesOf(ctx, c.tenant, item.itemId);
   const resume = item.earlier || keepReport(item) ? await resumePack(ctx, c, item) : undefined;
   return {
-    item: view, goal: project?.vision?.summary ?? project?.summary, notGoals: project?.vision?.nonGoals ?? [],
+    item: view, goal: project?.vision?.summary ?? project?.summary, ...(project ? { goalNumber: goalNumber(project) } : {}), notGoals: project?.vision?.nonGoals ?? [],
     files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor })), resume, ...(await requestFor(ctx, item, c.login)), ...(await briefFor(ctx, c, item)),
   };
 }
@@ -1102,6 +1103,7 @@ export function storyOf(type: string, p: Record<string, any>): string {
     case "item.plan": return `Planned ${n(p.files, "file")}`;
     case "item.move": return `Moved it from #${p.from} to #${p.to}${p.why ? `: ${p.why}` : ""}`;
     case "project.move": return `Moved it from ${p.from} to ${p.to} in the plan${p.why ? `: ${p.why}` : ""}`;
+    case "goal.undo": return `Went back with the goal${({ place: ": its place", state: ": in or out of the plan", made: ": in or out of the plan", dependsOn: ": what it waits for", milestoneId: ": its milestone" } as Record<string, string>)[p.field] ?? ""}`;
     case "work.end": return p.how === "stopped" ? "Ended without finishing" : "Ended its run";
     case "work.stuck": return "Stopped trying: agents started it several times and none finished";
     case "work.quiet": return "Noticed that its agent stopped checking in";

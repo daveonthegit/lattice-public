@@ -248,3 +248,28 @@ main.wide .dispute, main.one .dispute, main.wide .factform, main.one .factform {
 @media (max-width: 365px) { .knownhead > h2 ~ .knownacts:has(.ghost) { flex: 1 1 100%; justify-content: space-between; margin-left: -12px; } }
 @media (prefers-reduced-motion: reduce) { .factmore, .factform, .sayto { animation: none; } .facttext .ic, .sendit, .dispute h3 .ic { transition: none; } .disputebody { animation: none; } }
 @media (prefers-contrast: more) { .dispute, .factform { box-shadow: inset 0 0 0 1px var(--line-3); } }
+
+/* ---- the goal changed: who and why under it, and a card over every other page ---- */
+main .aimwhy { margin-top: 16px; max-width: 62ch; font-size: 17px; line-height: 1.45; letter-spacing: -.01em; color: var(--fg-2); overflow-wrap: anywhere; text-wrap: pretty; }
+.aimacts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; margin-top: 14px; } main .aimacts .btn.btn { height: 36px; border-radius: 18px; padding-inline: 14px 16px; font-size: 15px; font-weight: 600; }
+.aimacts .lnk0 { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0; border: 0; background: none; font: 500 15px var(--font); color: var(--link); text-decoration: none; cursor: pointer; } .aimacts .lnk0:hover { text-decoration: underline; text-underline-offset: 3px; } .aimacts .lnk0 .ic { transition: transform .18s var(--ease); } .aimacts [aria-expanded="true"] .ic { transform: rotate(180deg); }
+.followed { max-width: 62ch; margin-top: 12px; padding: 16px 20px; border-radius: 16px; background: var(--raised); box-shadow: var(--e1); animation: arrive .2s var(--ease); } .followed > ul { margin-top: 12px; } main .followed small, .goalnews small { display: block; font-size: 13px; line-height: 1.4; color: var(--fg-3); }
+.wide2 .followed { background: var(--well); box-shadow: none; } main .followed p { font-size: 15px; line-height: 1.45; color: var(--fg); overflow-wrap: anywhere; } main .followed .quiet { margin-top: 12px; color: var(--fg-3); font-size: 14px; } .followed li { padding: 6px 0; font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; } main .followed li a, main .stays a { color: var(--fg); font-weight: 500; text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; } main .followed li a:hover, main .stays a:hover { text-decoration-color: currentColor; }
+.stays { max-width: 62ch; margin-top: 8px; font-size: 15px; line-height: 1.45; color: var(--fg-2); } .stays li { padding: 2px 0; overflow-wrap: anywhere; }
+.changed li:has(> .btn) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
+.oldgoals { display: grid; gap: 20px; max-width: 68ch; padding: 4px 0; } .oldgoals li { display: grid; justify-items: start; gap: 4px; } main .oldgoals p { font-size: 15px; font-weight: 500; line-height: 1.4; color: var(--fg); overflow-wrap: anywhere; } main .oldgoals small { font-size: 14px; line-height: 1.45; color: var(--fg-3); overflow-wrap: anywhere; }
+
+.roadhead .turned { margin: 12px 0 20px; } main .roadhead .aimwhy { margin: 0; font-size: 15px; color: var(--fg-3); }
+
+.goalnews { position: fixed; z-index: 30; top: 56px; right: 20px; width: min(380px, calc(100vw - 40px)); pointer-events: none; }
+.goalnews section { pointer-events: auto; box-sizing: border-box; padding: 16px 20px 20px; border-radius: 20px; background: var(--pop); box-shadow: var(--e3); animation: goalin .32s var(--ease); } .goalnews .leaving { opacity: 0; transform: translateY(-12px); transition: opacity .16s ease-in, transform .16s ease-in; }
+@keyframes goalin { from { opacity: 0; transform: translateY(-16px); } }
+.goalnews header { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: 10px; } .goalnews h2 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--fg-2); overflow-wrap: anywhere; } .goalnews .icon { width: 32px; height: 32px; margin-right: -10px; border-radius: 50%; }
+.goalnews .togoal { margin: 8px 0 0; font-size: 20px; line-height: 1.25; font-weight: 700; letter-spacing: -.018em; color: var(--fg); text-wrap: pretty; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 5; overflow: hidden; }
+.goalnews .says { margin: 8px 0 0; font-size: 15px; line-height: 1.45; color: var(--fg-2); overflow-wrap: anywhere; } .goalnews .btnrow { display: flex; gap: 8px; margin-top: 16px; } .goalnews .btnrow .btn { height: 36px; padding-inline: 16px; border-radius: 18px; font-size: 15px; font-weight: 600; }
+@media (max-width: 760px) {
+  main .aimwhy { margin-top: 10px; font-size: 16px; } .aimacts { margin-top: 10px; } main .aimacts .btn.btn { height: 44px; border-radius: 22px; } .aimacts .lnk0 { min-height: 44px; } main .followed li a { display: inline-block; padding-block: 6px; } .changed li > .btn { height: 44px; }
+  .goalnews { top: calc(8px + env(safe-area-inset-top)); left: 8px; right: 8px; width: auto; } .goalnews .icon { width: 44px; height: 44px; margin: -8px -14px -8px 0; } .goalnews .btnrow .btn { flex: 1; height: 44px; border-radius: 22px; }
+}
+@media (prefers-reduced-motion: reduce) { .followed { animation: none; } .aimacts .lnk0 .ic { transition: none; } .goalnews section { animation: fadein .2s ease; } .goalnews .leaving { transform: none; transition: opacity .16s ease; } @keyframes fadein { from { opacity: 0; } } }
+@media (prefers-contrast: more) { .goalnews section, .followed { box-shadow: inset 0 0 0 1px var(--line-3); } }

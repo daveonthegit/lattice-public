@@ -719,7 +719,20 @@ check "ops marks what a person decides" "$([[ "$("$LATTICE" ops guard)" == *"(a 
 reset; echo '{"ok":true,"news":[{"text":"app.ts is free.","itemId":"w1"}],"requests":[{"id":"r1","text":"Stop and push.","itemId":"w2"}]}' >"$MOCK/hear.json"
 out="$(echo '{}' | "$LATTICE" hook prompt)"
 check "the prompt hook delivers requests and news" "$([[ "$out" == *"r1 w2: Stop and push."*"app.ts is free."* ]] && echo 0 || echo 1)" "$out"
-rm -f "$MOCK/hear.json"
+reset; jq -n --arg t "jordan’s codex changed the goal of Reader to “Read anywhere”. Reason: $(printf 'people travel %.0s' $(seq 25))end." '{ok:true,requests:[],news:[{id:"n1",kind:"goal",text:$t,project:"reader",goal:3,do:"lattice project open reader"}]}' >"$MOCK/hear.json"
+out="$(echo '{}' | "$LATTICE" hook prompt)"
+check "the prompt hook gives a changed goal whole, with its reason and the way back" "$([[ "$out" == *"to “Read anywhere”. Reason: people travel"*"end."*"Weigh what you do next against it: lattice project open reader"*"lattice goal undo reader 3 --why"* ]] && echo 0 || echo 1)" "$out"
+rm -f "$W/cache/"*.stamp; jq '.news += [{id:"n2",text:"app.ts is free."}]' "$MOCK/hear.json" >"$W/more" && mv "$W/more" "$MOCK/hear.json"
+out="$(echo '{}' | "$LATTICE" hook prompt)"
+check "the prompt hook says each piece of news once" "$([[ "$out" == *"app.ts is free."* && "$out" != *"Read anywhere"* ]] && echo 0 || echo 1)" "$out"
+rm -f "$W/cache/"*.stamp "$W/cache/"*.seen; jq -n '{ok:true,viewerActor:"alice/cli",intents:[],asksForYou:[range(7)|{askId:"q\(.)",fromActor:"bob/codex",state:"open",text:"review?"}]}' >"$MOCK/look.json"
+out="$(echo '{}' | "$LATTICE" hook prompt)"
+check "a changed goal is never cut off behind other news" "$([[ "$out" == *"Read anywhere"*"q0 from"*"more not shown"* ]] && echo 0 || echo 1)" "$out"
+rm -f "$MOCK/hear.json" "$MOCK/look.json" "$W/cache/"*.stamp "$W/cache/"*.seen
+"$LATTICE" goal undo reader 3 --why "It was a slip" >/dev/null
+check "goal undo names the goal that goes back" "$(jqlast '.path=="/api/act" and .body.op=="goal.undo" and .body.args=={project:"reader",goal:3,why:"It was a slip"}' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" project vision-set reader --summary "Read anywhere" --why "People travel" >/dev/null
+check "project vision-set sends the reason" "$(jqlast '.path=="/api/projects/vision" and .body.why=="People travel"' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" ops >/dev/null # the list was read while the server could be reached
 cp "$W"/cache/ops-*.json "$W/cache/ops-$(printf '%s' "$DEAD" | cksum | cut -d' ' -f1).json"
 write_cfg "$DEAD"
@@ -751,6 +764,12 @@ check "a message that could not be shown is not counted as shown" "$([ "$(acts a
 reset; touch "$MOCK/told"; rm -f "$W/told"; "$LATTICE" watch --once --tell 'cat >>"'"$W"'/told"' >/dev/null 2>&1
 check "watch stays quiet about what another machine showed" "$([ ! -e "$W/told" ] && echo 0 || echo 1)"
 rm -f "$MOCK/told" "$MOCK/queue.json"; reset
+echo '{"ok":true,"goals":[{"event":"goal","id":"n1","project":"reader","goal":3,"text":"The goal changed","undo":"lattice goal undo reader 3"}]}' >"$MOCK/goals.json"
+"$LATTICE" watch --once --tell 'cat >>"'"$W"'/goal"' >/dev/null 2>&1
+check "watch shows a changed goal once, then says it was shown" "$([ "$(jq -r '"\(.event) \(.text) \(.undo)"' "$W/goal")" = "goal The goal changed lattice goal undo reader 3" ] && [ "$(acts inbox.tell | jq -c .shown | paste -sd' ' -)" = 'null ["n1"]' ] && echo 0 || echo 1)" "$(reqs)"
+reset; "$LATTICE" watch --once --tell 'exit 1' >/dev/null 2>&1
+check "a changed goal that could not be shown is not counted as shown" "$([ "$(acts inbox.tell | jq -c .shown | paste -sd' ' -)" = null ] && echo 0 || echo 1)" "$(reqs)"
+rm -f "$MOCK/goals.json"; reset
 "$LATTICE" watch --every 30 --do 'cat' >/dev/null 2>&1 & WP=$!
 for _ in $(seq 50); do [ -n "$(acts ask.take)" ] && break; sleep 0.1; done
 out="$("$LATTICE" watch --once --do cat 2>&1)"; rc=$?

@@ -66,6 +66,8 @@ export const num = (about: string): Arg => ({ type: "number", about });
 export const yes = (about: string): Arg => ({ type: "boolean", about });
 export const pick = (about: string, oneOf: readonly string[]): Arg => ({ type: "string", about, oneOf });
 export const rows = (about: string): Arg => ({ type: "object[]", about });
+/** On an action that a new goal is the reason for. It goes back together with that goal. */
+export const FOLLOWS = opt(num("Number of the goal this follows from; it goes back when that goal is taken back"));
 export const ID = str("Assignment id, such as w7k2p", 40);
 
 /** Rejects unknown, missing and mistyped arguments before anything runs. */

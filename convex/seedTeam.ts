@@ -11,7 +11,7 @@ import { pageFrom } from "./lib/vault";
 const MIN = 60_000, TENANT = "example-org", ME = "alex-demo", JO = "jordan-demo", SAM = "sam-demo";
 const TABLES = [
   "events", "people", "actors", "tokens", "sessions", "intents", "landings", "asks", "gh_activity", "overlaps", "projects", "milestones", "work_items",
-  "op_receipts", "runners", "attempts", "item_files", "coord_requests", "notices", "approvals", "automations", "repo_access", "pull_requests", "vault_sources", "vault_pages", "vault_texts", "vault_reads", "vault_notes",
+  "op_receipts", "runners", "attempts", "goal_changes", "goal_effects", "item_files", "coord_requests", "notices", "approvals", "automations", "repo_access", "pull_requests", "vault_sources", "vault_pages", "vault_texts", "vault_reads", "vault_notes",
   "vault_questions", "facts", "talks", "talk_lines", "profiles", "corrections", "guards", "guard_known", "guard_hits", "guard_exceptions", "repo_profiles", "change_checks",
 ] as const;
 const hex = (s: string) => { let h = 7; for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h.toString(16).padStart(8, "0").repeat(5); };
@@ -114,7 +114,7 @@ export const team = internalAction({
 
     const D = DAY, H = HOUR;
     await alexWeb(20 * D, "project.add", { id: "offline-reader", name: "Offline reader", goal: "People can read on a train with no signal, and never lose their place", repos: ["reader-app", "sync-service"], lead: ME, target: new Date(t0 + 24 * D).toISOString().slice(0, 10) });
-    await alexWeb(20 * D, "project.goal", { project: "offline-reader", goal: "People can read on a train with no signal, and never lose their place", outcomes: ["Open any of the last 200 articles without a signal", "Pick up on a second phone where the first one stopped", "Know when an article is not on the phone yet"], notGoals: ["Video and audio", "Sharing articles between accounts"] });
+    await alexWeb(20 * D, "project.goal", { project: "offline-reader", goal: "People can read on a train with no signal, and never lose their place", outcomes: ["Open any of the last 200 articles without a signal", "Pick up on a second phone where the first one stopped", "Know when an article is not on the phone yet"], notGoals: ["Video and audio", "Sharing articles between accounts"], why: "Say what people can then do, and what it leaves out" });
     await alexWeb(19 * D, "project.add", { id: "paywall", name: "Calmer paywall", goal: "Subscribers never see the paywall, and everyone else sees it once", repos: ["reader-app"], lead: JO });
     const stone = async (project: string, title: string, more = {}) => (await alexWeb(19 * D, "milestone.add", { project, title, ...more })).id as string;
     const m1 = await stone("offline-reader", "Articles open from the phone", { summary: "The page never waits for the network." });

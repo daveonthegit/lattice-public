@@ -20,7 +20,7 @@ def op(name, props, typed, write=True, person=False, need=()):
 S, N, B, L = {"type": "string"}, {"type": "number"}, {"type": "boolean"}, {"type": "array", "items": {"type": "string"}}
 OPS = [op("project.find", {"q": S}, ["q"], write=False), op("item.next", {"project": S, "repo": S, "branch": S}, []), op("item.move", {"id": S, "to": N, "why": S}, ["id", "to"]), op("item.start", {"id": S, "branch": S, "paths": L}, ["id"]),
        op("item.report", {"id": S, "text": S, "evidence": {"type": "array", "items": {"type": "object"}}}, ["id", "text"]),
-       op("item.join", {"id": S, "part": S, "leave": B}, ["id", "part"]), op("inbox.list", {}, [], write=False), op("inbox.hear", {}, []), op("stack.list", {"filter": S}, ["filter"], write=False),
+       op("item.join", {"id": S, "part": S, "leave": B}, ["id", "part"]), op("inbox.list", {}, [], write=False), op("inbox.hear", {}, []), op("inbox.tell", {"runner": S, "shown": L}, []), op("goal.undo", {"project": S, "goal": N, "why": S}, ["project", "goal"]), op("goal.list", {"project": S}, ["project"], write=False), op("stack.list", {"filter": S}, ["filter"], write=False),
        op("know.search", {"q": S}, ["q"], write=False), op("know.read", {"page": S, "depth": S}, ["page", "depth"], write=False),
        op("ask.answer", {"ask": S, "answer": {**S, "description": "yes, no, or your own words"}, "text": S}, ["ask", "answer", "text"]), op("ask.list", {"closed": B}, [], write=False),
        op("ask.queue", {"after": S}, [], write=False), op("ask.take", {"ask": S, "runner": S}, ["ask"]), op("ask.told", {"ask": S, "event": S, "runner": S, "shown": B}, []),
@@ -71,6 +71,10 @@ class H(BaseHTTPRequestHandler):
             if body.get("op") == "inbox.hear":
                 hf = os.path.join(D, "hear.json")
                 return self._send(200, open(hf).read() if os.path.exists(hf) else {"ok": True, "news": [], "requests": []})
+            # Goals that changed: <dir>/goals.json, until each was shown.
+            if body.get("op") == "inbox.tell":
+                gf = os.path.join(D, "goals.json")
+                return self._send(200, open(gf).read() if os.path.exists(gf) and not body["args"].get("shown") else {"ok": True, "goals": []})
             # Questions: <dir>/queue.json is the list, <dir>/take.json the one to take, once. <dir>/lost says another agent has it.
             qf, tf = os.path.join(D, "queue.json"), os.path.join(D, "take.json")
             if body.get("op") == "ask.queue": return self._send(200, open(qf).read() if os.path.exists(qf) else {"ok": True, "asks": []})

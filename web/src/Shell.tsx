@@ -9,6 +9,7 @@ import { AllResults, Guard, type Place } from "./Search";
 import { Ctx, useWho } from "./ctx";
 import { NewAssignment, type NewDefaults } from "./NewAssignment";
 import { avClass, initial } from "./format";
+import { GoalNews, type GoalsNews } from "./GoalNews";
 import { ignoreShortcut } from "./keyboard";
 import { Icon, Kbd, Mark } from "./ui";
 
@@ -53,7 +54,7 @@ export function Shell({
   const signOut = useMutation(api.sessions.signOut);
   const nav = useNavigate();
   const loc = useLocation();
-  const inbox = useQuery(api.ops.read, { session, op: "inbox.list", args: {} }) as { ok: boolean; count?: number; approvals?: Array<{ op: string; mine: boolean }>; exceptions?: unknown[] } | undefined;
+  const inbox = useQuery(api.ops.read, { session, op: "inbox.list", args: {} }) as { ok: boolean; count?: number; approvals?: Array<{ op: string; mine: boolean }>; exceptions?: unknown[]; goals?: GoalsNews } | undefined;
   const [toastMsg, setToast] = useState<{ text: string; at: number; act?: { label: string; run: () => void } } | null>(null);
   const [fresh, setFresh] = useState<NewDefaults | null>(null);
   const [more, setMore] = useState(false);
@@ -121,6 +122,9 @@ export function Shell({
     setToast((t) => (t && Date.now() - t.at > 300 ? null : t));
   }, [loc.pathname]);
 
+  const [sight, setSight] = useState<{ project: string; on: boolean } | null>(null);
+  const goalInSight = useCallback((project: string, on: boolean | null) => setSight((was) => (on === null ? (was?.project === project ? null : was) : { project, on })), []);
+
   const s = shell && shell.ok ? shell : null;
 
   const names = useMemo(() => Object.fromEntries((s?.people ?? []).map((p) => [p.login, p.name])), [s?.people]);
@@ -141,7 +145,7 @@ export function Shell({
   };
 
   return (
-    <Ctx.Provider value={{ session, org, viewer, toast, openNew, names, titled, from: from.current, ...(inProject ? { workAt: `/p/${inProject}/a/` } : {}) }}>
+    <Ctx.Provider value={{ session, org, viewer, toast, openNew, names, titled, goalInSight, from: from.current, ...(inProject ? { workAt: `/p/${inProject}/a/` } : {}) }}>
       <a className="skip" href="#content" onClick={(e) => { e.preventDefault(); const m = document.querySelector<HTMLElement>("main"); m?.setAttribute("tabindex", "-1"); m?.focus(); }}>Skip to the page</a>
       <div className="shell">
         <aside className="side" aria-label="Sidebar">
@@ -189,6 +193,7 @@ export function Shell({
             </button>
           </header>
           <div className="toasts" role="status">{toastMsg ? <div className="toast" key={toastMsg.text} onPointerEnter={() => window.clearTimeout(toastTimer.current)} onPointerLeave={() => hideToast(8000)} onFocus={() => window.clearTimeout(toastTimer.current)} onBlur={() => hideToast(8000)}><span>{toastMsg.text}</span>{toastMsg.act ? <button onClick={() => { toastMsg.act!.run(); setToast(null); }}>{toastMsg.act.label}</button> : null}<button className="tx" aria-label="Hide this message" onClick={() => setToast(null)}><Icon name="close" size="sm" /></button></div> : null}</div>
+          <GoalNews goals={inbox?.ok ? inbox.goals ?? [] : []} sight={sight} />
           {children}
         </div>
       </div>
