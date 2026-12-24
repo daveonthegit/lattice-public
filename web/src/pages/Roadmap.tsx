@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { ago, count, day, Do, Empty, Face, Fold, Form, Missing, PageRow, Stage, Waiting, type Field, type ItemView, type PageRef } from "../bits";
 import { useApp, useWho } from "../ctx";
+import { changeOf, ended, Turned, useDoer, useGoalInSight, type GoalView } from "../GoalNews";
 import { Look, More, NoMatch, Some, useLook, useParts } from "../lists";
 import { useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
@@ -14,7 +15,7 @@ interface Tally { total: number; done: number; proved: number; working: number; 
 interface Blocker { id: string; n: number | null; title: string; kind: string; why: string; who?: string; holdingUp: number }
 interface Stone { id: string; title: string; summary?: string; status: string; stage: string; target?: string; late: boolean; pressing?: string; after: string[]; waitsFor: Array<{ id: string; title: string }>; progress: Tally; items: ItemView[]; itemsTotal: number; itemsNext?: string; blockers: Blocker[]; }
 interface Road {
-  at: number; project: { id: string; name: string; status: string; lead?: string; target?: string; repos: string[]; goal?: string; outcomes: string[]; notGoals: string[]; revision: number };
+  at: number; project: { id: string; name: string; status: string; lead?: string; target?: string; repos: string[]; goal?: string; outcomes: string[]; notGoals: string[]; revision: number; change?: GoalView };
   progress: Tally; milestones: Stone[]; loose: ItemView[]; looseTotal: number; looseNext?: string; proofTotal: number; blockers: Blocker[]; next: ItemView[]; proof: Array<{ id: string; title: string; summary?: string; at?: number; proof: string; ref?: string }>; reading: PageRef[];
 }
 
@@ -54,11 +55,11 @@ export function ProjectsRoad() {
 
 export function RoadmapPage() {
   const { projectId = "" } = useParams(), look = useLook(), [early, setEarly] = useState(false), r = useSteady(useRead<Road>("project.roadmap", { project: projectId })), who = useWho(), { openNew } = useApp();
-  const [mode, setMode] = useState<"goal" | "stone" | null>(null);
+  const [mode, setMode] = useState<"goal" | "stone" | null>(null), sight = useGoalInSight(projectId);
   useTitle(r?.ok ? r.project.name : "Project");
   if (!r) return <main className="wide"><Waiting rows={7} label="Loading the roadmap" /></main>;
   if (!r.ok) return <Missing r={r} what="project" />;
-  const p = r.project, stones = r.milestones.filter((m) => m.status !== "dropped"), current = stones.find((m) => m.stage !== "reached");
+  const p = r.project, turned = changeOf(p), running = p.status === "active" || p.status === "paused", stones = r.milestones.filter((m) => m.status !== "dropped"), current = stones.find((m) => m.stage !== "reached");
   const held = r.blockers.filter((b) => b.kind !== "silent"), silent = r.blockers.filter((b) => b.kind === "silent");
   // On a long road the way already gone is one line, and the numbers stay what they are.
   const gone = stones.length > 12 && !early ? stones.filter((m) => m.stage === "reached").slice(0, -2) : [];
@@ -66,12 +67,13 @@ export function RoadmapPage() {
   return (
     <main className="wide">
       <header className="roadhead">
-        <div><h1>{p.name}</h1>{p.goal ? <p className="goal">{p.goal}</p> : <p className="goal quiet">No goal yet. Say what is true when this is finished.</p>}
+        <div><h1>{p.name}</h1>{p.goal ? <p className="goal" ref={sight}>{p.goal}</p> : <p className="goal quiet" ref={sight}>No goal yet. Say what is true when this is finished.</p>}{turned ? <Turned g={turned} project={p.id} at={r.at} open={running} always /> : null}
           <div className="pinfo"><Progress t={r.progress} />{r.progress.done > r.progress.proved ? <a href="#finished">What awaits proof</a> : null}{held.length ? <a className="warnish" href="#held-up">{held.length} held up</a> : null}{silent.length ? <a href="#check-in">{silent.length} without a report</a> : null}{p.target ? <span>by {day(p.target)}</span> : null}{p.lead ? <span>led by {who(p.lead, "you")}</span> : null}</div></div>
         <div className="btnrow quietrow"><Link className="btn" to={`/p/${p.id}`}>Open the plan</Link><button className="btn" onClick={() => setMode("goal")}>Change the goal</button></div>
       </header>
-      {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
+      {mode === "goal" ? <div className="modeform"><h3>Goal</h3><Form op="project.goal" args={{ project: p.id, revision: p.revision }} fields={[{ name: "goal", label: "What is true when it is finished", kind: "text", value: p.goal, max: 400 }, ...(p.goal ? [{ name: "why", label: "Why it changes", max: 280, hint: "Everyone with a part in this project is told at once, with this reason." }] : []), { name: "outcomes", label: "What people can then do, one on each line", kind: "lines", optional: true, value: p.outcomes.join("\n") }, { name: "notGoals", label: "What it will not do, one on each line", kind: "lines", optional: true, value: p.notGoals.join("\n") }]} submit="Save the goal" onDone={done} onCancel={done} /></div> : null}
       {p.outcomes.length || p.notGoals.length ? <Fold title="What this makes possible" side={p.outcomes.length || undefined}><div className="outcomes"><ul>{p.outcomes.map((o) => <li key={o}>{o}</li>)}</ul>{p.notGoals.length ? <p className="quiet">Not part of this: {p.notGoals.map((x) => x[0]!.toLowerCase() + x.slice(1)).join("; ")}.</p> : null}</div></Fold> : null}
+      <Earlier project={p.id} />
       {r.progress.total > 20 || look.text ? <div className="tools"><Look look={look} label="Search the work of this project" /></div> : null}
       <div className="roadcols">
         {look.q ? <section className="road" aria-label="Search results"><Found project={p.id} q={look.q} onClear={() => look.set("")} /></section> : <section className="road" aria-label="Milestones">
@@ -91,6 +93,14 @@ export function RoadmapPage() {
       </div>
     </main>
   );
+}
+
+/** Every goal this project had, why it changed, and what followed. */
+function Earlier({ project }: { project: string }) {
+  const r = useRead<{ at: number; changes: GoalView[] }>("goal.list", { project }), doer = useDoer(), all = r?.ok ? r.changes.filter((g) => g.from) : [];
+  if (!all.length) return null;
+  return <Fold title="How the goal changed" side={all.length}><ol className="oldgoals">{all.map((g) => (
+    <li key={g.goal}><p>{g.to ?? "No goal"}</p><small>{doer(g.by, false)} {g.undoes !== undefined ? "put it back" : "changed it"} {ago(g.at, r!.at)}{g.why ? `: ${ended(g.why)}` : "."}{g.followed.total ? ` ${count(g.followed.total, "change")} ${g.undoes !== undefined ? "went back" : "followed"}.` : ""}{g.undoneBy ? ` ${doer(g.undoneBy, false)} took it back ${ago(g.undoneAt!, r!.at)}.` : ""}</small></li>))}</ol></Fold>;
 }
 
 function Stuck({ rows }: { rows: Blocker[] }) {

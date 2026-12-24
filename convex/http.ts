@@ -857,7 +857,7 @@ const PROJECT_POST_KEYS = new Set([
   "expectedVisionRevision",
   "createOnly",
 ]);
-const VISION_POST_KEYS = new Set(["projectId", "vision", "expectedVisionRevision"]);
+const VISION_POST_KEYS = new Set(["projectId", "vision", "expectedVisionRevision", "why"]);
 const MILESTONE_POST_KEYS = new Set([
   "projectId",
   "milestoneId",
@@ -1044,6 +1044,7 @@ http.route({
       projectId,
       vision: visNorm.vision,
       expectedVisionRevision: asOptionalNumber(body.expectedVisionRevision),
+      why: asOptionalString(body.why),
     });
     const { status, ...rest } = res;
     return jsonResponse(rest, status);

@@ -1,6 +1,6 @@
 // Run with: node tests/workspace.browser.mjs
 // A project as the place to work, in the real app on the real rules: opening
-// and choosing one, its own order, what an agent suggests, and what is known.
+// and choosing one, its own order, what an agent moves, and what is known.
 import assert from "node:assert/strict";
 import { openApp } from "./browserKit.mjs";
 
@@ -41,15 +41,17 @@ for (const size of ["desktop", "phone"]) {
     assert.equal(await page.locator(".planlist:visible").count(), size === "phone" ? 0 : 1);
     await page.keyboard.press("Escape"); await page.waitForURL("**/p/offline-reader"); await page.locator(".planbody").first().waitFor();
   });
-  await check("what an agent suggests changes nothing until a person agrees, and Undo takes it back", size, "/", async ({ page, agent, plan, read }) => {
-    const before = await plan(), other = await plan("paywall"), items = (await read("project.plan", { project: "offline-reader" })).items;
-    await agent("project.move", { id: items[6].id, to: 2, why: "Two people asked for it" });
+  await check("an agent’s move acts at once and says why, and Undo takes it back", size, "/", async ({ page, agent, plan, read }) => {
+    const before = await plan(), other = await plan("paywall"), items = (await read("project.plan", { project: "offline-reader" })).items, goal = (await read("project.open", { project: "offline-reader" })).project.goalNumber, move = { id: items[6].id, to: 2, goal, why: "Two people asked for it" };
     await page.goto(`${app.base}/p/offline-reader`); await page.locator(".planbody").first().waitFor(); assert.deepEqual(await rows(page), before);
-    if (size === "phone") await button(page, /One thing here needs you/, false).click();
-    const card = page.locator(".ycard"); await card.getByText("Two people asked for it").waitFor(); await button(card, "Move it").click();
+    await agent("project.move", move); await page.evaluate(() => window.__live());
     const want = [...before]; want.splice(1, 0, want.splice(6, 1)[0]);
     await until(async () => (await rows(page)).join() === want.join(), "the new order on the page"); assert.deepEqual(await plan(), want); assert.deepEqual(await plan("paywall"), other);
-    await button(page, "Undo").click(); await until(async () => (await rows(page)).join() === before.join(), "the old order"); assert.deepEqual(await plan(), before);
+    assert.equal(await page.locator(".ycard").getByText("Two people asked for it").count(), 0, "nobody is asked to agree"); assert.equal(await page.locator(".goalnews section").count(), 0, "a move is no news");
+    const row = page.locator(".changed li").filter({ hasText: "Two people asked for it" }); await button(row, /^Undo/, false).click();
+    await until(async () => (await rows(page)).join() === before.join(), "the old order"); assert.deepEqual(await plan(), before);
+    // The person had the last word: the same goal does not let an agent do it again.
+    assert.match(await agent("project.move", move).then(() => "done", (e) => String(e.message)), /took back/); assert.deepEqual(await plan(), before);
   });
   await check("known pages say where they come from and how far to trust them", size, "/p/offline-reader/knowledge", async ({ page, read }) => {
     await page.locator(".srcs li").first().waitFor(); const known = await read("project.knowledge", { project: "offline-reader" });

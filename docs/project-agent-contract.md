@@ -78,7 +78,7 @@ All JSON responses carry `"ok": true` on success or `"ok": false, "error": "<cod
 | `POST /api/projects` | Create or upsert a project (with optional `vision` and revision guards) | `{ projectId, name, summary?, status?, repos?, lead?, targetDate?, vision?, expectedRevision?, expectedVisionRevision?, createOnly? }` |
 | `GET /api/projects/show` | Full project: vision + attribution, blockers, unclaimed priorities, owners, recent handoffs, milestones, backlog, completed history, participation | `?project=<projectId>&format=json\|text` |
 | `GET /api/projects/vision` | Read shared project vision, revision, and editor attribution | `?project=<projectId>&format=json\|text` |
-| `POST /api/projects/vision` | Update shared vision with revision protection (`expectedVisionRevision`) | `{ projectId, vision, expectedVisionRevision? }` |
+| `POST /api/projects/vision` | Update shared vision with revision protection (`expectedVisionRevision`) | `{ projectId, vision, expectedVisionRevision?, why? }`. Everyone with a part in the project is told of a changed goal; without `why` the news says that no reason was given |
 | `POST /api/projects/milestones` | Create or upsert an ordered roadmap milestone | `{ projectId, milestoneId?, title, summary?, status?, order?, targetDate? }` |
 
 ### Backlog Items, Claiming, Handoffs & Linking
@@ -134,7 +134,7 @@ lattice project list [--status S] [--repo R] [--json]
 lattice project create <slug> "<name>" [--repos r1,r2] [--summary "..."] [--vision-summary "..."] [--lead L] [--target YYYY-MM-DD] [--json]
 lattice project show <slug> [--json]
 lattice project vision <slug> [--json]
-lattice project vision-set <slug> [--summary "..."] [--purpose "..."] [--audience "..."] [--goal "..."]... [--principle "..."]... [--non-goal "..."]... [--measure "..."]... [--file F|-] [--expected-revision N] [--json]
+lattice project vision-set <slug> [--summary "..."] [--purpose "..."] [--audience "..."] [--goal "..."]... [--principle "..."]... [--non-goal "..."]... [--measure "..."]... [--file F|-] [--expected-revision N] [--why "..."] [--json]
 lattice project milestone <project> <milestoneId> "<title>" [--order N] [--status S] [--target YYYY-MM-DD] [--json]
 lattice project participation [project] [--json]
 lattice project export <project>

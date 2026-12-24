@@ -78,51 +78,74 @@ describe("a project has an order of its own", () => {
   });
 });
 
-describe("an agent suggests an order and a person decides", () => {
-  it("changes nothing until a person agrees, and then once", async () => {
+describe("an agent puts work in the order the goal asks for", () => {
+  const why = "Reading offline needs this first";
+
+  it("acts at once, says why, and one step takes it back", async () => {
     const { alex, alexAgent, ids } = await two();
-    const asked = await alexAgent.act("project.move", { id: ids.R3, to: 1, why: "R1 needs it" });
-    expect(asked).toMatchObject({ ok: true, asked: expect.any(String) });
+    // It has to know the goal that stands, and give a reason: without them it is told both, and nothing moves.
+    expect(await alexAgent.act("project.move", { id: ids.R3, to: 1, why })).toMatchObject({ ok: false, error: "say_goal", goal: 1, text: "People can read offline" });
+    expect(await alexAgent.act("project.move", { id: ids.R3, to: 1, goal: 1 })).toMatchObject({ ok: false, error: "say_why" });
     expect(await plan(alex)).toEqual(["R1", "R2", "R3"]);
-    // Asking again, by number or by neighbour, is the same question.
-    expect((await alexAgent.act("project.move", { id: ids.R3, above: ids.R1 })).asked).toBe(asked.asked);
-    const waits = (await alex.read("project.open", { project: "reader" })).needs;
-    expect(waits.approvals).toMatchObject([{ id: asked.asked, text: "Move “R3” right above “R1” in Reader?", why: "R1 needs it", yes: "Move it" }]);
-    expect((await alex.read("project.open", { project: "pay" })).needs.count).toBe(0);
-    expect(await alexAgent.act("approval.decide", { approval: asked.asked, answer: "agree" })).toMatchObject({ ok: false, error: "person_only" });
-    expect(await plan(alex)).toEqual(["R1", "R2", "R3"]);
-    expect((await alex.act("approval.decide", { approval: asked.asked, answer: "agree" })).ok).toBe(true);
+    const moved = await alexAgent.act("project.move", { id: ids.R3, to: 1, why, goal: 1 });
+    expect(moved).toMatchObject({ ok: true, from: 3, to: 1 });
+    expect(moved).not.toHaveProperty("asked");
     expect(await plan(alex)).toEqual(["R3", "R1", "R2"]);
-    await alex.act("project.move", { id: ids.R3, to: 3 });
-    await alex.act("approval.decide", { approval: asked.asked, answer: "agree" });
+    const { needs, changes, plan: rows } = await alex.read("project.open", { project: "reader" });
+    expect(needs.count).toBe(0);
+    expect(rows[0].placed).toMatchObject({ by: "alex-demo/claude", why });
+    expect(changes.rows[0]).toMatchObject({ by: "alex-demo/claude", op: "project.move", text: `Moved it from 3 to 1 in the plan: ${why}`, undo: { op: "project.move" } });
+    expect((await alex.act(changes.rows[0].undo.op, changes.rows[0].undo.args)).ok).toBe(true);
     expect(await plan(alex)).toEqual(["R1", "R2", "R3"]);
+    // Asking for the place it already has is no move.
+    expect(await alexAgent.act("project.move", { id: ids.R2, to: 2 })).toMatchObject({ ok: true, from: 2, to: 2 });
   });
 
-  it("takes a person's own move for the answer only when it is the one that was asked", async () => {
-    const { alex, alexAgent, ids } = await two(), open = async () => (await alex.read("inbox.list")).approvals.length;
-    await alexAgent.act("project.move", { id: ids.R3, to: 1 });
-    const other = await alex.act("project.move", { id: ids.R3, below: ids.R1 });
-    expect(await open()).toBe(1);
-    await alex.act(other.undo.op, other.undo.args);
-    expect(await open()).toBe(1);
-    await alex.act("project.move", { id: ids.R3, to: 1 });
-    expect(await open()).toBe(0);
+  it("takes back only its own last move, and what a person took back stays where it is", async () => {
+    const { alex, alexAgent, jordanAgent, ids } = await two();
+    const moved = await alexAgent.act("project.move", { id: ids.R3, to: 1, why, goal: 1 });
+    expect(await jordanAgent.act(moved.undo.op, moved.undo.args)).toMatchObject({ ok: false, error: "not_yours" });
+    expect((await alexAgent.act(moved.undo.op, moved.undo.args)).ok).toBe(true);
+    expect(await plan(alex)).toEqual(["R1", "R2", "R3"]);
+    const again = await alexAgent.act("project.move", { id: ids.R3, to: 1, why, goal: 1 });
+    await alex.act(again.undo.op, again.undo.args);
+    for (const h of [alexAgent, jordanAgent]) {
+      expect(await h.act("project.move", { id: ids.R3, to: 1, why, goal: 1, over: true })).toMatchObject({ ok: false, error: "taken_back" });
+      // Moving the other one around it would be the same thing.
+      expect(await h.act("project.move", { id: ids.R1, below: ids.R3, why, goal: 1, over: true })).toMatchObject({ ok: false, error: "taken_back" });
+    }
+    expect(await plan(alex)).toEqual(["R1", "R2", "R3"]);
+    // A person may move it, and with that it is open again.
+    await alex.act("project.move", { id: ids.R3, to: 2 });
+    expect(await alexAgent.act("project.move", { id: ids.R3, to: 1, why, goal: 1, over: true })).toMatchObject({ ok: true });
   });
 
   it("means the neighbour that was named, also when places changed since", async () => {
     const { alex, alexAgent, ids } = await two();
-    const asked = await alexAgent.act("project.move", { id: ids.R3, to: 2 });
     await alex.act("project.move", { id: ids.R2, to: 1 });
-    await alex.act("approval.decide", { approval: asked.asked, answer: "agree" });
+    expect((await alexAgent.act("project.move", { id: ids.R3, above: ids.R2, why, goal: 1, over: true })).ok).toBe(true);
     expect(await plan(alex)).toEqual(["R3", "R2", "R1"]);
   });
 
   it("says that the place is gone instead of guessing another one", async () => {
     const { alex, alexAgent, ids } = await two();
-    const asked = await alexAgent.act("project.move", { id: ids.R3, to: 1 });
     await alex.act("item.drop", { id: ids.R1, why: "Not needed" });
-    expect(await alex.act("approval.decide", { approval: asked.asked, answer: "agree" })).toMatchObject({ ok: false, error: "changed_since" });
+    expect(await alexAgent.act("project.move", { id: ids.R3, above: ids.R1, why, goal: 1 })).toMatchObject({ ok: false, error: "changed_since" });
+    expect(await alexAgent.act("project.move", { id: ids.R1, to: 1, why, goal: 1 })).toMatchObject({ ok: false, error: "already_closed" });
     expect(await plan(alex)).toEqual(["R2", "R3"]);
+  });
+
+  it("still lets a person answer what an agent had asked before, and closes it with the work", async () => {
+    const { t, alex, alexAgent, ids } = await two();
+    const old = (id: string, approvalId: string) => t.run((ctx) => ctx.db.insert("approvals", { tenant: "acme", approvalId, op: "project.move", argsJson: JSON.stringify({ id, above: ids.R1 }), text: "Move it?", byActor: "alex-demo/claude", byLogin: "alex-demo", state: "open", at: Date.now() }));
+    await old(ids.R3, "old-1"); await old(ids.R2, "old-2");
+    expect((await alex.read("project.open", { project: "reader" })).needs.approvals.map((a: any) => [a.id, a.yes]).sort()).toEqual([["old-1", "Move it"], ["old-2", "Move it"]]);
+    expect(await alexAgent.act("approval.decide", { approval: "old-1", answer: "agree" })).toMatchObject({ ok: false, error: "person_only" });
+    expect((await alex.act("approval.decide", { approval: "old-1", answer: "agree" })).ok).toBe(true);
+    expect(await plan(alex)).toEqual(["R3", "R1", "R2"]);
+    await alex.act("item.drop", { id: ids.R2, why: "Not needed" });
+    expect((await alex.read("inbox.list")).approvals).toEqual([]);
+    expect(await t.run(async (ctx) => (await ctx.db.query("approvals").collect()).map((a) => [a.approvalId, a.state]).sort())).toEqual([["old-1", "agreed"], ["old-2", "refused"]]);
   });
 
   it("has no other way to change the plan: not the list of the team, not a priority, not a place for new work", async () => {
@@ -150,14 +173,6 @@ describe("an agent suggests an order and a person decides", () => {
     await alexAgent.act("item.move", { id: ids.P2, to: 1 }); await again(alexAgent, ids.P1);
     expect(await plan(alex, "pay")).toEqual(["P1", "P2"]);
   });
-
-  it("is over when the work it was for is closed", async () => {
-    const { t, alex, alexAgent, ids } = await two();
-    const asked = await alexAgent.act("project.move", { id: ids.R3, to: 1 });
-    await alex.act("item.drop", { id: ids.R3, why: "Not needed" });
-    expect((await alex.read("inbox.list")).approvals).toEqual([]);
-    expect(await t.run(async (ctx) => (await ctx.db.query("approvals").collect()).map((a) => [a.approvalId, a.state]))).toEqual([[asked.asked, "refused"]]);
-  });
 });
 
 describe("the next work of one project", () => {
@@ -176,12 +191,12 @@ describe("the next work of one project", () => {
 });
 
 describe("only what someone may see", () => {
-  it("keeps hidden work out of the plan, its numbers, its suggestions and its people", async () => {
+  it("keeps hidden work out of the plan, its numbers, its moves and its people", async () => {
     const { t, alex, jordan, alexAgent, ids } = await two();
     await alex.act("project.edit", { project: "reader", repos: ["reader-app", "payroll"] });
     const secret = (await alex.act("item.add", { project: "reader", title: "Hidden pay run", repo: "payroll", fresh: true })).id;
     await alex.act("project.move", { id: secret, to: 1 });
-    await alexAgent.act("project.move", { id: secret, to: 3 });
+    expect((await alexAgent.act("project.move", { id: secret, to: 3, why: "It can wait", goal: 1, over: true })).ok).toBe(true);
     await access(t, "payroll", "jordan-demo", "none");
     const open = await jordan.read("project.open", { project: "reader" });
     expect(open).toMatchObject({ counts: { all: 3 }, total: 3 });
@@ -196,9 +211,11 @@ describe("only what someone may see", () => {
     expect(await jordan.act("project.move", { id: ids.R1, back: moved.undo.args.back - 1 })).toMatchObject({ ok: false, error: "changed_since" });
     expect((await jordan.act(moved.undo.op, moved.undo.args)).ok).toBe(true);
     expect(await plan(alex)).toEqual(whole);
-    // A person's own suggestion disappears with the access to what it is about.
+    // What an agent moved is told only to those who may see it.
+    expect(JSON.stringify(await alex.read("project.open", { project: "reader" }))).toContain("Hidden pay run");
     await access(t, "payroll", "alex-demo", "none");
     expect((await alex.read("project.open", { project: "reader" })).needs.count).toBe(0);
+    expect(JSON.stringify(await alex.read("project.open", { project: "reader" }))).not.toContain("Hidden pay run");
     expect(JSON.stringify(await alex.read("inbox.list"))).not.toContain("Hidden pay run");
   });
 
@@ -310,7 +327,7 @@ describe("what the page of a project says about its work", () => {
 
   it("says who last wrote the goal, person or agent, and nothing when nobody is known", async () => {
     const { t, alex, alexAgent } = await two();
-    expect(await alexAgent.act("project.goal", { project: "reader", goal: "Reading works on a train" })).toMatchObject({ ok: true });
+    expect(await alexAgent.act("project.goal", { project: "reader", goal: "Reading works on a train", why: "Most people read there" })).toMatchObject({ ok: true });
     const { project, at } = await alex.read("project.open", { project: "reader" });
     expect(project).toMatchObject({ goal: "Reading works on a train", goalBy: "alex-demo/claude" });
     expect(project.goalAt).toBeLessThanOrEqual(at);

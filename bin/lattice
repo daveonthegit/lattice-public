@@ -38,6 +38,9 @@ usage: lattice <command> [args]
   fact share "<text>" --about "<topic>" [--project P] [--pages ID] [--links URL] [--unsure "<why>"]   one thing the team should know
   fact list [words] [--project P] [--check]   what the team knows; two answers stay until one is settled:
   fact settle <fact> [all] --why "<reason>"   which one holds; the people concerned are told and can reverse it
+  project move <id> --above ID --goal N --why "<how it serves the goal>"   put work in the order the goal asks for
+  project goal <project> "<goal>" --why "<reason>"   change it at once; everyone it concerns is told
+  goal undo <project> N --why "<reason>"   take it back with every change that was sent with --follows N; goal list shows them
   talk start <project> "<text>" [--to LOGIN]   ask or agree with people and agents; talk list|show|say too
   talk work <talk> [title] [--join ID] [--fresh]   make it one assignment, or join one there is
   onboard [project] [--json]      actionable onboarding commands for humans & agents
@@ -595,7 +598,7 @@ arr_to_json() {
 }
 
 project_vision_set() {
-  local slug="" summary="" purpose="" audience="" expected="" file="" json=0
+  local slug="" summary="" purpose="" audience="" expected="" file="" why="" json=0
   local goals=() principles=() nongoals=() measures=()
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -607,6 +610,7 @@ project_vision_set() {
       --non-goal) [ $# -ge 2 ] || die "$1 requires a value"; nongoals+=("$2"); shift 2;;
       --measure) [ $# -ge 2 ] || die "$1 requires a value"; measures+=("$2"); shift 2;;
       --expected-revision) [ $# -ge 2 ] || die "$1 requires a value"; expected="$2"; shift 2;;
+      --why) [ $# -ge 2 ] || die "$1 requires a value"; why="$2"; shift 2;;
       --file) [ $# -ge 2 ] || die "$1 requires a value"; file="$2"; shift 2;;
       --json) json=1; shift;;
       -) file="-"; shift;;
@@ -614,7 +618,7 @@ project_vision_set() {
       *) slug="$1"; shift;;
     esac
   done
-  [ -n "$slug" ] || die 'project vision-set: usage: lattice project vision-set <slug> [--summary "..."] [--purpose "..."] [--audience "..."] [--goal "..."] [--principle "..."] [--non-goal "..."] [--measure "..."] [--file F|-] [--expected-revision N] [--json]'
+  [ -n "$slug" ] || die 'project vision-set: usage: lattice project vision-set <slug> [--summary "..."] [--purpose "..."] [--audience "..."] [--goal "..."] [--principle "..."] [--non-goal "..."] [--measure "..."] [--file F|-] [--expected-revision N] [--why "..."] [--json]'
   [ -z "$expected" ] || [[ "$expected" =~ ^[0-9]+$ ]] || die "project vision-set: --expected-revision must be a number"
   load_config
   local vision_json
@@ -641,9 +645,10 @@ project_vision_set() {
       + (if ($ng|length)>0 then {nonGoals:$ng} else {} end)
       + (if ($ms|length)>0 then {successMeasures:$ms} else {} end)')"
   fi
-  local body; body="$(jq -n --arg id "$slug" --argjson v "$vision_json" --arg ev "$expected" '
+  local body; body="$(jq -n --arg id "$slug" --argjson v "$vision_json" --arg ev "$expected" --arg w "$why" '
     {projectId:$id,vision:$v}
-    + (if $ev!="" then {expectedVisionRevision:($ev|tonumber)} else {} end)')"
+    + (if $ev!="" then {expectedVisionRevision:($ev|tonumber)} else {} end)
+    + (if $w!="" then {why:$w} else {} end)')"
   call_out POST /api/projects/vision "$body" "$json"
 }
 
@@ -1513,8 +1518,9 @@ hook_prompt() {
   # News and requests about assignments. The server says each piece of news once.
   local told=""
   api POST "/api/act" '{"op":"inbox.hear"}'
-  http_ok && told="$(jq -r "$JQ_WHOLE"'((.requests // [])[] | "req:\(.id)\t\(.id) \(.itemId): \(.text|whole(400; "lattice request list --json")) (lattice request answer \(.id) done|cannot --note \"…\")"), ((.news // [])|to_entries[] | "news:\(.value.itemId):\(.value.text|.[0:80])\t\(.value.text|whole(280; "lattice inbox --json"))")' "$BODY_FILE" 2>/dev/null)"
-  [ -z "$told" ] || items="${items:+$items$'\n'}$told"
+  http_ok && told="$(jq -r "$JQ_WHOLE"'((.requests // [])[] | "req:\(.id)\t\(.id) \(.itemId): \(.text|whole(400; "lattice request list --json")) (lattice request answer \(.id) done|cannot --note \"…\")"), ((.news // [])|to_entries[] | (if .value.goal then 900 else 280 end) as $max | "\(if .value.goal then "goal" else "news" end):\(.value.id // "\(.value.itemId):\(.value.text|.[0:80])")\t\(.value.text|whole($max; "lattice inbox --json"))\(if .value.goal then " Weigh what you do next against it: \(.value.do). To take it back: lattice goal undo \(.value.project) \(.value.goal) --why \"…\"" else "" end)")' "$BODY_FILE" 2>/dev/null)"
+  # Only a few lines are shown. A goal that changed comes before all of them: the server will not say it again.
+  [ -z "$told" ] || items="$(printf '%s\n' "$(grep '^goal:' <<<"$told")" "$items" "$(grep -v '^goal:' <<<"$told")" | grep .)"
   [ -n "$items" ] || { : >"$seen"; exit 0; }
   touch "$seen"
   local n=0 line k msg out="" NL=$'\n'
@@ -1664,8 +1670,15 @@ watch_tell() { # COMMAND
       if watch_run "$1" "$TMP/tell.json" "$id" ""; then quiet_do ask.told "$(jq -c '.shown=true' <<<"$args")" >/dev/null
       else echo "lattice: the --tell command failed for question $id; it is tried again" >&2; fi
     done < <(jq -c '.asks[]? | select(.tell)' <<<"$page")
-    after="$(jq -r '.next // empty' <<<"$page")"; [ -n "$after" ] || return 0
+    after="$(jq -r '.next // empty' <<<"$page")"; [ -n "$after" ] || break
   done
+  # Besides questions, a goal that changed is the only news that is shown at once.
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    id="$(jq -r .id <<<"$row")"; printf '%s\n' "$row" >"$TMP/tell.json"
+    if watch_run "$1" "$TMP/tell.json" "" ""; then quiet_do inbox.tell "$(jq -cn --arg r "$RUNNER" --arg i "$id" '{runner:$r,shown:[$i]}')" >/dev/null
+    else echo "lattice: the --tell command failed for a goal that changed; it is tried again" >&2; fi
+  done < <(quiet_do inbox.tell "$(jq -cn --arg r "$RUNNER" '{runner:$r}')" | jq -c '.goals[]?')
 }
 # Takes one question and gives it to the command. Fails when there was nothing to take.
 watch_take() { # COMMAND
@@ -1854,10 +1867,10 @@ case "$cmd" in
   do) cmd_do "$@";;
   next) detect_repo; case " $* " in *" --repo "*|*" --project "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
   inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
-  stack|agent|fact|talk|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
+  stack|agent|goal|fact|talk|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *)
     # Say what was wrong and the nearest command, not the whole manual.
-    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack agent fact talk request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
+    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack agent goal fact talk request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
     printf 'lattice: there is no command %s.%s\n  every command: lattice help\n  every action:  lattice ops\n' "$(printf '%q' "$cmd")" "${near:+ Did you mean: lattice $near?}" >&2
     exit 2;;
 esac

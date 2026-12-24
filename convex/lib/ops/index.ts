@@ -6,6 +6,7 @@ import { isRun, isStale, runOf } from "../claims";
 import { getItem } from "../coord";
 import { sha256Hex } from "../ids";
 import { FACT_OPS } from "./fact";
+import { following, GOAL } from "./goal";
 import { GUARDS, sightOf } from "./guards";
 import { HANDLE } from "./handle";
 import { KNOW } from "./know";
@@ -41,7 +42,7 @@ const DECIDE: Op = write({
   },
 });
 
-export const ALL: Op[] = [...WORK, ...RUN, ...ROADMAP, ...PLAN, ...KNOW, ...FACT_OPS, ...TALK_OPS, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
+export const ALL: Op[] = [...WORK, ...RUN, ...ROADMAP, ...PLAN, ...GOAL, ...KNOW, ...FACT_OPS, ...TALK_OPS, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
 export const OPS = new Map(ALL.map((o) => [o.name, o]));
 
 /** Plain descriptions of every action, for command line help and tool lists. */
@@ -113,7 +114,8 @@ export async function runWrite(ctx: MutationCtx, c: Caller, name: string, raw: u
   const stale = c.claim && !LATE.has(name) ? await staleClaim(ctx, c, name, checked.args) : null;
   if (stale) return stale;
   c = await asRun(ctx, c);
-  const result = op.person && !c.person ? await askForApproval(ctx, c, op, checked.args) : await op.run(ctx, c, checked.args);
+  const run = () => op.run(ctx, c, checked.args);
+  const result = op.person && !c.person ? await askForApproval(ctx, c, op, checked.args) : checked.args.follows !== undefined ? await following(ctx, c, checked.args, run) : await run();
   // A refusal can come after a first write. Undo everything, then say why.
   if (!result.ok) throw new Refused(result);
   if (op.person && c.person) await settleAsked(ctx, c, op, checked.args);

@@ -28,6 +28,16 @@ export const requestKindValidator = v.union(
   v.literal("hand_over"), // someone else would like to carry on: hand it over, or say why not
 );
 
+export const projectVisionValidator = v.object({
+  summary: v.optional(v.string()),
+  purpose: v.optional(v.string()),
+  audience: v.optional(v.string()),
+  goals: v.optional(v.array(v.string())),
+  principles: v.optional(v.array(v.string())),
+  nonGoals: v.optional(v.array(v.string())),
+  successMeasures: v.optional(v.array(v.string())),
+});
+
 export const coordTables = {
   // Agents that can start work without their person, and when each last checked in.
   runners: defineTable({
@@ -40,6 +50,39 @@ export const coordTables = {
     until: v.number(), // past this it cannot be reached
     itemId: v.optional(v.string()),
   }).index("by_runner", ["tenant", "login", "runner"]),
+
+  // Every goal a project had, who changed it and why. The last row is the goal that stands.
+  goal_changes: defineTable({
+    tenant: v.string(),
+    projectId: v.string(),
+    revision: v.number(), // the number of the goal this change made
+    actor: v.string(),
+    login: v.string(),
+    at: v.number(),
+    why: v.optional(v.string()),
+    fromBy: v.optional(v.string()), // who had written the goal before
+    fromText: v.optional(v.string()),
+    toText: v.optional(v.string()),
+    from: v.optional(projectVisionValidator),
+    to: v.optional(projectVisionValidator),
+    undoes: v.optional(v.number()), // it took this change back
+    undoneBy: v.optional(v.string()),
+    undoneAt: v.optional(v.number()),
+  }).index("by_project", ["tenant", "projectId", "revision"]),
+
+  // What a change of the goal caused, one row for each thing, so that taking the goal back takes exactly this back.
+  goal_effects: defineTable({
+    tenant: v.string(),
+    projectId: v.string(),
+    revision: v.number(),
+    itemId: v.optional(v.string()),
+    milestoneId: v.optional(v.string()),
+    field: v.string(), // made, state, place, order, or the name of one field
+    before: v.optional(v.string()), // JSON
+    after: v.optional(v.string()),
+    actor: v.string(),
+    at: v.number(),
+  }).index("by_change", ["tenant", "projectId", "revision"]),
 
   // Who had an assignment before, how that ended and what was left. Never changed into a success afterwards.
   attempts: defineTable({
@@ -147,6 +190,8 @@ export const coordTables = {
     at: v.number(),
     readAt: v.optional(v.number()),
     toldAgentAt: v.optional(v.number()),
+    showing: v.optional(v.object({ by: v.string(), until: v.number() })), // a machine is showing it to the person now
+    shownAt: v.optional(v.number()),
   })
     .index("by_login", ["tenant", "login", "at"])
     .index("by_unread", ["tenant", "login", "readAt"]),

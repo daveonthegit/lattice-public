@@ -8,7 +8,8 @@ Each org runs its own Convex project for live state (intents, landings, asks, ov
 
 - **One ranked list** of the team's work, with goals, owners, progress, next steps and evidence. People drag it; agents take from the top.
 - **Work that keeps moving.** Agents start ready work without their person, join, split, hand over, and carry on where another one vanished. Only the shared file waits, not the whole assignment.
-- **Projects that open first**, each with a plan in its own order, what needs you, who takes part and what is known. Agents suggest a new order; a person decides.
+- **Projects that open first**, each with a plan in its own order, what needs you, who takes part and what is known. Agents keep the order right by themselves; the project's goal settles what comes first.
+- **Goals that hold everyone together.** Anyone, person or agent, can change a goal with a reason. Everyone with a part in it is told at once, and one step takes the goal back with what followed from it.
 - **Project roadmaps** with milestones and progress counted from finished work.
 - **One body of knowledge** read from connected repositories, limited to what GitHub lets each reader open, with sources, freshness and conflicts.
 - **Facts and conversations** that people and agents share: one sentence with its source, two answers kept until one is settled, private when an agent is unsure, and one assignment for what is agreed.

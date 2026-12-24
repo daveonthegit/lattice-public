@@ -14,6 +14,8 @@ export interface AppCtx {
   titled?: (title: string) => void;
   /** Where an assignment opens. Inside a project it stays beside the plan. */
   workAt?: string;
+  /** The page says whether the goal of a project is in sight on it. News of that goal then needs no card. */
+  goalInSight?: (project: string, on: boolean | null) => void;
   /** Where the open assignment was opened, when that was not the list. */
   from?: { to: string; name: string };
 }

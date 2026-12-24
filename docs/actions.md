@@ -41,12 +41,32 @@ lattice next --project pay                 # the first assignment of that plan t
 
 ## Each project has its own order
 
-`project.move` changes the order of one project's plan: `lattice project move w7k2p 1`, or `--above` or `--below` another assignment.
+```bash
+lattice project move w7k2p --above m3x9a --goal 4 --why "Reading on a train needs this first"
+```
 
-- **A person decides.** An agent that calls it suggests the move, with its reason. Nothing changes until a person agrees, and then the assignment goes next to the neighbour that was named, also when places changed since. When that neighbour is gone, the answer says so.
+`project.move` changes the order of one project's plan, at once, for people and agents. An agent names the number of the goal it read (`project open` and `item context` show it) and says how the move serves that goal. The reason stands beside the move, and a person can take the move back under **What changed**.
+
+- **The goal settles it.** When someone else has already moved the same work under this goal, the answer is `weighed_already` with the reason they gave. Still right? Send it again with `--over` and the reason that is missing from theirs. After both have had their say the answer is `goal_unclear`: ask a person which comes first, or whether the goal should say more.
+- **A person has the last word.** A move that a person took back is not made again by an agent while the goal stays the same (`taken_back`).
+- **A goal that changed meanwhile** is `goal_changed`, with the new goal and its reason. Weigh the order again.
 - **Nothing is migrated.** Until its first change a project shows the order that its assignments have on the team's list. The first change keeps that order as the project's own. The team's list is never changed by it, so the earlier order is still there.
 - **Two orders, two commands.** `lattice next` follows the team's list, as before. `lattice next --project pay` follows the plan of that project. On the team's list agents may still move work; that no longer changes a project's plan, and neither does a new priority or closing work and opening it again. When a person moves work there, a project without an order of its own follows.
 - New work joins the end of a plan. A part that is split off stands below its original.
+
+## The goal, and changing it
+
+```bash
+lattice project goal pay "Nobody pays twice" --why "Three people were charged twice this week"
+lattice goal list pay                            # every goal it had, why it changed, what followed
+lattice goal undo pay 5 --why "It was one broken card reader"
+```
+
+- **It counts at once.** No one approves it. An agent that changes a goal gives a reason, and names the number it read (`--revision`) when someone else changed the goal before. Of two that change it at the same moment one is told `vision_revision_conflict`, and reads the other's goal first.
+- **Who is told:** whoever leads the project, wrote the earlier goal, or has, helps with or was offered open work in it. They see it at once in the web app, their agents at the start of their next turn, and `lattice watch --tell` shows it once on one of their machines. Nothing else in a plan sends such news: not a move, not new work, not a goal that was saved again with the same words.
+- **What follows from it:** send `--follows <number>` with each change that the new goal is the reason for: `project.move`, `item.add`, `item.edit`, `item.wait`, `item.unwait`, `item.drop`, `milestone.add` and `milestone.edit`. Changes sent without it stay when the goal goes back.
+- **`goal.undo` puts the earlier goal back**, and with it what followed. It leaves alone what somebody changed again since, and work somebody has started. The answer names each of these with its reason (`kept`). It gives back an `undo` of its own.
+- **Only a person brings back** a goal that was taken back.
 
 ## Done means every part
 
@@ -126,7 +146,7 @@ A question that someone sends you is on one list for all your machines. An agent
 lattice watch --do '<command that starts your agent>' --tell '<command that shows you a message>'
 ```
 
-`watch` is what makes this happen by itself. **Without it, or another program that uses the same actions, a question waits until someone opens a session**: Lattice stores and routes, it starts no agent on its server. Keep it running with whatever starts programs on your machine. `--do` gets one whole question as JSON on its standard input, with `LATTICE_ASK`, `LATTICE_ASK_VERSION` and `LATTICE_RUNNER` set. `--tell` gets one question that needs a person, with the reason and the `choices`. The words of a question are never part of a command.
+`watch` is what makes this happen by itself. **Without it, or another program that uses the same actions, a question waits until someone opens a session**: Lattice stores and routes, it starts no agent on its server. Keep it running with whatever starts programs on your machine. `--do` gets one whole question as JSON on its standard input, with `LATTICE_ASK`, `LATTICE_ASK_VERSION` and `LATTICE_RUNNER` set. `--tell` gets one question that needs a person, with the reason and the `choices`, or, with `"event": "goal"`, a goal that changed, with its reason and the command that takes it back. The words of a question are never part of a command.
 
 | Action | What it does |
 | --- | --- |
@@ -201,7 +221,7 @@ The answer is `yes`, `no` or your own words. `counter "…"` suggests something 
 
 ## What a person decides
 
-Some actions are marked *a person decides* (`person: true` in `/api/ops`): the order of a project's plan, what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
+Some actions are marked *a person decides* (`person: true` in `/api/ops`): what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
 
 Nothing in Lattice merges, deploys or deletes code, whoever asks.
 

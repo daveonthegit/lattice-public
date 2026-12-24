@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ago, count, day, Empty, Face, Fold, kindName, Missing, pageUrl, Waiting, type ItemView, type PageRef } from "../bits";
+import { changeOf, Turned, useDoer, useGoalInSight, type GoalView } from "../GoalNews";
 import { KeepReady, useStart } from "../Handoff";
 import { told, useApp, useNamed, useWho, useWhose } from "../ctx";
 import { initial, avClass } from "../format";
@@ -22,10 +23,10 @@ import { Answer } from "./Vault";
 
 type Filter = "all" | "active" | "ready" | "free";
 interface Goal { id: string; title: string; target?: string; reached: boolean; open: number; total: number; under: boolean }
-interface Change { id: string; at: number; by: string; op: string; text: string; said?: boolean; item?: { id: string; title: string } }
+interface Change { id: string; at: number; by: string; op: string; text: string; said?: boolean; item?: { id: string; title: string }; /** Takes this move back. */ undo?: { op: string; args: Record<string, unknown> } }
 interface Person { login: string; lead: boolean; you: boolean; open: number; helping: number; done: number; agents: Array<{ agent: string; heardAt: number; presence: string; /** It can start work by itself: there now, or away since `seenAt`. */ there?: boolean; seenAt?: number; busy?: boolean; on: Array<{ id: string; title: string }>; onTotal: number }> }
 interface Opened {
-  at: number; project: { id: string; name: string; status: string; goal?: string; /** Who last wrote the goal, person or agent. */ goalBy?: string; goalAt?: number; lead?: string }; now?: Goal; goals: Goal[]; counts: Record<Filter, number>; finished: number;
+  at: number; project: { id: string; name: string; status: string; goal?: string; /** Who last wrote the goal, person or agent. */ goalBy?: string; goalAt?: number; goalNumber: number; /** The change that made the goal what it is. */ change?: GoalView; lead?: string }; now?: Goal; goals: Goal[]; counts: Record<Filter, number>; finished: number;
   plan: ItemView[]; total: number; next?: string; needs: Pick<Inbox, "asks" | "requests" | "offers" | "approvals" | "yours" | "talks" | "held" | "count">;
   talks: { total: number; rows: TalkView[] }; facts: { total: number; disputed: number; top: Array<FactView & { use?: false }> };
   changes: { days: number; rows: Change[]; total: number; routine: number; more?: boolean }; people: Person[];
@@ -113,13 +114,15 @@ export function ProjectPage({ tab = "plan" }: { tab?: "plan" | "talk" | "knowled
   );
 }
 
-/** What all of the work is for, in the words of whoever set it, and how far along it is. */
+/** What all of the work is for, in the words of whoever set it, why it is that now, and how far along it is. */
 function Purpose({ d }: { d: Opened }) {
-  const { project: p, goals } = d, who = useWho(), whose = useWhose(), road = `/projects/${p.id}`, agent = p.goalBy?.split("/")[1], size = !p.goal ? "" : p.goal.length > 260 ? " text" : p.goal.length > 120 ? " long" : "";
+  const { project: p, goals } = d, doer = useDoer(), road = `/projects/${p.id}`, size = !p.goal ? "" : p.goal.length > 260 ? " text" : p.goal.length > 120 ? " long" : "", box = useGoalInSight(p.id);
+  const g = changeOf(p);
   return (
     <section className="purpose" aria-label="The goal">
-      {p.goal ? <p className={`aim${size}`}>{p.goal}</p> : <><p className="aim none">No goal yet</p><p className="aimby">Say what is true when this is finished. Agents read it before they start.</p></>}
-      <p className="aimby">{p.goal && p.goalBy && p.goalAt ? <>Set by {agent && agent !== "web" ? `${whose(p.goalBy, true)} ${agent}` : who(p.goalBy, "you")} {ago(p.goalAt, d.at)}. </> : null}<Link className="lnk" to={road}>{p.goal ? "Change it" : "Write the goal"}</Link></p>
+      {p.goal ? <p className={`aim${size}`} key={p.goalNumber} ref={box}>{p.goal}</p> : <><p className="aim none" ref={box}>No goal yet</p><p className="aimby">Say what is true when this is finished. Agents read it before they start.</p></>}
+      {g ? <Turned key={p.id} g={g} project={p.id} at={d.at} road={road} open={p.status === "active" || p.status === "paused"} />
+        : <p className="aimby">{p.goal && p.goalBy && p.goalAt ? <>Set by {doer(p.goalBy)} {ago(p.goalAt, d.at)}. </> : null}<Link className="lnk" to={road}>{p.goal ? "Change it" : "Write the goal"}</Link></p>}
       {p.status === "done" || p.status === "archived" ? <p className="along"><b>{p.status === "done" ? "This project is finished" : "This project is stored away"}</b></p> : goals.length ? <Way d={d} road={road} /> : null}
     </section>
   );
@@ -183,11 +186,11 @@ function Strip({ needs, at, name }: { needs: Opened["needs"]; at: number; name: 
 
 const CHANGED: Record<string, [string, string]> = { "item.finished": ["check", "ok"], "item.done": ["check", "ok"], "item.reopen": ["refresh", ""], "item.drop": ["close", ""], "item.takeover": ["user-circle", ""], "project.move": ["sort-vertical", ""], "milestone.done": ["flag", "ok"], "project.goal": ["flag", ""] };
 function Changes({ d }: { d: Opened }) {
-  const who = useWho(), whose = useWhose(), named = useNamed(), c = d.changes, to = `/activity?project=${encodeURIComponent(d.project.id)}`;
-  const by = (x: Change) => { const agent = x.by.split("/")[1]; return !agent || agent === "web" || agent === "auto" ? who(x.by) : `${whose(x.by)} ${agent}`; };
+  const named = useNamed(), c = d.changes, to = `/activity?project=${encodeURIComponent(d.project.id)}`;
+  const doer = useDoer(), act = useAct(), [busy, run] = useBusy();
   return (
     <section className="changed"><h2>What changed</h2>
-      {c.rows.length ? <ul>{c.rows.map((x) => { const [icon, tone] = CHANGED[x.op] ?? ["history", ""], body = <><span className={`chico ${tone}`} aria-hidden="true"><Icon name={icon} size="sm" /></span><span><b>{x.item?.title ?? d.project.name}</b><small>{by(x)}{named(told(x))} · {ago(x.at, d.at)}</small></span></>; return <li key={x.id}>{x.item ? <Link to={`/p/${d.project.id}/a/${x.item.id}`}>{body}</Link> : <div>{body}</div>}</li>; })}</ul>
+      {c.rows.length ? <ul>{c.rows.map((x) => { const [icon, tone] = CHANGED[x.op] ?? ["history", ""], body = <><span className={`chico ${tone}`} aria-hidden="true"><Icon name={icon} size="sm" /></span><span><b>{x.item?.title ?? d.project.name}</b><small>{doer(x.by, false)}{named(told(x))} · {ago(x.at, d.at)}</small></span></>; return <li key={x.id}>{x.item ? <Link to={`/p/${d.project.id}/a/${x.item.id}`}>{body}</Link> : <div>{body}</div>}{x.undo ? <button className="btn" aria-disabled={busy} aria-label={`Undo: ${x.item?.title}`} onClick={() => void run(() => act(x.undo!.op, x.undo!.args))}>Undo</button> : null}</li>; })}</ul>
         : <p className="calm">Nothing was finished, moved or handed over {c.more ? "lately" : "this week"}.</p>}
       {c.routine || c.total > c.rows.length ? <Link className="lnk small" to={to}>{c.total > c.rows.length ? `${c.total - c.rows.length} more and ` : ""}{c.routine}{c.more ? "+" : ""} routine {c.routine === 1 ? "update" : "updates"}</Link> : null}
     </section>

@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { coordTables } from "./coordSchema";
+import { coordTables, projectVisionValidator } from "./coordSchema";
+export { projectVisionValidator };
 
 export const eventTypeValidator = v.union(
   v.literal("intent.posted"),
@@ -87,16 +88,6 @@ export const workItemStateValidator = v.union(
   v.literal("done"),
   v.literal("dropped"),
 );
-
-export const projectVisionValidator = v.object({
-  summary: v.optional(v.string()),
-  purpose: v.optional(v.string()),
-  audience: v.optional(v.string()),
-  goals: v.optional(v.array(v.string())),
-  principles: v.optional(v.array(v.string())),
-  nonGoals: v.optional(v.array(v.string())),
-  successMeasures: v.optional(v.array(v.string())),
-});
 
 /** What proves one part of a request. */
 const evidenceValidator = v.object({
@@ -431,6 +422,12 @@ export default defineSchema({
     planRank: v.optional(v.number()),
     /** Where it stood before its last move, for Undo. */
     planBack: v.optional(v.object({ at: v.number(), above: v.optional(v.string()), below: v.optional(v.string()) })),
+    /** Who placed it in the plan last, and what for (lib/goals). It settles who may move it again while the same goal stands. */
+    planMove: v.optional(v.object({
+      actor: v.string(), at: v.number(), /** The goal it was weighed against. */ goal: v.number(), why: v.optional(v.string()), above: v.optional(v.string()), below: v.optional(v.string()),
+      /** It went against another agent's move, with that reason in view. */ over: v.optional(v.boolean()),
+      /** A person took this move back. */ undone: v.optional(v.string()),
+    })),
     movedBy: v.optional(v.string()),
     movedAt: v.optional(v.number()),
     movedFrom: v.optional(v.number()),

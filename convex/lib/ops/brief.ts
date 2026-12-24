@@ -23,6 +23,7 @@ function item(r: any): Short {
   for (const p of (r.parts ?? []) as Coverage["parts"]) lines.push(`part ${p.n}, ${STATE_OF_PART[p.state]}${p.where ? `, on ${cut(p.where)}` : ""}: ${p.text.length > 400 ? `${cut(p.text, 300)} [cut; read all of it first: ${whole}]` : cut(p.text, 400)}`);
   for (const u of (r.followUps ?? []) as Array<{ id: string; from: string; state: string; text: string; reply?: string }>) put(`question ${u.id}`, `${u.from}: ${cut(u.text, 180)} [${u.reply ? cut(u.reply, 140) : u.state}]${u.text.length > 180 || (u.reply?.length ?? 0) > 140 ? ` [cut; all of it: lattice do ask.show ${u.id}]` : ""}`);
   put("last report", v.progress && `${v.progress.text} (${v.progress.by}, ${ago(v.progress.at, now)})`);
+  put("placed", v.placed && `by ${v.placed.by}, ${ago(v.placed.at, now)}${v.placed.why ? `: ${v.placed.why}` : ""}`);
   put("next", v.next.text);
   put("branch", v.branch);
   put("start from", v.startFrom !== v.branch && `the last commit on ${v.startFrom}`);
@@ -68,6 +69,11 @@ const fact = (f: any, now: number) => cut(`${f.use === false ? "disputed" : "kno
 const TALKS: Record<string, (t: any) => string> = { open: () => "open", waits: (t) => `waits for ${t.waitsFor}`, work: (t) => `work ${t.work.id}, ${state(t.work.state)}, ${t.work.owner ?? "nobody has it"}`, done: (t) => `done as ${t.work.id}`, closed: () => "closed" };
 const talk = (t: any, now: number) => cut(`${t.id} · ${t.title} · [${TALKS[t.state]!(t)}, ${ago(t.lastAt, now)}]${t.last ? ` · ${t.last.by}: ${t.last.text}` : ""}`, 340);
 
+/** The goal with its number, and why it is not the one from before. An agent weighs its next change against it. */
+const aim = (r: any): string[] => {
+  const p = r.project, g = p.change, n = p.goalNumber ?? p.revision;
+  return [...(p.goal ? [cut(`goal ${n}: ${p.goal}`, 440)] : []), ...(g?.from ? [cut(`${g.undoes !== undefined ? "brought back" : "changed"} by ${g.by}, ${ago(g.at, r.at)}${g.why ? `: ${g.why}` : ""}; before: ${g.from}${g.followed.total ? `; ${some(g.followed.total, "change")} followed` : ""} (lattice goal undo ${p.id} ${n} takes it back)`, 900)] : [])];
+};
 export interface Short { say: string; lines: string[] }
 const SHORT: Record<string, (r: any) => Short> = {
   "stack.list": (r) => ({
@@ -101,7 +107,7 @@ const SHORT: Record<string, (r: any) => Short> = {
   "project.open": (r) => ({
     say: `“${r.project.name}”: ${some(r.counts.all, "assignment")} in the plan, ${r.counts.active} active, ${r.counts.ready} ready. ${r.needs.count ? `${some(r.needs.count, "thing")} for you.` : "Nothing waits for you."}`,
     lines: [
-      ...(r.project.goal ? [cut(`goal: ${r.project.goal}`, 400)] : []), ...(r.now ? [cut(`now: ${r.now.title} · ${r.now.total - r.now.open} of ${r.now.total} done`)] : []),
+      ...aim(r), ...(r.now ? [cut(`now: ${r.now.title} · ${r.now.total - r.now.open} of ${r.now.total} done`)] : []),
       ...r.plan.map((v: ItemView) => planned(v, r.at)), ...(r.total > r.plan.length ? [`and ${r.total - r.plan.length} more: lattice project plan ${r.project.id}`] : []),
       ...r.needs.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text}`, 320)), ...r.needs.asks.map((a: any) => question(a, r.at)),
       ...r.changes.rows.map((x: any) => cut(`changed: ${x.item ? `${x.item.title} · ` : ""}${x.text} (${ago(x.at, r.at)})`, 260)),
@@ -127,10 +133,14 @@ const SHORT: Record<string, (r: any) => Short> = {
   "project.plan": (r) => ({ say: r.items.length ? `${some(r.total, "assignment")}, in the order of the project.` : "Nothing in this part of the plan.", lines: r.items.map((v: ItemView) => planned(v, r.at)) }),
   "project.knowledge": (r) => ({ say: r.pages.length ? `${some(r.total, "page")}, ${r.counts.check} to check.` : "Nothing is written down here yet.", lines: r.pages.map(known) }),
   "project.mine": (r) => ({ say: r.projects.length ? `${some(r.total, "project")}, yours first.` : "No open project.", lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.open} open, ${p.active} active${p.needs ? ` · ${some(p.needs, "thing")} for you` : ""}`, 260)) }),
+  "goal.list": (r) => ({
+    say: r.text ? `Goal ${r.goal} of “${r.project.name}” is “${r.text}”.` : `“${r.project.name}” has no goal.`,
+    lines: r.changes.flatMap((g: any) => [cut(`goal ${g.goal} · ${g.by}, ${ago(g.at, r.at)}${g.undoes !== undefined ? `, took goal ${g.undoes} back` : ""}${g.undoneBy ? ` · [taken back by ${g.undoneBy}]` : ""} · ${g.to ?? "no goal"}${g.why ? ` · why: ${g.why}` : ""}`, 900), ...g.followed.rows.map((x: any) => cut(`  followed: ${x.id ? `${x.id} ` : ""}${x.title} · ${x.said}`))]),
+  }),
   "project.roadmap": (r) => ({
     say: `“${r.project.name}”: ${r.progress.done} of ${r.progress.total} done, ${r.progress.proved} proved by a merge, ${r.blockers.filter((b: any) => b.kind !== "silent").length} held up${r.blockers.some((b: any) => b.kind === "silent") ? `, ${r.blockers.filter((b: any) => b.kind === "silent").length} without a report` : ""}.`,
     lines: [
-      ...(r.project.goal ? [cut(`goal: ${r.project.goal}`, 400)] : []),
+      ...aim(r),
       ...r.milestones.map((m: any) => cut(`milestone ${m.id} · ${m.title} · [${m.stage}${m.late ? ", late" : m.pressing ? `, ${m.pressing}` : ""}] · ${m.progress.done} of ${m.progress.total} done${m.waitsFor.length ? `, after ${m.waitsFor.map((x: any) => x.title).join(", ")}` : ""}`, 260)),
       ...r.blockers.map((b: any) => cut(`${b.kind === "silent" ? "check in" : "held up"}: ${b.id} ${b.title} · ${b.why}`, 260)),
       ...r.next.map((v: ItemView) => `next: ${row(v, r.at)}`),

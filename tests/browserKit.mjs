@@ -18,6 +18,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { getFunctionName } from "convex/server";
 import { ConvexError } from "convex/values";
 const ears = new Set(); window.__sent = [];
+window.__live = () => Promise.all([...ears].map((l) => l())); // what someone else did meanwhile reaches the page
 async function call(kind, name, args) {
   const r = await fetch("/__convex", { method: "POST", body: JSON.stringify({ kind, name, args }) }).then((x) => x.json());
   if ("refused" in r) throw new ConvexError(r.refused);

@@ -5,11 +5,14 @@ import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { accessOf, atLeast, pagesFor, shutRepos } from "../access";
 import { agentOf, notify, placeInPlan, record } from "../coord";
+import { byWhom, goalNumber, goalsOf, goalText, lastGoal, weigh } from "../goals";
 import { DAY_MS } from "../constants";
 import { isClosedState, normalizeSlug } from "../projects";
+import { sanitizeOneLine } from "../sanitize";
 import { fit } from "../similar";
 import { loadTenantMembership } from "../tenantScope";
 import { pageRef } from "./context";
+import { lastChange } from "./goal";
 import { factsAbout, viewer } from "./fact";
 import { belongs, sourceLink, toCheck } from "./know";
 import { factsOf, firstOf, isFailure, LOOK, matcher, paging, partOf } from "./page";
@@ -17,7 +20,7 @@ import { needsYou } from "./people";
 import { projectOf, stonesOf } from "./roadmap";
 import { readyFor, withStart } from "./run";
 import { latestTalks } from "./talk";
-import { fail, ID, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op } from "./types";
+import { fail, FOLLOWS, ID, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op } from "./types";
 import { loadWorld, nextOf, toView, wordsIn, type World } from "./views";
 import { findItem, finishedBy, inPlan, logRow, readLog } from "./work";
 
@@ -49,24 +52,29 @@ const WEEK = 7 * DAY_MS;
 /** The last week of one project. What changes a plan is told; starting, reporting and filing are only counted. */
 async function changesIn(ctx: QueryCtx, c: Caller, w: World, projectId: string) {
   let routine = 0;
-  const told = new Set<string>();
+  // A goal that changed is told with its reason, once, from where the reason is kept.
+  const told = new Set<string>(), goals = (await goalsOf(ctx, c.tenant, projectId)).filter((g) => g.at > c.now - WEEK);
   const log = await readLog(ctx, c, { since: c.now - WEEK, limit: 5000, look: 1500 }, (e) => {
     const p = JSON.parse(e.payloadJson) as Record<string, any>, item = p.itemId ? w.byId.get(p.itemId) : undefined;
     if (!item) {
       if (p.itemId || p.projectId !== projectId) return null;
-      if (e.type === "project.vision.updated") return { id: e._id as string, at: e.at, by: e.actor, op: "project.goal", text: "Changed the goal" };
+      if (e.type === "project.vision.updated") return goals.some((g) => g.revision === p.visionRevision) ? null : { id: e._id as string, at: e.at, by: e.actor, op: "project.goal", text: "Changed the goal" };
       return p.op === "milestone.done" ? { id: e._id as string, at: e.at, by: e.actor, op: p.op as string, text: `Reached “${p.title}”` } : null;
     }
     const row = item.projectId === projectId ? logRow(e, item) : null;
-    if (!row) return null;
+    // What went back with a goal is part of that, not news of its own.
+    if (!row || row.op === "goal.undo") return null;
     // Finishing is recorded twice, once by each layer. It happened once.
     const key = row.op === "item.finished" || row.op === "item.done" ? `done ${item.itemId} ${item.completedAt}` : row.id;
     if (!MATERIAL.has(row.op)) { routine++; return null; }
     if (told.has(key)) return null;
     told.add(key);
-    return { ...row, item: { id: item.itemId, title: item.title } };
+    // The last move of open work can be taken back where it is told.
+    const undo = row.op === "project.move" && c.person && item.planBack?.at === e.at && !isClosedState(item.state) ? { op: "project.move", args: { id: item.itemId, back: e.at } } : undefined;
+    return { ...row, item: { id: item.itemId, title: item.title }, ...(undo ? { undo } : {}) };
   });
-  return { days: 7, rows: (log?.rows ?? []).slice(0, 5), total: log?.rows.length ?? 0, routine, ...(log?.next ? { more: true } : {}) };
+  const rows = [...(log?.rows ?? []), ...goals.map((g) => ({ id: g._id as string, at: g.at, by: g.actor, op: "project.goal", text: `${g.undoes !== undefined ? "Brought back the goal" : g.fromText ? "Changed the goal" : "Wrote the goal"}${g.why ? `: ${g.why}` : ""}` }))].sort((a, b) => b.at - a.at);
+  return { days: 7, rows: rows.slice(0, 5), total: rows.length, routine, ...(log?.next ? { more: true } : {}) };
 }
 
 // ---- who takes part ----------------------------------------------------------------
@@ -171,7 +179,7 @@ async function whereTo(ctx: QueryCtx, c: Caller, a: Record<string, any>): Promis
   if (a.back !== undefined) {
     // Where it stood may be beside work that an agent, or this person, cannot see. Only taking back a move of your own needs no name for it.
     const b = item.planBack;
-    if (!c.person) return fail(400, "bad_argument", "Say one place: a number, --above or --below another assignment.");
+    if (!c.person && !(item.planMove?.actor === c.actor && item.planMove.at === a.back)) return fail(403, "not_yours", "An agent takes back only its own last move. To move it again, name a place and the reason.");
     if (!b || b.at !== a.back) return fail(409, "changed_since", `“${item.title}” was moved again since. Nothing changed.`);
     const w = await loadWorld(ctx, c), plan = w.plans.get(item.projectId) ?? [];
     return { item, from: w.planPlace.get(item.itemId) ?? 0, anchor: b.above ? { above: b.above } : { below: b.below! }, plan };
@@ -199,14 +207,14 @@ export const PLAN: Op[] = [
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);
       if (!p) return noProject(a.project);
-      const w = await loadWorld(ctx, c), [stones, needs, known, repos, talks, facts] = await Promise.all([stonesOf(ctx, c, p.projectId), needsYou(ctx, c, w), knowledgeOf(ctx, c, p), reposOf(ctx, c, p), latestTalks(ctx, c, w, p.projectId), knownIn(ctx, c, p)]);
+      const w = await loadWorld(ctx, c), [change, stones, needs, known, repos, talks, facts] = await Promise.all([lastChange(ctx, c, p), stonesOf(ctx, c, p.projectId), needsYou(ctx, c, w), knowledgeOf(ctx, c, p), reposOf(ctx, c, p), latestTalks(ctx, c, w, p.projectId), knownIn(ctx, c, p)]);
       const plan = w.plans.get(p.projectId) ?? [], part = firstOf(plan, inPlan), all = w.items.filter((i) => i.projectId === p.projectId);
       const goals = stones.filter((m) => m.status !== "dropped").map((m) => {
         const own = all.filter((i) => i.milestoneId === m.milestoneId && i.state !== "dropped"), left = own.filter((i) => i.state !== "done").length;
         return { id: m.milestoneId, title: m.title, target: m.targetDate, reached: m.status === "done", open: left, total: own.length, under: own.some((i) => SHOW.active(i)) };
       });
       return {
-        ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: p.vision?.summary ?? p.summary, ...(p.vision && p.visionUpdatedBy ? { goalBy: p.visionUpdatedBy, goalAt: p.visionUpdatedAt } : {}), lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [] },
+        ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: goalText(p), goalNumber: goalNumber(p), ...(p.vision && p.visionUpdatedBy ? { goalBy: p.visionUpdatedBy, goalAt: p.visionUpdatedAt } : {}), ...(change ? { change } : {}), lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [] },
         now: goals.find((g) => !g.reached), goals, counts: countsOf(plan, w, c.now), finished: all.filter((i) => i.state === "done").length,
         plan: await withStart(ctx, c, w, part.rows.map((i) => toView(w, i, c.now))), ...factsOf(part),
         needs: needsIn(needs, w, p.projectId), changes: await changesIn(ctx, c, w, p.projectId), people: await peopleIn(ctx, c, w, p), repos, talks, facts,
@@ -276,31 +284,27 @@ export const PLAN: Op[] = [
     },
   }),
   write({
-    name: "project.move", title: "Change the order of a project’s plan", core: true, person: true, typed: ["id", "to"],
-    args: { id: ID, to: opt(num("New place in the plan of its project; 1 is the top")), above: opt(str("Right above this assignment", 40)), below: opt(str("Right below this assignment", 40)), back: opt(num("Takes back the move that was made at this time; Undo sends it")), why: opt(str("Reason", 200)) },
-    // However it was moved, the question is answered when it now stands beside the one that was named.
-    settles: async (ctx, c, asked, did) => {
-      if (asked.id !== did.id) return false;
-      const w = await loadWorld(ctx, c), plan = w.plans.get(w.byId.get(asked.id)?.projectId ?? "") ?? [], at = plan.findIndex((i) => i.itemId === asked.id);
-      return at >= 0 && (asked.above ? plan[at + 1]?.itemId === asked.above : plan[at - 1]?.itemId === asked.below);
-    },
-    ask: async (ctx, c, a) => {
-      const x = await whereTo(ctx, c, a);
-      if ("ok" in x) return x;
-      const up = "above" in x.anchor, other = x.plan.find((i) => i.itemId === (up ? (x.anchor as { above: string }).above : (x.anchor as { below: string }).below))!, p = (await projectOf(ctx, c, x.item.projectId))!;
-      const now = x.plan.map((i) => i.itemId), next = now.filter((id) => id !== x.item.itemId);
-      next.splice(next.indexOf(other.itemId) + (up ? 0 : 1), 0, x.item.itemId);
-      if (next.join() === now.join()) return fail(409, "already_there", `“${x.item.title}” already stands there.`);
-      return { text: `Move “${x.item.title}” right ${up ? "above" : "below"} “${other.title}” in ${p.name}?`, why: a.why, link: `/p/${p.projectId}/a/${x.item.itemId}`, args: { id: x.item.itemId, ...x.anchor } };
-    },
+    name: "project.move", title: "Change the order of a project’s plan", core: true, typed: ["id", "to"],
+    args: { id: ID, to: opt(num("New place in the plan of its project; 1 is the top")), above: opt(str("Right above this assignment", 40)), below: opt(str("Right below this assignment", 40)), why: opt(str("Why this order serves the goal; an agent always says it", 200)), goal: opt(num("Number of the goal you weighed this against; an agent always says it")), over: opt(yes("You read why another agent placed it, and the goal still says otherwise")), follows: FOLLOWS, back: opt(num("Takes back the move that was made at this time; Undo sends it")) },
     run: async (ctx, c, a) => {
       const x = await whereTo(ctx, c, a);
       if ("ok" in x) return x;
-      const { item, from } = x;
+      const { item, from } = x, p = (await projectOf(ctx, c, item.projectId))!, back = a.back !== undefined, was = item.planMove;
+      let goal = (await lastGoal(ctx, c.tenant, p.projectId))?.revision ?? goalNumber(p), over: true | undefined;
+      if (!c.person && !back) {
+        const now = x.plan.map((i) => i.itemId), next = now.filter((id) => id !== item.itemId), [side, other] = Object.entries(x.anchor)[0]!;
+        next.splice(next.indexOf(other) + (side === "above" ? 0 : 1), 0, item.itemId);
+        if (next.join() === now.join()) return { ok: true, id: item.itemId, from, to: from, say: `“${item.title}” is already ${from} in the plan.` };
+        const weighed = await weigh(ctx, c, p, item, { now, next }, x.plan, { goal: a.goal ?? a.follows, why: a.why, over: a.over });
+        if ("error" in weighed) return fail(409, weighed.error, weighed.say, weighed.more);
+        ({ goal, over } = weighed);
+      }
       await placeInPlan(ctx, c, item, x.anchor);
       const to = (await loadWorld(ctx, c)).planPlace.get(item.itemId)!;
       if (from === to) return { ok: true, id: item.itemId, from, to, say: `“${item.title}” is already ${to} in the plan.` };
-      await notify(ctx, c, item.ownerLogin, { kind: "moved", itemId: item.itemId, text: `${c.login} moved “${item.title}” from ${from} to ${to} in its project${a.why ? `: ${a.why}` : ""}.` });
+      // Who placed it and why is what the next one who wants to move it reads. A move that was taken back counts against an agent, never against the person.
+      await ctx.db.patch(item._id, { planMove: !back ? { actor: c.actor, at: c.now, goal, why: a.why ? sanitizeOneLine(a.why, 200) : undefined, ...x.anchor, over } : was && c.person && agentOf(was.actor) && was.at === a.back ? { ...was, undone: c.actor } : undefined });
+      await notify(ctx, c, item.ownerLogin, { kind: "moved", itemId: item.itemId, text: `${c.person ? c.login : byWhom(c.actor)} moved “${item.title}” from ${from} to ${to} in its project${a.why ? `: ${a.why}` : ""}.` });
       await record(ctx, c, "project.move", { itemId: item.itemId, projectId: item.projectId, from, to, why: a.why });
       return { ok: true, id: item.itemId, from, to, say: `Moved from ${from} to ${to}: “${item.title}”.`, undo: { op: "project.move", args: { id: item.itemId, back: c.now } } };
     },

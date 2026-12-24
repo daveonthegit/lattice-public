@@ -25,7 +25,7 @@ export interface ItemView {
   progress?: { text: string; by: string; at: number }; next: Next;
   waitsOn: Ref[]; holdingUp: Ref[]; shared: SharedFile[]; closeTo: Ref[];
   offer?: Item["offer"]; earlier?: Item["earlier"]; helpers: NonNullable<Item["helpers"]>;
-  moved?: { by: string; at: number; from: number }; prs: Array<{ ref: string; url: string }>;
+  moved?: { by: string; at: number; from: number }; /** Who placed it in the plan of its project last, and what for. */ placed?: { by: string; at: number; why?: string }; prs: Array<{ ref: string; url: string }>;
   branch?: string; /** Where the earlier work is, until the new agent has reported from its own branch. */ startFrom?: string; version: number; blockedReason?: string; note?: { text: string; by: string; at: number };
   /** One for each part that was asked for, in that order: whether evidence shows it. Absent when it was asked for as one thing. */ proofs?: PartState[];
   /** The run that started by itself. `alive`: it checks in. `ended`: it stopped in good order. */ run?: { at: number; until: number; alive: boolean; ended?: number; runner?: string };
@@ -111,6 +111,7 @@ export function toView(w: World, i: Item, now: number): ItemView {
     closeTo: isClosedState(i.state) ? [] : refs(w, closeTo(i, w.stack).map((x) => x.item.itemId)),
     offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],
     moved: i.movedBy && i.movedAt && i.movedFrom ? { by: i.movedBy, at: i.movedAt, from: i.movedFrom } : undefined,
+    ...(i.planMove && !i.planMove.undone ? { placed: { by: i.planMove.actor, at: i.planMove.at, ...(i.planMove.why ? { why: i.planMove.why } : {}) } } : {}),
     prs: i.linkedPrUrls.filter((url) => PR_LINK.test(url)).map((url) => ({ ref: prRef(url), url })), branch: i.branch, startFrom: startFrom(i), version: i.claimVersion,
     ...(hold ? { run: { at: hold.at, until: hold.until, alive: reachable(hold, now), ...(hold.ended !== undefined ? { ended: hold.ended } : {}), ...(hold.login === w.me ? { runner: hold.runner } : {}) } } : {}),
     ...(i.byHand ? { byHand: true } : {}), ...(i.head ? { head: i.head } : {}), ...(i.tries ? { tries: i.tries } : {}),

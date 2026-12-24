@@ -61,6 +61,7 @@ import {
   parseActor,
   sanitizeOneLine,
 } from "./lib/sanitize";
+import { goalChanged } from "./lib/goals";
 import {
   intentSizeValidator,
   milestoneStatusValidator,
@@ -1363,6 +1364,7 @@ export async function upsertProjectCore(
       updatedAt: now,
     });
     const updated = (await ctx.db.get(existing._id))!;
+    await goalChanged(ctx, { tenant, login, actor: args.actor, now }, existing);
     await appendEvent(ctx, {
       at: now,
       actor: args.actor,
@@ -1440,6 +1442,8 @@ export async function updateVisionCore(
     projectId: string;
     vision: ProjectVision;
     expectedVisionRevision?: number;
+    /** Why the goal is another one now. Everyone it concerns reads it. */
+    why?: string;
     now?: number;
   },
 ) {
@@ -1515,6 +1519,7 @@ export async function updateVisionCore(
       summary: visNorm.vision.summary,
     },
   });
+  await goalChanged(ctx, { tenant, login, actor: args.actor, now }, project, { why: args.why });
 
   return {
     ok: true as const,
@@ -3219,6 +3224,7 @@ export async function syncProjectCore(
         updatedBy: args.actor,
         updatedAt: now,
       });
+      await goalChanged(ctx, { tenant, login, actor: args.actor, now }, existingProject);
     }
   } else {
     const hasVision = payload.project.vision !== undefined;
@@ -3611,6 +3617,7 @@ export const updateVision = internalMutation({
     projectId: v.string(),
     vision: projectVisionValidator,
     expectedVisionRevision: v.optional(v.number()),
+    why: v.optional(v.string()),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => updateVisionCore(ctx, args),

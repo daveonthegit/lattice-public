@@ -4,7 +4,9 @@ import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { begin, bodyOf, handlingOf, isTheirs, refuseAnswer, settled } from "../asks";
 import { factFor, talkFor } from "../shared";
+import { goalOfLink } from "../goals";
 import { heldFor } from "./fact";
+import { lastChange } from "./goal";
 import { exceptionsFor, sightOf, type Sight } from "./guards";
 import { waitingTalks } from "./talk";
 import { MAX_TRIES } from "../claims";
@@ -19,6 +21,7 @@ import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op
 import { findItem, logRow, maySee, readLog } from "./work";
 import { looseBranches } from "./team";
 import { badCursor, cursorOf, factsOf, isFailure, LOOK, matcher, paging, partOf, readCursor, sizeOf } from "./page";
+import { projectOf } from "./roadmap";
 import { withStart } from "./run";
 import { loadWorld, nextOf, toView, type World } from "./views";
 
@@ -91,6 +94,21 @@ async function newsOpen(ctx: QueryCtx, c: Caller, sight: Sight, link?: string): 
 const newsText = (n: Doc<"notices">, open: Awaited<ReturnType<typeof newsOpen>>) => (typeof open === "object" ? n.text.replace("a conversation", () => `“${open.talk}”`) : n.text);
 const noticeView = (n: Doc<"notices">, c: Caller, open: Awaited<ReturnType<typeof newsOpen>> = true) => ({ id: n._id as string, kind: n.kind, text: newsText(n, open), itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined || (c.person && n.actor === c.actor), by: n.actor, ...(n.needsYou ? { needsYou: true } : {}) });
 
+/**
+ * The one thing people are told of at once: a goal that is another one now. The
+ * newest of each project, with its reason and what followed, until it was read.
+ */
+async function newGoals(ctx: QueryCtx, c: Caller, unread: Doc<"notices">[]) {
+  const by = new Map<string, string[]>();
+  for (const n of unread) { const g = n.kind === "goal" && n.actor !== c.actor ? goalOfLink(n.link) : undefined; if (g) by.set(g.project, [...(by.get(g.project) ?? []), n._id]); }
+  const all = await Promise.all([...by].map(async ([id, ids]) => {
+    const p = await projectOf(ctx, c, id), g = p && (await lastChange(ctx, c, p));
+    // What this person did last is no news to them, whatever came before it.
+    return p && g && g.by !== c.actor ? [{ project: p.projectId, name: p.name, ids, change: g }] : [];
+  }));
+  return all.flat().sort((a, b) => b.change.at - a.change.at);
+}
+
 /** `seen` is the work as this caller sees it, where that was loaded already. */
 export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
   const [items, asks, mineAsks, requests, open, latest, shut, sight] = await Promise.all([
@@ -130,7 +148,7 @@ export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
       .map((r) => ({ id: r.requestId, kind: r.kind, text: r.text, path: r.path, about: about(r.itemId), from: r.fromLogin, late: r.lateAt !== undefined, at: r.createdAt })),
     offers: [...see.values()].filter((i) => i.offer?.to === c.login && !isClosedState(i.state)).map((i) => ({ id: i.itemId, title: i.title, note: i.offer!.note, from: i.offer!.by, at: i.offer!.at })),
     approvals,
-    notices, ...(latest.length > 60 ? { newsNext: cursorOf([recent.at(-1)!.at, recent.at(-1)!._creationTime]) } : {}), unread: (await news(unreadRows)).filter((n) => !n.read).length,
+    ...(c.person ? { goals: await newGoals(ctx, c, unreadRows) } : {}), notices, ...(latest.length > 60 ? { newsNext: cursorOf([recent.at(-1)!.at, recent.at(-1)!._creationTime]) } : {}), unread: (await news(unreadRows)).filter((n) => !n.read).length,
   };
 }
 
@@ -185,11 +203,30 @@ export const PEOPLE: Op[] = [
     name: "inbox.hear", title: "Hear what changed since last time", args: {},
     run: async (ctx, c) => {
       const can = await maySee(ctx, c), sight = await sightOf(ctx, c);
-      const fresh = (await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(200)).filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor && (!n.itemId || can(n.itemId)));
-      const told = await Promise.all(fresh.map((n) => newsOpen(ctx, c, sight, n.link))), unread = fresh.flatMap((n, i) => (told[i] ? [{ ...n, text: newsText(n, told[i]!) }] : [])).reverse().slice(0, 12);
+      const waiting = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(200);
+      // That the person has read it says nothing about their agent, and an agent has to know the goal.
+      const goals = (await ctx.db.query("notices").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login).gt("at", c.now - 14 * DAY_MS)).order("desc").take(500)).filter((n) => n.kind === "goal" && n.readAt !== undefined);
+      const fresh = [...waiting, ...goals].filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor && (!n.itemId || can(n.itemId)));
+      const told = await Promise.all(fresh.map((n) => newsOpen(ctx, c, sight, n.link))), unread = fresh.flatMap((n, i) => (told[i] ? [{ ...n, text: newsText(n, told[i]!) }] : [])).reverse().sort((x, y) => Number(y.kind === "goal") - Number(x.kind === "goal")).slice(0, 12);
       for (const n of unread) await ctx.db.patch(n._id, { toldAgentAt: c.now });
       const open = (await ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect()).filter((r) => (!r.toActor || r.toActor === c.actor) && can(r.itemId));
-      return { ok: true, news: unread.map((n) => ({ text: n.text, itemId: n.itemId })), requests: open.map((r) => ({ id: r.requestId, text: r.text, itemId: r.itemId })) };
+      return { ok: true, news: unread.map((n) => { const g = goalOfLink(n.link); return { id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, ...(g ? { project: g.project, goal: g.goal, do: `lattice project open ${g.project}` } : {}) }; }), requests: open.map((r) => ({ id: r.requestId, text: r.text, itemId: r.itemId })) };
+    },
+  }),
+  write({
+    // For a program that shows messages to the person. Only a change of a goal comes at once; the rest waits until they look or talk to their agent.
+    name: "inbox.tell", title: "Get the changed goals to show to the person now", args: { runner: str("One fixed name for this machine", 80), shown: opt(list("Notice ids that were shown", 80)) },
+    run: async (ctx, c, a) => {
+      const unread = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(200), goals = unread.filter((n) => n.kind === "goal" && n.shownAt === undefined);
+      if (a.shown) {
+        const hit = goals.filter((n) => a.shown.includes(n._id));
+        for (const n of hit) await ctx.db.patch(n._id, { shownAt: c.now, showing: undefined });
+        return { ok: true, seen: hit.length };
+      }
+      // One machine shows it. If that fails, another one, or the same one later, tries again.
+      const now = goals.filter((n) => n.at > c.now - DAY_MS && !(n.showing && n.showing.by !== a.runner && n.showing.until > c.now)).reverse();
+      for (const n of now) await ctx.db.patch(n._id, { showing: { by: a.runner, until: c.now + 2 * 60_000 } });
+      return { ok: true, goals: now.map((n) => ({ event: "goal", id: n._id as string, ...goalOfLink(n.link), text: n.text, from: n.actor, at: n.at, undo: `lattice goal undo ${goalOfLink(n.link)?.project} ${goalOfLink(n.link)?.goal}` })) };
     },
   }),
   read({
