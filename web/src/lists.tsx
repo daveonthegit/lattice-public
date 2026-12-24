@@ -70,7 +70,8 @@ export function More({ p, one, many = `${one}s`, older }: { p: Parts<unknown & {
 
 /** The same for a list the page already has in full. */
 export function useShown<T>(all: T[], n = 10, step = 50): [T[], ReactNode] {
-  const [size, set] = useState(n), rows = all.length <= size + 2 ? all : all.slice(0, size), left = all.length - rows.length;
+  // What a link leads to may only be known once the rows are here, so more can be asked for later.
+  const [asked, set] = useState(n), size = Math.max(asked, n), rows = all.length <= size + 2 ? all : all.slice(0, size), left = all.length - rows.length;
   return [rows, left > 0 ? <button className="more" onClick={() => set(size + step)}>{left > step ? `Show ${step} more of ${left}` : `Show ${left} more`}</button> : null];
 }
 

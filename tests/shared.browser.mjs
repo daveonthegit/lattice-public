@@ -96,6 +96,17 @@ await check("a link opens the fact it is about, also when another took its place
   const [use, other] = all.disputes[0].facts; assert.ok((await me("fact.settle", { fact: use.id })).ok); await go(`${KNOWN}?fact=${other.id}`); await page.locator(".onefact").getByText(other.text).waitFor();
   await go(`${KNOWN}?fact=fnothere`); await page.getByText("There is no fact fnothere").waitFor(); await go(`${TALKS}/tnothere`); await page.getByRole("heading", { name: "This conversation cannot be shown" }).waitFor();
 });
+for (const [size, path] of [["desktop", KNOWN], ["phone", KNOWN], ["desktop", "/knowledge/facts"]]) await check(`the news of an agent’s decision opens a fact far down the list on ${path}`, size, "/", async ({ page, as, read, go }) => {
+  const day = 864e5, now = Date.now(), WORDS = ["", "A page holds fifty lines.", "Old covers are deleted.", "Every error has a number.", "Prices come from the shop.", "Names are never shortened.", "Links open outside.", "Drafts stay local.", "Dates follow the reader."], say = (n, about, ago) => as("alex-demo/claude", "fact.share", { about, text: WORDS[n] ?? `Part ${n} is kept.`, project: "offline-reader" }, now - ago);
+  // Eight about one thing, the oldest of them decided by an agent, below twenty newer topics.
+  const { id } = await say(1, "Rules", 40 * day), other = await as("jordan-demo/codex", "fact.share", { about: "Rules", text: "A page holds eighty lines.", against: [id], project: "offline-reader" }, now - 41 * day);
+  assert.ok((await as("alex-demo/claude", "fact.settle", { fact: id, why: "The contract says so" })).ok); for (let n = 2; n < 9; n++) await say(n, "Rules", (39 - n) * day);
+  for (let n = 20; n < 40; n++) await say(n, `Topic ${n}`, 60_000 * n);
+  const all = (await read("fact.list", { project: "offline-reader" })).facts, topics = [...new Set(all.map((f) => f.about))]; assert.ok(topics.indexOf("Rules") >= 14 && all.some((f) => f.id === id), "it is not far enough down");
+  await go(`${path}?fact=${id}`); const fact = page.locator(`#fact-${id}.open`); await fact.waitFor(); await page.waitForTimeout(300); assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("[id^=fact-]")].map((e) => e.id).filter((x, n, l) => l.indexOf(x) !== n)), [], "one id is there twice");
+  const at = await fact.boundingBox(); assert.ok(at.y > -at.height && at.y < 900, `it is out of sight at ${at.y}`); await fact.getByText("The contract says so").waitFor();
+  await button(fact, "Open the question again").click(); await page.locator(".dispute.open", { hasText: "Rules" }).waitFor(); assert.ok((await read("fact.list", { project: "offline-reader" })).disputes.some((d) => d.facts.some((f) => f.id === other.id)));
+});
 await check("with nothing known and nothing said, the pages say how it begins", "phone", KNOWN, async ({ page, t, go }) => {
   await t.run(async (c) => { for (const table of ["facts", "talks", "talk_lines"]) for (const x of await c.db.query(table).collect()) await c.db.delete(x._id); });
   await go(KNOWN); await page.getByRole("heading", { name: "Nothing yet" }).waitFor(); await go(TALKS); await page.getByRole("heading", { name: "No open conversation" }).waitFor(); await go("/knowledge/facts"); await page.getByRole("heading", { name: "Nothing yet" }).waitFor();

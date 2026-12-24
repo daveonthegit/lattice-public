@@ -58,10 +58,10 @@ export function FactForm({ project, name, about: subject = "", text: was = "", r
 
 // ---- one fact ----------------------------------------------------------------------------
 
-function Fact({ f, now, open, onOpen }: { f: FactView; now: number; open: boolean; onOpen: (on: boolean) => void }) {
+function Fact({ f, now, open, onOpen, copy }: { f: FactView; now: number; open: boolean; onOpen: (on: boolean) => void; /** It is on the page a second time, and links lead to the other one. */ copy?: boolean }) {
   const id = useId();
   return (
-    <li id={`fact-${f.id}`} className={`fact${open ? " open" : ""}`}>
+    <li id={copy ? undefined : `fact-${f.id}`} className={`fact${open ? " open" : ""}`}>
       <button className="facttext" aria-expanded={open} aria-controls={id} onClick={() => onOpen(!open)}><span>{f.text}</span><Icon name="alt-arrow-right" size="sm" /></button>
       <From f={f} now={now} /><Doubt f={f} />
       {open ? <div id={id} className="factmore"><Deeds f={f} now={now} onGone={() => onOpen(false)} /></div> : null}
@@ -117,8 +117,8 @@ function Settle({ d, now, H, open, onOpen }: { d: Dispute; now: number; H: "h2" 
 interface Topic { key: string; about: string; project?: string; facts: FactView[] }
 const topicsOf = (all: FactView[]) => all.reduce<Topic[]>((out, f) => { const key = `${f.project ?? ""} ${f.about.toLowerCase()}`, last = out.at(-1); if (last?.key === key) last.facts.push(f); else out.push({ key, about: f.about, project: f.project, facts: [f] }); return out; }, []);
 
-function TopicRow({ t, now, open, setOpen }: { t: Topic; now: number; open?: string; setOpen: (id?: string) => void }) {
-  const at = t.facts.findIndex((f) => f.id === open), [some, rest] = useShown(t.facts, Math.max(3, at + 1), 20), id = useId();
+function TopicRow({ t, now, asked, open, setOpen }: { t: Topic; now: number; asked?: string; open?: string; setOpen: (id?: string) => void }) {
+  const at = t.facts.findIndex((f) => f.id === asked), [some, rest] = useShown(t.facts, Math.max(3, at + 1), 20), id = useId();
   return <section className="topic" aria-labelledby={id}><h4 id={id}>{t.about}</h4><div><ul>{some.map((f) => <Fact key={f.id} f={f} now={now} open={open === f.id} onOpen={(on) => setOpen(on ? f.id : undefined)} />)}</ul>{rest}</div></section>;
 }
 
@@ -142,7 +142,7 @@ export function Facts({ project, name, few, waiting, title }: { project?: string
       {!r ? <Waiting rows={3} label="Loading what is known" /> : !r.ok ? <Empty title="What is known could not be shown"><p>{r.say}</p></Empty>
         : !topics.length && !disputes.length ? look.q ? <NoMatch q={look.q} onClear={() => look.set("")} /> : weak ? <Empty title="Nothing needs a look" /> : adding ? null : <div className="blank"><h3>Nothing yet</h3><p>Agents add what they learn while they work: a requirement, a date, a limit. You can too.</p></div>
         : <><Disputes all={few ? disputes.slice(0, 1) : disputes} now={now} asked={asked} heading="h3" />
-          {some.length ? <div className="spec">{some.map((t) => { const place = t.project ?? "", head = place !== before && (project ? !place && scopes > 1 : scopes > 1); before = place; return <div key={t.key}>{head ? <h3 className="scope">{place ? <Link to={`/p/${place}/knowledge`}>{names[place] ?? place}</Link> : `Everywhere in ${org}`}</h3> : null}<TopicRow t={t} now={now} open={open} setOpen={setOpen} /></div>; })}</div> : null}
+          {some.length ? <div className="spec">{some.map((t) => { const place = t.project ?? "", head = place !== before && (project ? !place && scopes > 1 : scopes > 1); before = place; return <div key={t.key}>{head ? <h3 className="scope">{place ? <Link to={`/p/${place}/knowledge`}>{names[place] ?? place}</Link> : `Everywhere in ${org}`}</h3> : null}<TopicRow t={t} now={now} asked={asked} open={open} setOpen={setOpen} /></div>; })}</div> : null}
           {few ? topics.length > some.length || disputes.length > 1 || (counts && counts.all > p.rows.length) ? <Link className="lnk small" to="/knowledge/facts">All {counts?.all} facts</Link> : null : <>{rest}{rest ? null : <More p={p} one="fact" />}</>}</>}
     </section>
   );
@@ -155,7 +155,7 @@ export function FactsPage() {
   return (
     <main className="wide vault facts1"><VaultNav />
       <Facts title={<div className="phead"><h1>Facts</h1><p>Short things {org} can rely on. Agents read them before they start, and say where each one comes from.</p></div>} waiting={held.length ? <Held all={held} now={r!.at as number} /> : null} />
-      {p.rows.length ? <Fold title="Shared by you and your agents" side={p.total}><p className="hint">You can stop sharing any of these. Your agents then keep it to themselves.</p><ul className="onefact">{p.rows.map((f) => <Fact key={f.id} f={f} now={r!.at as number} open={open === f.id} onOpen={(on) => setOpen(on ? f.id : undefined)} />)}</ul><More p={p} one="fact" /></Fold> : null}
+      {p.rows.length ? <Fold title="Shared by you and your agents" side={p.total}><p className="hint">You can stop sharing any of these. Your agents then keep it to themselves.</p><ul className="onefact">{p.rows.map((f) => <Fact key={f.id} copy f={f} now={r!.at as number} open={open === f.id} onOpen={(on) => setOpen(on ? f.id : undefined)} />)}</ul><More p={p} one="fact" /></Fold> : null}
     </main>
   );
 }
