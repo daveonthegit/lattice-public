@@ -255,12 +255,61 @@ describe("who can read it for somebody else", () => {
     expect(open(await x.ask(A, x.jordanAgent))).toEqual(["review wait"]);
   });
 
+  it("is not somebody else while the one who asked for changes has not looked again", async () => {
+    for (const no of ["here", "on GitHub"]) {
+      const x = await scene(); await x.prove(); await x.report(); await ok(x.rules({ agents: true }));
+      if (no === "here") await ok(x.review(A, "changes", x.samAgent, "It forgets the margins")); else await x.reviewed("casey-demo", "changes_requested");
+      await x.pr("synchronize", B); await x.all(B); // read and passed by Jordan's agent
+      const got = await x.ask(B); expect(open(got), no).toEqual(["review wait"]); expect(line(got, "review")!.text).toMatch(/asked for changes on aaaaaaa and has not looked again/);
+      if (no === "here") await ok(x.review(B, "pass", x.samAgent)); else await x.reviewed("casey-demo", "approved", B);
+      expect(await x.ask(B), no).toMatchObject({ ok: true });
+    }
+  });
+
   it("does not forget who asked for changes when a new version comes", async () => {
     const x = await scene(); await x.prove(); await x.report(); await ok(x.review(A, "changes", x.samAgent, "It forgets the margins")); await ok(x.rules({ agents: true, review: false }));
     await x.pr("synchronize", B); await x.prove(B); await x.report(B); await x.check("test", "success", B); await x.check("lint", "success", B);
     // Also where the project does not ask for a review: somebody said no.
     expect(line(await x.ask(B), "review")).toMatchObject({ state: "wait", text: "sam’s gemini asked for changes on aaaaaaa and has not looked again." });
     await ok(x.review(B, "pass", x.samAgent)); expect(await x.ask(B)).toMatchObject({ ok: true });
+  });
+});
+
+describe("a yes to something else than what was shown", () => {
+  const asked = async (more: object = {}) => { const x = await scene(); await x.all(A, more); await ok(x.allow(A, x.alexAgent)); return { x, card: (await x.alex.read("approval.list")).approvals[0] }; };
+  const later: Array<[string, (x: Awaited<ReturnType<typeof scene>>) => Promise<unknown>]> = [
+    ["a sensitive file that is reported later", (x) => x.report(A, { files: ["src/auth/session.ts"] })],
+    ["a part that turns out not to be checked", (x) => x.prove(A, [{ part: 2, unchecked: "No tablet here" }])],
+    ["another agent that took the work over", (x) => ok(x.samAgent.act("item.takeover", { id: x.id, why: "Agreed" }))],
+  ];
+  for (const [name, change] of later) it(`is not given for ${name}`, async () => {
+    const { x, card } = await asked(), shown = (await x.show()).merge.shown;
+    await change(x);
+    expect((await x.alex.read("approval.list")).approvals).toEqual([]);
+    expect(await x.alex.act("approval.decide", { approval: card.id, answer: "agree" })).toMatchObject({ ok: false });
+    // Nor from a page that was open before.
+    expect(await x.alex.act("merge.allow", { item: x.id, sha: A, ...shown })).toMatchObject({ ok: false, error: "changed_since" });
+    expect((await x.row()).allowed).toBeUndefined();
+  });
+
+  it("is asked with every reason whole, however many there are", async () => {
+    const long = Array.from({ length: 5 }, (_, n) => `- Screen ${n + 1}: ${"the margins stay after a restart ".repeat(2)}`).join("\n"), x = await scene(long);
+    await x.all(A, { evidence: Array.from({ length: 5 }, (_, n) => ({ part: n + 1, unchecked: `Reason ${n + 1} ${"is a long one ".repeat(11)}` })) }); await ok(x.allow(A, x.alexAgent));
+    const [card] = (await x.alex.read("approval.list")).approvals;
+    expect(card.why.length).toBeGreaterThan(600); expect(card.why).toContain("Reason 5"); expect(card.why).toContain("a person merges");
+    await ok(x.alex.act("approval.decide", { approval: card.id, answer: "agree" })); expect(await x.ask()).toMatchObject({ ok: true, under: "person" });
+  });
+
+  it("does not change rules other than the ones described", async () => {
+    const x = await scene(); await ok(x.rules({ agents: true }, x.alexAgent));
+    const [card] = (await x.alex.read("approval.list")).approvals;
+    await ok(x.rules({ review: false }));
+    expect((await x.alex.read("approval.list")).approvals).toEqual([]);
+    expect(await x.alex.act("approval.decide", { approval: card.id, answer: "agree" })).toMatchObject({ ok: false });
+    expect((await x.alex.read("project.open", { project: "reader" })).project.merging).toMatchObject({ agents: false, review: false });
+    // Doing it by hand answers the question.
+    await ok(x.rules({ review: true })); await ok(x.rules({ agents: true }));
+    expect((await x.alex.read("approval.list", { id: card.id })).approvals).toMatchObject([{ state: "agreed" }]);
   });
 });
 

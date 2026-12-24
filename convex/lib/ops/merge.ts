@@ -5,10 +5,10 @@ import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { accessOf, atLeast, shutRepos } from "../access";
 import { notify, record } from "../coord";
-import { judgeMerge, mergeFacts, mergeView, rulesOf, type MergeLine, type MergeRules, type Verdict } from "../merging";
+import { judgeMerge, mergeFacts, mergeView, rulesOf, sameShown, shownNow, stops, type MergeLine, type MergeRules, type Verdict } from "../merging";
 import { parseActor, sanitizeOneLine } from "../sanitize";
 import { projectOf } from "./roadmap";
-import { fail, ID, opt, read, str, write, yes, type Caller, type Failure, type Op } from "./types";
+import { fail, ID, list, opt, read, str, write, yes, type Caller, type Failure, type Op } from "./types";
 import { findItem, mayReport, openItem } from "./work";
 
 type Item = Doc<"work_items">;
@@ -28,8 +28,6 @@ async function mayWrite(ctx: QueryCtx, c: Pick<Caller, "tenant" | "login" | "now
 const NOT_YET: Record<Exclude<Verdict, "merge">, [number, string, string]> = {
   refuse: [409, "refused", "This version must not merge."], wait: [409, "not_ready", "Not yet."], person: [403, "needs_person", "A person decides this one. Do not merge it."],
 };
-/** Every line that is not in order, first what stops it for everyone. */
-const stops = (lines: MergeLine[]) => (["failed", "wait", "person"] as const).flatMap((s) => lines.filter((l) => l.state === s));
 
 async function look(ctx: QueryCtx, c: Caller, id: string, sha: string) {
   const item = await openItem(ctx, c, id);
@@ -65,6 +63,8 @@ function said(from: Three, to: Three): string {
     ...(from.review !== to.review ? [to.review ? "someone else reads every change first" : "no independent review is needed"] : []),
   ].map((s, n) => (n ? s : s[0]!.toUpperCase() + s.slice(1))).join(", ");
 }
+/** The question about new rules, against the rules there are now. */
+export const rulesText = (p: Project, to: Three) => sanitizeOneLine(`Change how work gets merged in ${p.name}? ${said(rulesOf(p), to)}.`, 300);
 function wanted(p: Project, a: Record<string, any>): Three | Failure {
   const from = rulesOf(p), agents = a.agents ?? from.agents;
   if (a.visible && !agents) return fail(409, "needs_agents", "First let agents merge finished work. Changes people can see are a part of that.");
@@ -100,8 +100,8 @@ export const MERGE: Op[] = [
     },
   }),
   write({
-    name: "merge.allow", title: "Let the agent merge one exact version", person: true, typed: ["item", "sha"], args: { item: ID, sha: SHA, off: opt(yes("Take that yes back")) },
-    settles: async (_ctx, _c, asked, did) => asked.item === did.item && asked.sha === did.sha && !asked.off === !did.off,
+    name: "merge.allow", title: "Let the agent merge one exact version", person: true, typed: ["item", "sha"], args: { item: ID, sha: SHA, off: opt(yes("Take that yes back")), for: opt(str("The agent it was shown for. Lattice fills this in", 200)), knew: opt(list("The open lines as they were shown. Lattice fills this in", 100_000)) },
+    settles: async (_ctx, _c, asked, did) => asked.item === did.item && asked.sha === did.sha && !asked.off === !did.off && (!did.for || asked.for === did.for),
     ask: async (ctx, c, a) => {
       const got = await look(ctx, c, a.item, a.sha);
       if (bad(got)) return got;
@@ -111,7 +111,7 @@ export const MERGE: Op[] = [
       if (verdict === "merge") return fail(409, "no_need", "Nobody has to decide this. Ask with merge.ask and merge it.", { choices: [`merge.ask ${item.itemId} ${a.sha}`] });
       if (verdict !== "person") return refusal(item, a.sha, verdict, lines);
       if (!(await mayWrite(ctx, c))(pr!.repo)) return fail(403, "not_allowed", `${c.login} cannot change ${pr!.repo} on GitHub, so somebody who can has to merge this.`);
-      return { text: `Let ${item.ownerLogin}’s ${parseActor(item.ownerActor ?? c.actor).agent} merge “${sanitizeOneLine(item.title, 160)}” (${pr!.repo}#${pr!.number} at ${short(a.sha)})?`, why: stops(lines).map((l) => l.text).join(" "), link: `/p/${item.projectId}/a/${item.itemId}` };
+      return { text: `Let ${item.ownerLogin}’s ${parseActor(item.ownerActor ?? c.actor).agent} merge “${sanitizeOneLine(item.title, 160)}” (${pr!.repo}#${pr!.number} at ${short(a.sha)})?`, why: stops(lines).map((l) => l.text).join(" "), link: `/p/${item.projectId}/a/${item.itemId}`, args: { item: item.itemId, sha: a.sha, ...shownNow(f, lines) } };
     },
     run: async (ctx, c, a) => {
       const got = await look(ctx, c, a.item, a.sha);
@@ -126,8 +126,10 @@ export const MERGE: Op[] = [
       }
       if (verdict === "refuse" || verdict === "wait") return refusal(item, a.sha, verdict, lines);
       if (!item.ownerActor?.includes("/") || item.ownerActor.endsWith("/web")) return fail(409, "no_agent", "No agent has this now, so there is nobody to allow it to. You can merge it on GitHub.", { url: pr.url });
-      const knew = stops(lines).map((l) => l.text);
       if (verdict === "merge") return { ok: true, id: item.itemId, say: "Its agent may merge this version already." };
+      // Nobody says yes to what they were not shown.
+      if ((a.for || a.knew) && !sameShown(f, lines, a)) return fail(409, "changed_since", "What stands in the way, or who has the work, has changed since this was shown. Read it again first.", { lines });
+      const { knew } = shownNow(f, lines);
       await ctx.db.patch(pr._id, { allowed: { sha: a.sha, by: c.login, at: c.now, for: item.ownerActor, knew } });
       await notify(ctx, c, item.ownerLogin, { kind: "decided", itemId: item.itemId, text: `${c.login} lets your agent merge “${item.title}” (${ref}) at ${short(a.sha)}.` });
       await record(ctx, c, "merge.allow", { itemId: item.itemId, ref, sha: a.sha, knew });
@@ -137,7 +139,7 @@ export const MERGE: Op[] = [
   write({
     name: "merge.rules", title: "Change how finished work gets merged in a project", person: true, typed: ["project"],
     args: { project: PROJECT, agents: opt(yes("Agents may merge work that is proven, reviewed and passed every required check")), visible: opt(yes("Also changes people can see, only with pictures from before and after")), review: opt(yes("Someone who did not write it reads every change first")) },
-    settles: async (_ctx, _c, asked, did) => ["project", "agents", "visible", "review"].every((k) => asked[k] === did[k]),
+    settles: async (ctx, c, asked) => { const p = await projectOf(ctx, c, asked.project); return !!p && JSON.stringify(three(rulesOf(p))) === JSON.stringify(three(asked as Three)); },
     ask: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);
       if (!p) return null;
@@ -146,7 +148,8 @@ export const MERGE: Op[] = [
       const from = rulesOf(p), text = said(from, to);
       if (!text) return fail(409, "no_change", "These are the rules already.");
       if (looser(from, to) && p.lead !== c.login) return fail(403, "not_lead", p.lead ? `Only ${p.lead}, who leads ${p.name}, can allow that.` : `Nobody leads ${p.name} yet, so nobody can allow that.`);
-      return { text: `Change how work gets merged in ${p.name}? ${text}.`, link: `/p/${p.projectId}/people` };
+      // All three are kept, so that the yes gives exactly the rules that were described.
+      return { text: rulesText(p, to), link: `/p/${p.projectId}/people`, args: { project: p.projectId, ...to } };
     },
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);

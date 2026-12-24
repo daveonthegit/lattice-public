@@ -133,9 +133,10 @@ function reviewLine(f: Facts): MergeLine {
   const all = verdicts(f), here = all.filter((r) => r.sha === f.pr?.headSha), no = here.find((r) => !r.pass), pass = here.find((r) => r.pass);
   const said = (r: { note?: string }) => (r.note ? `: ${sanitizeOneLine(r.note, 200).replace(/[.\s]+$/, "")}` : "");
   if (no) return line("failed", `${no.who} asks for changes${said(no)}.`);
-  if (pass) return line("ok", `${pass.who} read this version${said(pass)}.`);
+  // Nobody else's pass answers what this one asked for.
   const earlier = all.find((r) => !r.pass);
   if (earlier) return line("wait", `${earlier.who} asked for changes on ${short(earlier.sha)} and has not looked again.`);
+  if (pass) return line("ok", `${pass.who} read this version${said(pass)}.`);
   if (!f.rules.review) return line("ok", `${f.project} does not ask for one.`);
   return line("wait", all.length ? "It was read before the last change. Someone who did not write it has to read this version." : "Someone who did not write any of it has to read this version.");
 }
@@ -192,6 +193,12 @@ export function judgeMerge(f: Facts): { verdict: Verdict; lines: MergeLine[]; /*
   return { verdict: "person", lines };
 }
 
+/** Every line that is not in order, first what stops it for everyone. */
+export const stops = (lines: MergeLine[]) => (["failed", "wait", "person"] as const).flatMap((s) => lines.filter((l) => l.state === s));
+/** What a yes is about: the agent that has the work, and each open line as it was read. */
+export const shownNow = (f: Facts, lines: MergeLine[]) => ({ for: f.item.ownerActor, knew: stops(lines).map((l) => l.text) });
+export const sameShown = (f: Facts, lines: MergeLine[], seen: { for?: string; knew?: string[] }) => { const now = shownNow(f, lines); return seen.for === now.for && JSON.stringify(seen.knew) === JSON.stringify(now.knew); };
+
 // ---- gathering -------------------------------------------------------------------
 
 /** The pull requests of an assignment that this person may know about, newest first. */
@@ -234,6 +241,6 @@ export async function mergeView(ctx: Db, c: { tenant: string; login: string; now
   }
   if (item.state === "done" || item.state === "dropped") return undefined;
   const { verdict, lines, allowedBy } = judgeMerge(f);
-  return { ...at, verdict, lines, project: f.project, ...(allowedBy ? { allowedBy } : {}) };
+  return { ...at, verdict, lines, project: f.project, ...(verdict === "person" ? { shown: shownNow(f, lines) } : {}), ...(allowedBy ? { allowedBy } : {}) };
 }
 export type MergeView = NonNullable<Awaited<ReturnType<typeof mergeView>>>;

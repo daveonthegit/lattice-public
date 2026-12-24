@@ -30,7 +30,7 @@ export function Merging({ m, i, now, parts }: { m: MergeView; i: ItemView; now: 
   return (
     <section className="proof merging" aria-labelledby="merging"><h3 id="merging">{title}</h3><p className="proofsay">{says} It is {pr} at {at}.</p>
       <Lines lines={worth(m, parts)} />
-      {verdict === "person" ? <div className="btnrow">{agent ? <Do op="merge.allow" args={{ item: i.id, sha: m.sha }} kind="primary">Let {agent} merge it</Do> : null}<a className="btn" href={m.url} target="_blank" rel="noreferrer">Merge it on GitHub</a></div>
+      {verdict === "person" ? <div className="btnrow">{agent ? <Do op="merge.allow" args={{ item: i.id, sha: m.sha, ...("shown" in m ? m.shown : {}) }} kind="primary">Let {agent} merge it</Do> : null}<a className="btn" href={m.url} target="_blank" rel="noreferrer">Merge it on GitHub</a></div>
         : yes ? <div className="btnrow"><Do op="merge.allow" args={{ item: i.id, sha: m.sha, off: true }}>Take that back</Do></div> : null}
     </section>
   );

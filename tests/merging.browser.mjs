@@ -44,7 +44,9 @@ for (const size of ["desktop", "phone"]) {
     assert.equal((await as(claude, "merge.ask", { id, sha: A })).error, "needs_person");
     if (size === "phone") await touchable(box.locator(".btnrow > *"));
     assert.equal(await box.getByRole("link", { name: "Merge it on GitHub" }).getAttribute("href"), URL);
-    await button(box, "Let your claude merge it").click(); await box.getByRole("heading", { name: "Ready to merge" }).waitFor(); assert.equal((await as(claude, "merge.ask", { id, sha: A })).ok, true);
+    await button(box, "Let your claude merge it").click(); await box.getByRole("heading", { name: "Ready to merge" }).waitFor();
+    const said = await page.evaluate(() => window.__sent.find((x) => x.op === "merge.allow").args); assert.equal(said.for, claude); assert.match(said.knew.join(" "), /No tablet here to try it on.*a person merges/, "the yes names what was on the page");
+    assert.equal((await as(claude, "merge.ask", { id, sha: A })).ok, true);
     await live(); await button(box, "Take that back").click(); await box.getByRole("heading", { name: "Waits for a person to merge it" }).waitFor(); assert.equal((await as(claude, "merge.ask", { id, sha: A })).error, "needs_person");
   });
   await check("an agent's question says what is missing, and one press answers it", size, "/", async ({ page, id, claude, as, ok, ready, open }) => {

@@ -257,7 +257,7 @@ lattice merge ask w7k2p <full commit id> && gh pr merge <pr-url> --match-head-co
 
 | Action | What it does |
 | --- | --- |
-| `merge.allow` | A person lets the agent that has the work merge one version, knowing the open lines. It ends with a new commit, when the work changes hands, or when something else comes to light. `off` takes it back. Only somebody who can change that repository on GitHub can say it |
+| `merge.allow` | The question shows every open line and holds only while those lines and the agent stay the same; after that the agent has to ask again. A person lets the agent that has the work merge one version, knowing the open lines. It ends with a new commit, when the work changes hands, or when something else comes to light. `off` takes it back. Only somebody who can change that repository on GitHub can say it |
 | `merge.rules` | `agents`: agents merge finished work. `visible`: also changes people can see. `review`: somebody else reads every change first. Only the lead gives agents more; anyone can take it away, and the lead is told |
 
 - **Who may ask:** the agent that has the work. A helper, a run that ended and an agent whose work was taken over are refused.
