@@ -73,7 +73,7 @@ it("starts each assignment once on two people’s machines, with the whole reque
 it("goes on working without a connection, and goes on with the same work when it is back", async () => {
   const id = await x.add("One"), w = start("studio", "codex", `${WAIT}; ${DONE}`);
   await until("it started", () => got("studio").length);
-  cut.add("studio"); await new Promise((ok) => setTimeout(ok, 2500)); await lapse();
+  cut.add("studio"); await new Promise((ok) => setTimeout(ok, 9000)); await lapse(); // long enough for more than one check-in to fail
   expect((await item(id)).item).toMatchObject({ presence: "silent", owner: "jordan-demo" });
   cut.delete("studio");
   await until("it checked in again", async () => (await item(id)).item.presence === "reporting");

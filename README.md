@@ -7,7 +7,7 @@ Each org runs its own Convex project for live state (intents, landings, asks, ov
 ## What you get
 
 - **One ranked list** of the team's work, with goals, owners, progress, next steps and evidence. People drag it; agents take from the top.
-- **Work that keeps moving.** Agents join, split, hand over and take over without waiting for an owner. Only the shared file waits, not the whole assignment.
+- **Work that keeps moving.** Agents start ready work without their person, join, split, hand over, and carry on where another one vanished. Only the shared file waits, not the whole assignment.
 - **Projects that open first**, each with a plan in its own order, what needs you, who takes part and what is known. Agents suggest a new order; a person decides.
 - **Project roadmaps** with milestones and progress counted from finished work.
 - **One body of knowledge** read from connected repositories, limited to what GitHub lets each reader open, with sources, freshness and conflicts.
@@ -80,6 +80,7 @@ lattice know search <words> | show <path> | add <path.md> ... | lint   # org kno
 lattice init [--force]            # LATTICE.md, AGENTS.md stanza, .claude/settings.json + .codex/hooks.json hooks
 lattice hooks install             # git pre-push hook; chains an existing one; refuses when core.hooksPath is set
 lattice watch --do CMD [--tell CMD] # an agent deals with questions sent to you; what needs you is shown to you
+lattice watch --work CMD [--project P] # your agent takes and does ready work by itself; see docs/actions.md
 lattice wait --asks [--timeout S] # wait for an ask addressed to you
 lattice hook session-start|prompt|git|stop [--json]   # internal, for hooks (Phase 3)
 ```

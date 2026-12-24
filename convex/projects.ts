@@ -2165,6 +2165,7 @@ export async function changeItemCore(
     ...(item.state === "done" && nextState !== "done" ? { evidence: undefined } : {}),
     ownerLogin: nextOwnerLogin,
     ownerActor: nextOwnerActor,
+    ...(nextOwnerActor !== item.ownerActor ? { byHand: undefined } : {}),
     claimedAt: nextClaimedAt,
     claimLeaseUntil: nextClaimLeaseUntil,
     claimVersion: item.claimVersion + 1,
@@ -2405,6 +2406,7 @@ export async function claimItemCore(
   await ctx.db.patch(item._id, {
     ownerLogin: login,
     ownerActor: args.actor,
+    byHand: undefined,
     claimedAt: now,
     claimLeaseUntil: leaseUntil,
     claimVersion: item.claimVersion + 1,
@@ -2529,6 +2531,7 @@ export async function releaseItemCore(
   await ctx.db.patch(item._id, {
     ownerLogin: undefined,
     ownerActor: undefined,
+    byHand: undefined,
     claimedAt: undefined,
     claimLeaseUntil: undefined,
     claimVersion: item.claimVersion + 1,
@@ -2678,6 +2681,7 @@ export async function handoffItemCore(
   await ctx.db.patch(item._id, {
     ownerLogin: targetLogin,
     ownerActor: targetLogin ? `${targetLogin}/handoff` : undefined,
+    byHand: undefined,
     claimedAt: targetLogin ? now : undefined,
     claimLeaseUntil: undefined,
     state: nextState,
@@ -3327,6 +3331,7 @@ export async function syncProjectCore(
         dependsOn: deps,
         ownerLogin: nextOwnerLogin,
         ownerActor: nextOwnerActor,
+        ...(nextOwnerActor !== cur.ownerActor ? { byHand: undefined } : {}),
         blockedReason:
           it.blockedReason !== undefined
             ? sanitizeOneLine(it.blockedReason, 240)

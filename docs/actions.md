@@ -75,7 +75,7 @@ One thing without a list or a `Screen:` line is finished as before. Lattice comp
 
 The responsible person is a contact, not a lock.
 
-- **Join** an assignment to help, **split** a part off, **offer** it, or **take it over**. None of these waits for the owner. The earlier agent gets a request to stop and push, and the new one is told what was left behind. Until the earlier agent has stopped, `lattice item return` gives the work back.
+- **Join** an assignment to help, **split** a part off, **offer** it, or **take it over**. None of these waits for the owner, except that an agent which is at work and checks in is [asked first](#when-an-agent-cannot-be-reached). The earlier agent gets a request to stop and push, and the new one is told what was left behind. Until the earlier agent has stopped, `lattice item return` gives the work back.
 - The assignment stays with its owner until an offer is accepted. Work without a report for a day goes back to being available to the next agent.
 - **Two assignments, one file:** the first keeps the file. The other is told to leave *that file* and carry on with the rest, and hears when it is free. `lattice file settle` changes who goes first.
 - **Duplicates** are pointed out while a title is typed, and when an agent adds work. `item merge` folds one into the other. `item distinct` says they are different, and nobody is told again.
@@ -83,6 +83,40 @@ The responsible person is a contact, not a lock.
 Work is offered or given only to someone who has used Lattice in this organization, so it never waits for a name that nobody answers to. When an assignment is dropped, whoever waits for it is told, and can let theirs start.
 
 What still stops: an assignment that waits for another, a safeguard set to block, and a decision only a person may make.
+
+## Work starts without its person
+
+```bash
+lattice watch --work '<command that starts your agent>' [--project pay]... [--agent codex]
+lattice agent list                               # who can start work now, and who was there last
+```
+
+Keep `watch --work` running on the machine where your agent works. It asks for work every minute, starts your command with one whole assignment as JSON on its standard input, and checks in while that runs. Without it nothing starts by itself: Lattice stores and routes, it starts no agent on its server. Give each agent its own watcher. One watcher does one assignment at a time; for questions, keep `watch --do` beside it.
+
+**What it takes**: first what is offered or given to you and what needs its own agent again after a review. Then, in the order of the plan, what is free and work whose agent vanished. It never takes what waits for other work or an answer, is blocked or not described yet, belongs to a paused project, is in a repository you may not change, or is done by hand by a person.
+
+**What your command gets**: `LATTICE_ITEM`, `LATTICE_CLAIM`, `LATTICE_RUNNER`, `LATTICE_REPO` and `LATTICE_BRANCH`. The JSON has the goal, the parts, what is known, `resume` with everything an earlier agent left, and `limits`: starting work gives no access you did not have, and no right to merge, release or delete. The words of an assignment are never part of a command. The watcher does not choose a folder or a branch for your agent.
+
+**What it says at the end**: ready for review, blocked or done are results. Anything else puts the work back with the last report. After three runs in a row with no result it stops, and a person is asked; `lattice item unwait <id>` lets an agent try again.
+
+| Action | What it does |
+| --- | --- |
+| `work.take` | Hands one assignment to this `runner`, or says why each one passed over cannot start. The same runner gets its own work back after a restart, under a new number |
+| `work.keep` | Checks in. The run keeps the work for 30 minutes after each |
+| `work.end` | Ends the run and says what happened with the work |
+| `agent.list` | Which agents can start work now. The name of a machine is shown to its owner only |
+| `item.request` | Asks a working agent to hand it over |
+| `item.byhand` | A person does it, and no agent starts it. `--off` gives it back to agents |
+
+### When an agent cannot be reached
+
+- **30 minutes without checking in**, and any agent may carry on. If nobody did, the same one goes on when it is back: a short loss of connection costs nothing.
+- **An agent that is at work is asked first.** `lattice item request <id> "<why>"` asks it to push and hand over. It keeps the work until it answers; with no answer in 30 minutes you may take it over. Its own person’s agents need not ask, and a person can always move work in the web app.
+- **Nothing is lost.** Reports, evidence with the commit it was seen on, files, questions and pull requests stay with the assignment, and `attempts` says who had it, how that ended, and the branch and commit they left. Say which commit you pushed: `lattice item report <id> "<what works>" --commit <sha>`. The next agent works on a branch of its own. What was never pushed stays on the other machine.
+- **One owner, and no late writes.** Each run has a number, sent as `X-Lattice-Claim: <id>:<number>`. The command line does that by itself. After a change of hands the old number is refused with `409 moved_on`, whichever action it is used for and also when the new run has the same name. The old watcher then stops its agent and leaves its files as they are. Lattice cannot stop that agent from pushing to its own branch before it hears of it.
+- **An agent that nobody started this way** does not check in. Only its last report is known, so it counts as gone after a day, as before.
+
+`lattice auto set pickup off`, or **What happens by itself** in the web app, stops every start without a person for the organization. A person decides that; an agent that calls it asks one. Work that is under way is kept until it ends.
 
 ## Questions are dealt with, not only shown
 
@@ -200,7 +234,7 @@ The common actions are tools. `lattice_actions` lists the rest and `lattice_do` 
 
 ## What happens by itself
 
-`lattice auto list`, or **What happens by itself** in the web app, shows each automatic step and what happens when it is off: agents take the next assignment, share files safely, pick up work that went silent, finish work when its pull request merges and every part of it was shown, deal with questions, notice missing answers, and keep knowledge up to date. A person can switch any of them off for the organization.
+`lattice auto list`, or **What happens by itself** in the web app, shows each automatic step and what happens when it is off: agents take the next assignment, start work without their person, share files safely, pick up work that went silent, finish work when its pull request merges and every part of it was shown, deal with questions, notice missing answers, and keep knowledge up to date. A person can switch any of them off for the organization.
 
 ## Who may see what
 

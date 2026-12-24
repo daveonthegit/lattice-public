@@ -44,7 +44,7 @@ const runnersOf = (ctx: QueryCtx, tenant: string) => ctx.db.query("runners").wit
 export async function readyFor(ctx: QueryCtx, c: Caller, projectId: string) {
   if (!(await automationOn(ctx, c.tenant, "pickup"))) return [];
   return (await runnersOf(ctx, c.tenant)).filter((r) => c.now - r.at < 30 * DAY_MS && (!r.projects.length || r.projects.includes(projectId)))
-    .map((r) => ({ login: r.login, agent: agentOf(r.actor) ?? "agent", there: r.until > c.now, at: r.at, named: r.projects.includes(projectId) }));
+    .map((r) => ({ login: r.login, agent: agentOf(r.actor) ?? "agent", there: r.until > c.now, at: r.at, busy: !!r.itemId, named: r.projects.includes(projectId) }));
 }
 
 /** Adds to each assignment nobody is on what will start it: an agent that is there, one that is away, or none. */
@@ -247,16 +247,16 @@ export const RUN: Op[] = [
         return { ok: true, id: item.itemId, say: `An agent of yours can start “${item.title}”.` };
       }
       if (item.byHand) return { ok: true, id: item.itemId, say: "You do this one yourself already." };
-      const agent = agentOf(item.ownerActor), run = runOf(item), there = agent && (run ? !isRun(run, item, c) : item.ownerActor !== c.actor);
+      const agent = agentOf(item.ownerActor), run = runOf(item), alone = !!run && !isRun(run, item, c), there = agent && (run ? !isRun(run, item, c) : item.ownerActor !== c.actor);
       await endAttempt(ctx, c, item, { how: "moved", why: `${c.login} does it without an agent` });
       await endIntents(ctx, c, item);
-      if (there) await ask(ctx, c, { kind: "stop", item, toLogin: c.login, toActor: item.ownerActor, text: `${c.login} does “${item.title}” without an agent now. Stop, push what you have to ${item.branch ?? "your branch"}, and say what is left.` });
+      if (there && !alone) await ask(ctx, c, { kind: "stop", item, toLogin: c.login, toActor: item.ownerActor, text: `${c.login} does “${item.title}” without an agent now. Stop, push what you have to ${item.branch ?? "your branch"}, and say what is left.` });
       await ctx.db.patch(item._id, {
         ownerLogin: c.login, ownerActor: undefined, claimedAt: c.now, claimVersion: item.claimVersion + 1, hold: undefined, tries: undefined, vouched: undefined, offer: undefined, byHand: true,
-        state: item.state === "ready" || item.state === "backlog" ? "in_progress" : item.state, ...(there ? { earlier: { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false } } : {}), updatedAt: c.now, updatedBy: c.actor,
+        state: item.state === "ready" || item.state === "backlog" ? "in_progress" : item.state, ...(there ? { earlier: { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false, ...(alone ? { alone } : {}) } } : {}), updatedAt: c.now, updatedBy: c.actor,
       });
       await record(ctx, c, "item.byhand", { itemId: item.itemId, projectId: item.projectId });
-      return { ok: true, id: item.itemId, undo: { op: "item.byhand", args: { id: item.itemId, off: true } }, say: `“${item.title}” is yours to do. No agent starts it.${there ? " Yours was asked to stop." : ""}` };
+      return { ok: true, id: item.itemId, undo: { op: "item.byhand", args: { id: item.itemId, off: true } }, say: `“${item.title}” is yours to do. No agent starts it.${!there ? "" : alone ? " Yours stops when it checks in next." : " Yours was asked to stop."}` };
     },
   }),
   read({

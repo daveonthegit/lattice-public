@@ -7,6 +7,7 @@ import { factFor, talkFor } from "../shared";
 import { heldFor } from "./fact";
 import { exceptionsFor, sightOf, type Sight } from "./guards";
 import { waitingTalks } from "./talk";
+import { MAX_TRIES } from "../claims";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { DAY_MS, MAX_ASK_LENGTH } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
@@ -117,9 +118,9 @@ export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
   const recent = latest.slice(0, 60), notices = await news(recent);
   // A person's own work that stands still until they do something. An agent hears of it when it asks for work.
   const w = c.person ? seen ?? await loadWorld(ctx, c) : null;
-  const still = w ? await withStart(ctx, c, w, w.stack.filter((i) => i.ownerLogin === c.login && ["connect", "silent"].includes(nextOf(w, i, c.now).kind)).map((i) => toView(w, i, c.now))) : undefined;
+  const still = w ? await withStart(ctx, c, w, w.stack.filter((i) => stuckFor(i, c.login) || (i.ownerLogin === c.login && ["connect", "silent"].includes(nextOf(w, i, c.now).kind))).map((i) => toView(w, i, c.now))) : undefined;
   // One that starts by itself in a moment needs nobody.
-  const yours = still?.filter((v) => v.start?.how !== "soon").map((v) => ({ id: v.id, n: v.n, title: v.title, kind: v.next.kind as "connect" | "silent", ...(v.start ? { start: v.start } : {}) }));
+  const yours = still?.filter((v) => v.start?.how !== "soon").map((v) => ({ id: v.id, n: v.n, title: v.title, kind: v.state === "blocked" ? "stuck" as const : v.next.kind as "connect" | "silent", ...(v.start ? { start: v.start } : {}) }));
   const [talks, held] = await Promise.all([waitingTalks(ctx, c, sight.reach), heldFor(ctx, c, sight.reach)]);
   return {
     ...(yours?.length ? { yours } : {}), talks, held,
@@ -132,6 +133,9 @@ export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
     notices, ...(latest.length > 60 ? { newsNext: cursorOf([recent.at(-1)!.at, recent.at(-1)!._creationTime]) } : {}), unread: (await news(unreadRows)).filter((n) => !n.read).length,
   };
 }
+
+/** Agents tried several times, so it stands still until its owner decides, or whoever asked for it. */
+const stuckFor = (i: Doc<"work_items">, login: string) => i.state === "blocked" && (i.tries ?? 0) >= MAX_TRIES && (i.ownerLogin ?? i.createdBy.split("/")[0]) === login;
 
 /** A branch that only carries pictures for a pull request. */
 const isShots = (branch?: string) => !!branch?.startsWith("pr-screenshots-");

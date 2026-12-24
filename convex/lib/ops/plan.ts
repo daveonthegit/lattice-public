@@ -77,7 +77,7 @@ async function peopleIn(ctx: QueryCtx, c: Caller, w: World, p: Project) {
   const logins = new Set([p.lead, ...ready.filter((r) => r.named).map((r) => r.login), ...open.flatMap((i) => [i.ownerLogin, ...(i.helpers ?? []).map((h) => h.actor.split("/")[0])]), ...lately.map((i) => (i.completedBy ?? i.ownerLogin)?.split("/")[0])].filter((l): l is string => !!l && m.authorizedLogins.has(l)));
   return [...logins].map((login) => {
     const own = open.filter((i) => i.ownerLogin === login), helping = open.filter((i) => i.ownerLogin !== login && i.helpers?.some((h) => h.actor.split("/")[0] === login));
-    const agents = new Map<string, { agent: string; /** The last report on work here. Nothing is known about it in between. */ heardAt: number; presence: string; /** It can start work by itself: there now, or away since `seenAt`. */ there?: boolean; seenAt?: number; on: Array<{ id: string; title: string }> }>();
+    const agents = new Map<string, { agent: string; /** The last report on work here. Nothing is known about it in between. */ heardAt: number; presence: string; /** It can start work by itself: there now, or away since `seenAt`. */ there?: boolean; seenAt?: number; /** It has work it began by itself. */ busy?: boolean; on: Array<{ id: string; title: string }> }>();
     for (const i of own) {
       const v = toView(w, i, c.now);
       if (!v.agent) continue;
@@ -88,7 +88,7 @@ async function peopleIn(ctx: QueryCtx, c: Caller, w: World, p: Project) {
     }
     for (const r of ready.filter((x) => x.login === login)) {
       const x = agents.get(r.agent) ?? { agent: r.agent, heardAt: 0, presence: "none", on: [] };
-      if (!x.there || r.there) { x.there = r.there; x.seenAt = Math.max(x.seenAt ?? 0, r.at); }
+      if (!x.there || r.there) { x.there = r.there; x.seenAt = Math.max(x.seenAt ?? 0, r.at); x.busy = r.busy; }
       agents.set(r.agent, x);
     }
     return { login, name: m.nameOf.get(login) ?? login, lead: p.lead === login, you: c.login === login, open: own.length, helping: helping.length, done: lately.filter((i) => finishedBy(i, login)).length, agents: [...agents.values()].map((x) => ({ ...x, on: x.on.slice(0, 3), onTotal: x.on.length })) };

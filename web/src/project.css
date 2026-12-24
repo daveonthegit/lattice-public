@@ -119,6 +119,14 @@ main.two.proj .acts { margin-top: 22px; } main.two.proj .acts .btn { height: 36p
 
 main.proj .detail .stillon { border: 0; padding: 0; }
 
+/* ---- who has it while nobody is watching, and who had it before ---- */
+.there { position: absolute; right: 5px; bottom: 5px; width: 9px; height: 9px; border-radius: 50%; background: var(--live); box-shadow: 0 0 0 2.5px var(--bg); } .srow:hover .there, .srow.open .there { box-shadow: none; } .seat:not(.big, :has(.ring1)) .there { right: 0; bottom: 0; }
+.seat.big .there { right: 14px; bottom: 14px; width: 16px; height: 16px; box-shadow: 0 0 0 4px var(--panel); } .seat.big:not(:has(.ring1)) .there { right: 1px; bottom: 1px; }
+.holder .tookover { display: flex; gap: 8px; margin-top: 8px; color: var(--fg-2); text-wrap: pretty; } .tookover .ic { flex: none; margin-top: 4px; color: var(--fg-3); }
+.tries { display: grid; } .tries li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; padding: 12px 0; } .tries li + li { border-top: 1px solid var(--line); } .tries b { font-size: 15px; font-weight: 600; } .tries time { color: var(--fg-3); font-size: 14px; font-variant-numeric: tabular-nums; } .tries :is(p, small) { grid-column: 1 / -1; font-size: 15px; color: var(--fg-2); overflow-wrap: anywhere; } .tries small { font-size: 14px; color: var(--fg-3); }
+main.proj .detail :is(.facts.big, .facts.big + .cards.here:empty) + .note-card:not(:has(.copyline), .hot) { border-top: 0; margin-top: 0; }
+.keepready { display: grid; gap: 10px; max-width: 620px; } .keepready p:not(.hint) { font-size: 15px; color: var(--fg-2); } .keepready .copyline code { background: var(--well); overflow-wrap: anywhere; } .note-card .keepready .copyline code { background: var(--panel); }
+
 /* ---- what changed ---- */
 .changed { margin-top: 44px; } .changed h2 { margin-bottom: 4px; } main .changed ul a, main .changed ul div { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 14px; padding: 9px 10px; margin: 0 -10px; min-height: 44px; box-sizing: border-box; border-radius: 12px; }
 .changed b { display: block; font-size: 15px; font-weight: 500; line-height: 1.4; overflow-wrap: anywhere; } .changed small { display: block; color: var(--fg-3); font-size: 14px; line-height: 1.4; } main .changed ul a:hover { background: var(--hover); } .changed > .lnk { display: inline-flex; align-items: center; min-height: 32px; margin-top: 4px; font-size: 14px; }

@@ -443,7 +443,7 @@ export default defineSchema({
     branch: v.optional(v.string()),
     /** The last commit an agent said it pushed for this. */
     head: v.optional(v.object({ sha: v.string(), branch: v.optional(v.string()), by: v.string(), at: v.number() })),
-    /** The one run that has this unattended (lib/runs). Only as good as the claim it was made for: `since` is that claim's time. */
+    /** The one run that has this unattended (lib/claims). Only as good as the claim it was made for: `since` is that claim's time. */
     hold: v.optional(v.object({
       claim: v.number(), login: v.string(), actor: v.string(), runner: v.string(), since: v.number(), at: v.number(), until: v.number(),
       /** It stopped by itself; the work rests with the same agent. */ ended: v.optional(v.number()),
@@ -466,7 +466,7 @@ export default defineSchema({
     mergedInto: v.optional(v.string()),
     /** The agent before this one, until it confirms that it stopped. */
     earlier: v.optional(
-      v.object({ actor: v.string(), branch: v.optional(v.string()), /** Where the work was, when that branch had nothing of its own yet. */ from: v.optional(v.string()), at: v.number(), stopped: v.boolean() }),
+      v.object({ actor: v.string(), branch: v.optional(v.string()), /** Where the work was, when that branch had nothing of its own yet. */ from: v.optional(v.string()), at: v.number(), stopped: v.boolean(), /** It started by itself, so it checks in and learns there that the work moved on. Nobody has to confirm. */ alone: v.optional(v.boolean()) }),
     ),
     /** What proves each part of the request, kept with the words of that part (lib/coverage). */
     evidence: v.optional(v.array(evidenceValidator)),

@@ -162,8 +162,9 @@ describe("an agent that disappears", () => {
     expect(got.resume.verify.join(" ")).toMatch(/last commit on work\/offline.*at least ccccccc.*Check again every part that your changes touch/);
     expect(got.parts.map((p: any) => [p.state, p.evidence?.sha])).toEqual([["shown", sha], ["missing", undefined]]);
     const { item: now, requests } = await item(x, id);
-    expect(now).toMatchObject({ owner: "alex-demo", agent: "claude", nextStep: "Show the number", earlier: { actor: "jordan-demo/codex", stopped: false } });
-    expect(requests).toMatchObject([{ kind: "stop", state: "open", to: "jordan-demo" }]);
+    expect(now).toMatchObject({ owner: "alex-demo", agent: "claude", nextStep: "Show the number", earlier: { actor: "jordan-demo/codex", stopped: false, alone: true } });
+    // The agent finds out when it checks in, so its person is told and has nothing to do.
+    expect(requests).toEqual([]); expect((await x.jordan.read("inbox.list")).notices.map((n: any) => [n.kind, n.needsYou ?? false, n.text])).toContainEqual(["taken", false, expect.stringContaining("Yours stops when it checks in next")]);
   });
 
   it("carries on when it is back and nobody took the work, and stops when someone did", async () => {
@@ -268,6 +269,27 @@ describe("handing work over", () => {
     // It ended in good order, so nobody is asked to stop.
     expect((await item(x, id)).requests.filter((r: any) => r.kind === "stop")).toEqual([]);
     expect(await codex.act("item.report", { id, text: "Late" }, t0 + 7 * MIN)).toMatchObject({ ok: false, error: "moved_on" });
+  });
+
+  it("lets a person release or drop running work without having to confirm that the agent stopped", async () => {
+    const x = await team();
+    for (const [op, args, error] of [["item.release", {}, "moved_on"], ["item.drop", { why: "Not needed" }, "already_closed"]] as const) {
+      const codex = runner(x, x.jordanAgent, `studio-${op}`), id = await x.add(`Try ${op}`);
+      expect(await codex.take()).toMatchObject({ id });
+      expect(await x.alex.act(op, { id, ...args }, { now: t0 + MIN })).toMatchObject({ ok: true });
+      expect((await item(x, id)).requests).toEqual([]);
+      expect(await codex.keep(t0 + 2 * MIN)).toMatchObject({ ok: false, error });
+      expect(await codex.act("item.report", { id, text: "Late" }, t0 + 3 * MIN)).toMatchObject({ ok: false });
+      expect((await row(x, id)).progress?.text).not.toBe("Late");
+      if (op === "item.release") { expect((await row(x, id)).earlier).toMatchObject({ actor: "jordan-demo/codex", alone: true }); await x.alex.act("item.byhand", { id }); }
+    }
+  });
+
+  it("forgets that a person did it by hand once an older command moves it on", async () => {
+    const x = await team(), id = await x.add("One"), p = internal.projects;
+    await x.alex.act("item.byhand", { id });
+    expect(await x.t.mutation(p.releaseItem, { tenant: "acme", login: "alex-demo", actor: "alex-demo/claude", itemId: id })).toMatchObject({ ok: true });
+    expect((await row(x, id)).byHand).toBeUndefined();
   });
 
   it("may be refused with a reason, and counts no answer in time as a yes", async () => {

@@ -271,12 +271,15 @@ export async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why
     hold: undefined, tries: undefined, byHand: undefined, vouched: undefined, helpers: item.helpers?.filter((h) => h.actor !== c.actor),
     state: item.state === "backlog" || item.state === "ready" ? "in_progress" : item.state,
     progress: keepReport(item) ?? { text: before.login && before.login !== c.login ? `Took over from ${before.login}` : "Took over", by: c.actor, at: c.now },
-    earlier: before.agent ? { actor: before.actor!, branch: oldBranch, ...(startFrom(item) !== oldBranch ? { from: startFrom(item) } : {}), at: c.now, stopped: over } : undefined,
+    earlier: before.agent ? { actor: before.actor!, branch: oldBranch, ...(startFrom(item) !== oldBranch ? { from: startFrom(item) } : {}), at: c.now, stopped: over, ...(run ? { alone: true } : {}) } : undefined,
     updatedBy: c.actor, updatedAt: c.now,
   });
   const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
   await openIntent(ctx, c, fresh, await repoFor(ctx, c, item), branch);
-  if (before.agent && !over) {
+  if (run) {
+    // It checks in, so it stops by itself, now or when it is back. Its person has nothing to do.
+    await notify(ctx, c, before.login, { kind: "taken", itemId: item.itemId, text: `${c.login} took over “${item.title}” from your ${before.agent}${a.why ? `: ${a.why}` : ""}. Yours stops when it checks in next. What it pushed is kept${oldBranch ? ` on ${oldBranch}` : ""}.` });
+  } else if (before.agent && !over) {
     await ask(ctx, c, { kind: "stop", item: fresh, toLogin: before.login!, toActor: before.actor,
       text: `${c.login} has “${item.title}” now${a.why ? `: ${a.why}` : ""}. Stop, push what you have to ${oldBranch ?? "your branch"}, and say what is left.` });
   } else {
@@ -284,7 +287,7 @@ export async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why
   }
   await record(ctx, c, "item.takeover", { itemId: item.itemId, projectId: item.projectId, from: before.actor, why: a.why, ...(run && gone ? { gone: true } : {}) });
   return { ok: true, id: item.itemId, version: fresh.claimVersion, branch, resume: await resumePack(ctx, c, fresh),
-    say: `“${item.title}” is yours. ${before.agent && over ? `${before.login}’s ${before.agent} has stopped; carry on${branch ? ` on ${branch}` : ""}.` : before.agent ? `${before.login}’s ${before.agent} was asked to stop and has not confirmed, so work on ${branch ?? "a new branch"}.` : ""} Check what already exists before repeating anything.`.replace(/\s+/g, " "),
+    say: `“${item.title}” is yours. ${before.agent && over ? `${before.login}’s ${before.agent} has stopped; carry on${branch ? ` on ${branch}` : ""}.` : run ? `${before.login}’s ${before.agent} stops when it checks in next, so work on ${branch ?? "a new branch"}.` : before.agent ? `${before.login}’s ${before.agent} was asked to stop and has not confirmed, so work on ${branch ?? "a new branch"}.` : ""} Check what already exists before repeating anything.`.replace(/\s+/g, " "),
     ...(before.agent && !over && before.login !== c.login ? { undo: { op: "item.return", args: { id: item.itemId } } } : {}) };
 }
 
@@ -298,7 +301,7 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
   }));
   const changed = files.filter((f) => f.editedAt !== undefined).map((f) => f.path);
   const from = startFrom(item), checked = await problemsOf(ctx, c, item.itemId), head = item.head;
-  const attempts = (await attemptsOf(ctx, c.tenant, item.itemId)).slice(0, 8).map(attemptView);
+  const attempts = (await attemptsOf(ctx, c.tenant, item.itemId)).slice(0, 8).map(attemptView(c.login));
   // Evidence is about the version it was seen on. Whoever changes more has to look again where it matters.
   const seen = (item.evidence ?? []).filter((e) => e.by !== c.actor || e.sha !== head?.sha);
   return {
@@ -306,7 +309,9 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
     verify: [
       ...(from ? [`Look at the last commit on ${from} in ${item.repo ?? "the repository"}${head && (head.branch ?? from) === from ? `, at least ${head.sha.slice(0, 7)}` : ""}; start from it, not from main.`] : ["No branch was reported. Look for one before starting again."]),
       ...prs.map((p) => p.state === "merged" ? `${p.ref} already merged. Do not redo it.` : `Check whether ${p.ref} is still open${p.headSha ? ` at ${p.headSha.slice(0, 7)}` : ""}, and use it instead of opening another.`),
-      ...(changed.length ? [item.earlier && !item.earlier.stopped
+      ...(changed.length ? [item.earlier?.alone && !item.earlier.stopped
+        ? `Already changed: ${changed.map(base).join(", ")}. Go on from what was pushed. What was not is still on the other machine: say so if something is missing.`
+        : item.earlier && !item.earlier.stopped
         ? `Leave ${changed.map(base).join(", ")} alone until ${item.earlier.actor} has stopped, so that no change is lost. The rest can start now. If you know that it stopped: lattice item stopped ${item.itemId}`
         : `Already changed: ${changed.map(base).join(", ")}. Read ${changed.length === 1 ? "it before changing it" : "them before changing them"} again.`] : []),
       ...(seen.length ? [`Evidence so far is for the version it was seen on${head ? ` (now ${head.sha.slice(0, 7)})` : ""}. Check again every part that your changes touch.`] : []),
@@ -316,7 +321,8 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
   };
 }
 
-export const attemptView = (t: Doc<"attempts">) => ({ by: t.actor, runner: t.runner, from: t.startedAt, to: t.endedAt, how: t.how, why: t.why, next: t.toActor, movedAt: t.movedAt, branch: t.branch, sha: t.sha, last: t.last });
+/** The name of a machine is its owner's business. */
+export const attemptView = (login: string) => (t: Doc<"attempts">) => ({ by: t.actor, ...(t.login === login && t.runner ? { runner: t.runner } : {}), from: t.startedAt, to: t.endedAt, how: t.how, why: t.why, next: t.toActor, movedAt: t.movedAt, branch: t.branch, sha: t.sha, last: t.last });
 
 export const WORK: Op[] = [
   read({
@@ -394,7 +400,7 @@ export const WORK: Op[] = [
         files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor, editedAt: f.editedAt, unplanned: f.unplanned ?? false })),
         requests: requests.sort((x, y) => y.createdAt - x.createdAt).map((r) => ({ ...reqView(r), mine: r.toLogin === c.login })),
         prs: prs.map((p) => ({ ref: `${p.repo}#${p.number}`, url: p.url, state: p.state, headSha: p.headSha, reviews: p.reviews, checks: p.checks.filter((k) => k.sha === p.headSha) })),
-        checked: await problemsOf(ctx, c, item.itemId), attempts: (await attemptsOf(ctx, c.tenant, item.itemId)).map(attemptView),
+        checked: await problemsOf(ctx, c, item.itemId), attempts: (await attemptsOf(ctx, c.tenant, item.itemId)).map(attemptView(c.login)),
         ...(await requestFor(ctx, item, c.login)), ...(await briefFor(ctx, c, item)),
       };
     },
@@ -682,13 +688,14 @@ export const WORK: Op[] = [
       // The same name does not make it the same agent: a run by itself is only stopped by itself.
       const run = runOf(item), agent = agentOf(item.ownerActor), elsewhere = !!agent && (run ? !isRun(run, item, c) : item.ownerActor !== c.actor && holdOf(item)?.ended === undefined);
       await endAttempt(ctx, c, item, { how: elsewhere ? "moved" : "stopped", why: elsewhere ? `${c.login} released it` : undefined, last: a.note });
-      if (elsewhere) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin, toActor: item.ownerActor, text: `${c.login} released “${item.title}”. Stop, push what you have and say what is left.` });
-      else await notify(ctx, c, item.ownerLogin, { kind: "released", itemId: item.itemId, text: `${c.login} released “${item.title}”.` });
+      // A run checks in, so it stops by itself and nobody has to confirm that.
+      if (elsewhere && !run) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin, toActor: item.ownerActor, text: `${c.login} released “${item.title}”. Stop, push what you have and say what is left.` });
+      else await notify(ctx, c, item.ownerLogin, { kind: "released", itemId: item.itemId, text: `${c.login} released “${item.title}”.${elsewhere ? ` Your ${agent} stops when it checks in next.` : ""}` });
       await freeFiles(ctx, c, item.itemId, "planned");
       await endIntents(ctx, c, item);
       await ctx.db.patch(item._id, {
         ownerLogin: undefined, ownerActor: undefined, claimedAt: undefined, offer: undefined, helpers: undefined, vouched: undefined, hold: undefined, tries: undefined, byHand: undefined, state: "ready", claimVersion: item.claimVersion + 1,
-        earlier: elsewhere ? { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false } : undefined,
+        earlier: elsewhere ? { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false, ...(run ? { alone: true } : {}) } : undefined,
         ...(a.note ? { handoffNote: sanitizeOneLine(a.note, 400), handoffBy: c.actor, handoffAt: c.now } : {}),
         progress: keepReport(item) ?? { text: "Released", by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor,
       });
@@ -1040,8 +1047,8 @@ export async function openAgain(ctx: MutationCtx, c: Caller, item: Item, why: st
 async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, into?: string): Promise<void> {
   const run = runOf(item), elsewhere = !!agentOf(item.ownerActor) && (run ? !isRun(run, item, c) : item.ownerActor !== c.actor);
   await endAttempt(ctx, c, item, { how: elsewhere ? "moved" : "stopped", why });
-  if (elsewhere) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin!, toActor: item.ownerActor, text: `${c.login} dropped “${item.title}”: ${why}. Stop and push what you have.` });
-  else await notify(ctx, c, item.ownerLogin, { kind: "dropped", itemId: item.itemId, text: `${c.login} dropped “${item.title}”: ${why}.` });
+  if (elsewhere && !run) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin!, toActor: item.ownerActor, text: `${c.login} dropped “${item.title}”: ${why}. Stop and push what you have.` });
+  else await notify(ctx, c, item.ownerLogin, { kind: "dropped", itemId: item.itemId, text: `${c.login} dropped “${item.title}”: ${why}.${elsewhere ? ` Your ${agentOf(item.ownerActor)} stops when it checks in next.` : ""}` });
   await freeFiles(ctx, c, item.itemId, "released");
   await endIntents(ctx, c, item);
   await closeMoves(ctx, c, item.itemId);

@@ -20,17 +20,17 @@ interface Line { id: string; kind: "said" | "work" | "apart" | "closed" | "opene
 // ---- the list ---------------------------------------------------------------------------
 
 /** Where a conversation stands, in a few words. */
-function Standing({ t }: { t: TalkView }) {
+function Standing({ t, now }: { t: TalkView; now: number }) {
   const { viewer } = useApp(), who = useWho(), standing = useStanding();
   if (t.state === "waits") return <span className={`talkat${t.waitsFor === viewer ? " info" : ""}`}>Waits for {who(t.waitsFor, "you")}</span>;
   if (t.state === "closed") return <span className="talkat">Closed</span>;
   if (!t.work) return null;
-  const [tone, name] = standing(t.work);
+  const [tone, name] = standing(t.work, now);
   return <span className={`talkat ${t.state === "done" ? "ok" : tone}`}><Icon name={t.state === "done" ? "check-circle" : "checklist-minimalistic"} size="sm" />{t.state === "done" ? "Done" : `Work, ${name.toLowerCase()}`}</span>;
 }
 export function TalkRow({ t, now }: { t: TalkView; now: number }) {
   const voice = useVoice(), last = t.last;
-  return <li><Link className="talkrow" to={`/p/${t.project}/talk/${t.id}`}><Voice by={last?.by ?? t.by} /><span><b>{t.title}</b><small>{last ? `${voice(last.by)}: ${last.text.replace(/[`*]/g, "")}` : "Nothing said yet"}</small></span><span className="talkside"><time>{age(t.lastAt, now)}</time><Standing t={t} /></span></Link></li>;
+  return <li><Link className="talkrow" to={`/p/${t.project}/talk/${t.id}`}><Voice by={last?.by ?? t.by} /><span><b>{t.title}</b><small>{last ? `${voice(last.by)}: ${last.text.replace(/[`*]/g, "")}` : "Nothing said yet"}</small></span><span className="talkside"><time>{age(t.lastAt, now)}</time><Standing t={t} now={now} /></span></Link></li>;
 }
 
 const SHOW: Array<[string, string]> = [["open", "Open"], ["closed", "Closed"]];
@@ -82,7 +82,7 @@ export function Talk({ id, project, inside }: { id: string; project: string; /**
 
 /** The one assignment it became, with where that is now. It stays in sight while the words scroll. */
 function Tracked({ t, work, project, now }: { t: TalkView; work: NonNullable<TalkView["work"]>; project: string; now: number }) {
-  const standing = useStanding(), who = useWho(), voice = useVoice(), [tone, name, why] = standing(work), done = work.state === "done";
+  const standing = useStanding(), who = useWho(), voice = useVoice(), [tone, name, why] = standing(work, now), done = work.state === "done";
   return <Link className="tracked" to={`/p/${project}/a/${work.id}`}><Face login={work.owner} /><span><b>{work.title}</b><small><i className={done ? "ok" : tone}>{done ? "Done" : name}</i> {done ? work.summary ?? "" : work.owner ? `${work.agent ? voice(`${work.owner}/${work.agent}`) : who(work.owner)}${work.heardAt ? `, last report ${ago(work.heardAt, now)}` : ""}` : why || "Nobody has it"}</small></span><Icon name="alt-arrow-right" size="sm" /></Link>;
 }
 
