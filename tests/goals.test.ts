@@ -255,6 +255,17 @@ describe("taking a goal back", () => {
     expect(back.kept.map((k: any) => k.id).sort()).toEqual([ids.A, ids.C, added].sort());
   });
 
+  it("never makes two milestones wait for each other", async () => {
+    const { alex, jordanAgent, change } = await reader(), stone = async (title: string, more = {}) => (await ok(alex.act("milestone.add", { project: "reader", title, ...more }))).id as string;
+    const first = await stone("First"), second = await stone("Second", { after: [first] }), third = await stone("Third", { after: [first] });
+    await ok(change());
+    for (const milestone of [second, third]) await ok(jordanAgent.act("milestone.edit", { project: "reader", milestone, after: [], follows: 2 }));
+    await ok(alex.act("milestone.edit", { project: "reader", milestone: first, after: [second] }));
+    expect(await ok(alex.act("goal.undo", { project: "reader", goal: 2 }))).toMatchObject({ back: 1, kept: [{ title: "Second", why: "it was changed again since" }] });
+    const after = Object.fromEntries((await alex.read("project.roadmap", { project: "reader" })).milestones.map((m: any) => [m.title, m.after]));
+    expect(after).toEqual({ First: [second], Second: [], Third: [first] });
+  });
+
   it("happens once when two people press it at the same moment, and never reaches past a newer goal", async () => {
     const { alex, jordan, alexAgent, change } = await followed();
     const both = await Promise.all([alex.act("goal.undo", { project: "reader", goal: 2 }), jordan.act("goal.undo", { project: "reader", goal: 2 })]);
@@ -265,6 +276,12 @@ describe("taking a goal back", () => {
     expect(await alexAgent.act("goal.undo", { project: "reader", goal: 5 })).toMatchObject({ ok: false, error: "say_why" });
     expect((await open(alex)).goal).toBe("People can read anywhere");
     expect(await alex.act("goal.undo", { project: "reader", goal: 1 })).toMatchObject({ ok: false, error: "not_found" });
+  });
+
+  it("finds the work however its id was written", async () => {
+    const { alex, jordanAgent, ids, change } = await reader(); await ok(change());
+    await ok(jordanAgent.act("item.edit", { id: `#${ids.A}`, title: "A for a weekend", follows: 2 }));
+    await ok(alex.act("goal.undo", { project: "reader", goal: 2 })); expect(await item(alex, ids.A)).toMatchObject({ title: "A" });
   });
 
   it("counts only what was said to follow from the goal that stands", async () => {
@@ -300,6 +317,19 @@ describe("a goal and who may see what", () => {
     seen.push(await ok(alex.act("goal.undo", { project: "reader", goal: 2 })));
     expect(JSON.stringify(seen)).not.toMatch(/Hidden pay run/); expect(JSON.stringify(seen)).not.toContain(secret);
     expect(await item(jordan, secret)).toMatchObject({ state: "dropped" });
+  });
+
+  it("says the same of work somebody cannot open as of work that does not exist, whatever goal they name", async () => {
+    const { t, alex, jordan, jordanAgent, ids, change } = await reader();
+    await alex.act("project.edit", { project: "reader", repos: ["reader-app", "payroll"] });
+    const secret = (await ok(jordanAgent.act("item.add", { project: "reader", title: "Hidden pay run", repo: "payroll", fresh: true }))).id as string;
+    await ok(change());
+    await t.run((ctx) => ctx.db.insert("repo_access", { tenant: "acme", repo: "payroll", login: "alex-demo", level: "none", checkedAt: Date.now() } as any));
+    for (const follows of [0, 1, 2, 999]) for (const [op, args] of [["item.edit", { title: "X" }], ["item.drop", { why: "X" }], ["item.wait", { on: ids.A }], ["item.unwait", {}], ["project.move", { to: 1, why: "X" }]] as const) {
+      const [hidden, none] = [await alex.act(op, { id: secret, ...args, follows }), await alex.act(op, { id: "w99999", ...args, follows })];
+      expect(hidden).toMatchObject({ ok: false, error: "not_found" }); expect(JSON.stringify(hidden).replaceAll(secret, "w99999")).toBe(JSON.stringify(none));
+    }
+    expect(await jordan.act("item.edit", { id: secret, title: "X", follows: 999 })).toMatchObject({ ok: false, error: "goal_changed" });
   });
 
   it("does not exist for another organization", async () => {

@@ -10,7 +10,7 @@ import { hasDependencyCycle, isClosedState } from "../projects";
 import { factsOf, firstOf } from "./page";
 import { projectOf, stonesOf } from "./roadmap";
 import { fail, num, opt, read, str, write, type Caller, type Op, type Outcome } from "./types";
-import { dropItem, maySee, openAgain } from "./work";
+import { dropItem, findItem, maySee, openAgain } from "./work";
 
 type Item = Doc<"work_items">;
 type Milestone = Doc<"milestones">;
@@ -61,7 +61,8 @@ const keep = async (ctx: MutationCtx, c: Caller, p: Project, revision: number, r
 
 /** Runs an action that follows from the goal that stands, and keeps what it changed with that goal. */
 export async function following(ctx: MutationCtx, c: Caller, a: Record<string, any>, run: () => Promise<Outcome>): Promise<Outcome> {
-  const id = a.project ?? (a.id && (await getItem(ctx, c.tenant, a.id))?.projectId), p = id ? await projectOf(ctx, c, id) : null;
+  // Found as the action finds it, so work this caller cannot open is no more there than work that does not exist.
+  const item = a.project || !a.id ? null : await findItem(ctx, c, a.id), id = a.project ?? (item && !("ok" in item) ? item.projectId : undefined), p = id ? await projectOf(ctx, c, id) : null;
   if (!p) return run(); // the action itself says that there is no such thing
   const last = await lastGoal(ctx, c.tenant, p.projectId), n = goalNumber(p), now = goalText(p);
   if (!last && a.follows === n) return fail(409, "goal_not_new", `The goal of ${p.name} has not changed, so nothing follows from a change of it. Leave out follows.`, { goal: n });
@@ -179,6 +180,7 @@ async function stoneBack(ctx: MutationCtx, c: Caller, p: Project, e: Effect): Pr
   const k = e.field === "state" ? "status" : (e.field as (typeof STONE)[number]);
   if (text(m[k]) === e.before) return null;
   if (text(m[k]) !== e.after) return { kept: LATER };
+  if (k === "after" && hasDependencyCycle(m.milestoneId, value(e.before) ?? [], new Map(all.map((x) => [x.milestoneId, x.after ?? []])))) return { kept: LATER };
   await ctx.db.patch(m._id, { [k]: value(e.before), ...touch } as Partial<Milestone>);
   return did({ field: e.field, before: e.after, after: e.before });
 }
