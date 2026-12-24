@@ -1693,6 +1693,7 @@ export const claimWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return claimItemCore(ctx, {
+      person: true,
       tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
@@ -1717,6 +1718,7 @@ export const releaseWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return releaseItemCore(ctx, {
+      person: true,
       tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,
@@ -1744,6 +1746,7 @@ export const handoffWorkItem = mutation({
     const me = await requireViewer(ctx, args.session);
     if (!me) return NOT_SIGNED_IN;
     return handoffItemCore(ctx, {
+      person: true,
       tenant: me.tenant,
       actor: `${me.login}/web`,
       login: me.login,

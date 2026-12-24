@@ -15,6 +15,7 @@ import { belongs, sourceLink, toCheck } from "./know";
 import { factsOf, firstOf, isFailure, LOOK, matcher, paging, partOf } from "./page";
 import { needsYou } from "./people";
 import { projectOf, stonesOf } from "./roadmap";
+import { readyFor, withStart } from "./run";
 import { latestTalks } from "./talk";
 import { fail, ID, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op } from "./types";
 import { loadWorld, nextOf, toView, wordsIn, type World } from "./views";
@@ -71,12 +72,12 @@ async function changesIn(ctx: QueryCtx, c: Caller, w: World, projectId: string) 
 // ---- who takes part ----------------------------------------------------------------
 
 async function peopleIn(ctx: QueryCtx, c: Caller, w: World, p: Project) {
-  const m = await loadTenantMembership(ctx, c.tenant, { viewerLogin: c.login, now: c.now }), open = w.plans.get(p.projectId) ?? [];
+  const m = await loadTenantMembership(ctx, c.tenant, { viewerLogin: c.login, now: c.now }), open = w.plans.get(p.projectId) ?? [], ready = await readyFor(ctx, c, p.projectId);
   const lately = w.items.filter((i) => i.projectId === p.projectId && i.state === "done" && (i.completedAt ?? 0) > c.now - 14 * DAY_MS);
-  const logins = new Set([p.lead, ...open.flatMap((i) => [i.ownerLogin, ...(i.helpers ?? []).map((h) => h.actor.split("/")[0])]), ...lately.map((i) => (i.completedBy ?? i.ownerLogin)?.split("/")[0])].filter((l): l is string => !!l && m.authorizedLogins.has(l)));
+  const logins = new Set([p.lead, ...ready.filter((r) => r.named).map((r) => r.login), ...open.flatMap((i) => [i.ownerLogin, ...(i.helpers ?? []).map((h) => h.actor.split("/")[0])]), ...lately.map((i) => (i.completedBy ?? i.ownerLogin)?.split("/")[0])].filter((l): l is string => !!l && m.authorizedLogins.has(l)));
   return [...logins].map((login) => {
     const own = open.filter((i) => i.ownerLogin === login), helping = open.filter((i) => i.ownerLogin !== login && i.helpers?.some((h) => h.actor.split("/")[0] === login));
-    const agents = new Map<string, { agent: string; /** The last report on work here. Nothing is known about it in between. */ heardAt: number; presence: string; on: Array<{ id: string; title: string }> }>();
+    const agents = new Map<string, { agent: string; /** The last report on work here. Nothing is known about it in between. */ heardAt: number; presence: string; /** It can start work by itself: there now, or away since `seenAt`. */ there?: boolean; seenAt?: number; on: Array<{ id: string; title: string }> }>();
     for (const i of own) {
       const v = toView(w, i, c.now);
       if (!v.agent) continue;
@@ -84,6 +85,11 @@ async function peopleIn(ctx: QueryCtx, c: Caller, w: World, p: Project) {
       if ((v.heardAt ?? 0) > x.heardAt) { x.heardAt = v.heardAt!; x.presence = v.presence; }
       x.on.push({ id: i.itemId, title: i.title });
       agents.set(v.agent, x);
+    }
+    for (const r of ready.filter((x) => x.login === login)) {
+      const x = agents.get(r.agent) ?? { agent: r.agent, heardAt: 0, presence: "none", on: [] };
+      if (!x.there || r.there) { x.there = r.there; x.seenAt = Math.max(x.seenAt ?? 0, r.at); }
+      agents.set(r.agent, x);
     }
     return { login, name: m.nameOf.get(login) ?? login, lead: p.lead === login, you: c.login === login, open: own.length, helping: helping.length, done: lately.filter((i) => finishedBy(i, login)).length, agents: [...agents.values()].map((x) => ({ ...x, on: x.on.slice(0, 3), onTotal: x.on.length })) };
   }).sort((a, b) => Number(b.lead) - Number(a.lead) || b.open - a.open || b.helping - a.helping || (a.login < b.login ? -1 : 1));
@@ -202,7 +208,7 @@ export const PLAN: Op[] = [
       return {
         ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: p.vision?.summary ?? p.summary, ...(p.vision && p.visionUpdatedBy ? { goalBy: p.visionUpdatedBy, goalAt: p.visionUpdatedAt } : {}), lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [] },
         now: goals.find((g) => !g.reached), goals, counts: countsOf(plan, w, c.now), finished: all.filter((i) => i.state === "done").length,
-        plan: part.rows.map((i) => toView(w, i, c.now)), ...factsOf(part),
+        plan: await withStart(ctx, c, w, part.rows.map((i) => toView(w, i, c.now))), ...factsOf(part),
         needs: needsIn(needs, w, p.projectId), changes: await changesIn(ctx, c, w, p.projectId), people: await peopleIn(ctx, c, w, p), repos, talks, facts,
         knowledge: { total: known.own.length, check: known.own.filter(toCheck).length, top: [...known.own].filter((x) => x.status !== "superseded").sort((x, y) => firstToRead(p)(x) - firstToRead(p)(y) || y.changedAt - x.changedAt || (x.pageId < y.pageId ? -1 : 1)).slice(0, 4).map(known.view).map(({ id, title, standing, says }) => ({ id, title, standing, says })) },
       };
@@ -215,7 +221,7 @@ export const PLAN: Op[] = [
       if (!p) return noProject(a.project);
       const w = await loadWorld(ctx, c), fits = matcher(a.q), all = (w.plans.get(p.projectId) ?? []).filter((i) => fits(...wordsIn(w, i)));
       const part = partOf(all.filter((i) => SHOW[(a.filter ?? "all") as keyof typeof SHOW](i, w, c.now)), inPlan, a);
-      return isFailure(part) ? part : { ok: true, at: c.now, open: w.projects.has(p.projectId), items: part.rows.map((i) => toView(w, i, c.now)), counts: countsOf(all, w, c.now), ...factsOf(part) };
+      return isFailure(part) ? part : { ok: true, at: c.now, open: w.projects.has(p.projectId), items: await withStart(ctx, c, w, part.rows.map((i) => toView(w, i, c.now))), counts: countsOf(all, w, c.now), ...factsOf(part) };
     },
   }),
   read({

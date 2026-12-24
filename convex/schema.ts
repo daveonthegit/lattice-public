@@ -102,6 +102,8 @@ export const projectVisionValidator = v.object({
 const evidenceValidator = v.object({
   part: v.string(), place: v.optional(v.string()), where: v.string(), shows: v.string(),
   ref: v.optional(v.string()), left: v.optional(v.string()), by: v.string(), at: v.number(),
+  /** The commit it was seen on. After later changes, whatever they touch is checked again. */
+  sha: v.optional(v.string()),
 });
 
 export default defineSchema({
@@ -439,6 +441,19 @@ export default defineSchema({
       v.object({ text: v.string(), by: v.string(), at: v.number() }),
     ),
     branch: v.optional(v.string()),
+    /** The last commit an agent said it pushed for this. */
+    head: v.optional(v.object({ sha: v.string(), branch: v.optional(v.string()), by: v.string(), at: v.number() })),
+    /** The one run that has this unattended (lib/runs). Only as good as the claim it was made for: `since` is that claim's time. */
+    hold: v.optional(v.object({
+      claim: v.number(), login: v.string(), actor: v.string(), runner: v.string(), since: v.number(), at: v.number(), until: v.number(),
+      /** It stopped by itself; the work rests with the same agent. */ ended: v.optional(v.number()),
+      /** It was already meant for this person, so it goes back to them and not to anyone. */ given: v.optional(v.boolean()),
+      /** When someone has to be told that it went quiet. */ due: v.optional(v.number()),
+    })),
+    /** Runs in a row that ended without finishing. */
+    tries: v.optional(v.number()),
+    /** A person does this one themselves; agents leave it. */
+    byHand: v.optional(v.boolean()),
     helpers: v.optional(
       v.array(v.object({ actor: v.string(), part: v.string(), at: v.number() })),
     ),
@@ -469,5 +484,6 @@ export default defineSchema({
     .index("by_tenant_project_externalKey", ["tenant", "projectId", "externalKey"])
     .index("by_tenant_owner", ["tenant", "ownerLogin"])
     .index("by_offer_at", ["offer.at"])
+    .index("by_hold_due", ["hold.due"])
     .index("by_tenant_repo", ["tenant", "repo"]),
 });

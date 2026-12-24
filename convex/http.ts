@@ -2,6 +2,7 @@ import { httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import { ConvexError } from "convex/values";
+import { readClaim } from "./lib/claims";
 import { generateToken, sha256Hex } from "./lib/ids";
 import { catalog } from "./lib/ops";
 import { briefly } from "./lib/ops/brief";
@@ -186,7 +187,7 @@ for (const kind of ["read", "act"] as const) {
       if (!body || !op) {
         return jsonResponse({ ok: false, error: "op_required", say: "Send {\"op\": \"item.next\", \"args\": {}}." }, 400);
       }
-      const who = { tenant: auth.tenant, login: auth.login, actor: auth.actor, op, args: body.args };
+      const who = { tenant: auth.tenant, login: auth.login, actor: auth.actor, op, args: body.args, claim: readClaim(request.headers.get("x-lattice-claim")) };
       try {
         if (kind === "read") {
           const full = await ctx.runQuery(internal.ops.readAs, who);
@@ -507,6 +508,7 @@ http.route({
         prUrl: asOptionalString(body.prUrl),
         what: asOptionalString(body.what),
         size,
+        claim: readClaim(request.headers.get("x-lattice-claim")),
       });
 
       if (!result) {
@@ -1363,6 +1365,7 @@ http.route({
 
     const res = await ctx.runMutation(internal.projects.changeItem, {
       tenant: auth.tenant,
+      claim: readClaim(request.headers.get("x-lattice-claim")),
       actor: auth.actor,
       login: auth.login,
       itemId,
@@ -1411,6 +1414,7 @@ http.route({
 
     const res = await ctx.runMutation(internal.projects.claimItem, {
       tenant: auth.tenant,
+      claim: readClaim(request.headers.get("x-lattice-claim")),
       actor: auth.actor,
       login: auth.login,
       itemId,
@@ -1454,6 +1458,7 @@ http.route({
 
     const res = await ctx.runMutation(internal.projects.releaseItem, {
       tenant: auth.tenant,
+      claim: readClaim(request.headers.get("x-lattice-claim")),
       actor: auth.actor,
       login: auth.login,
       itemId,
@@ -1505,6 +1510,7 @@ http.route({
 
     const res = await ctx.runMutation(internal.projects.handoffItem, {
       tenant: auth.tenant,
+      claim: readClaim(request.headers.get("x-lattice-claim")),
       actor: auth.actor,
       login: auth.login,
       itemId,

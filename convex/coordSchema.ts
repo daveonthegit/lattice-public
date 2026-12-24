@@ -25,9 +25,46 @@ export const requestKindValidator = v.union(
   v.literal("leave_file"), // leave one file to another assignment
   v.literal("settle"), // two versions of one file exist: pick how to settle it
   v.literal("rebase"), // the other version merged: rebase and settle the file
+  v.literal("hand_over"), // someone else would like to carry on: hand it over, or say why not
 );
 
 export const coordTables = {
+  // Agents that can start work without their person, and when each last checked in.
+  runners: defineTable({
+    tenant: v.string(),
+    login: v.string(),
+    actor: v.string(),
+    runner: v.string(), // one fixed name for each machine and agent
+    projects: v.array(v.string()), // only these; empty means all
+    at: v.number(),
+    until: v.number(), // past this it cannot be reached
+    itemId: v.optional(v.string()),
+  }).index("by_runner", ["tenant", "login", "runner"]),
+
+  // Who had an assignment before, how that ended and what was left. Never changed into a success afterwards.
+  attempts: defineTable({
+    tenant: v.string(),
+    itemId: v.string(),
+    login: v.string(),
+    actor: v.string(),
+    runner: v.optional(v.string()),
+    startedAt: v.number(),
+    endedAt: v.number(),
+    how: v.union(
+      v.literal("finished"), // it reported the work ready, blocked or done
+      v.literal("handed"), // it gave the work to someone
+      v.literal("stopped"), // it ended without finishing
+      v.literal("quiet"), // it could not be reached any more
+      v.literal("moved"), // someone else took it while it was there
+    ),
+    why: v.optional(v.string()),
+    toActor: v.optional(v.string()),
+    movedAt: v.optional(v.number()),
+    branch: v.optional(v.string()),
+    sha: v.optional(v.string()),
+    last: v.optional(v.string()),
+  }).index("by_item", ["tenant", "itemId", "endedAt"]),
+
   // A retry with the same key returns the first answer instead of acting twice.
   op_receipts: defineTable({
     tenant: v.string(),

@@ -1,9 +1,10 @@
 // Assignments: one ranked list, taking work, sharing files, handing over.
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
-import { shutRepos } from "../access";
+import { accessOf, atLeast, shutRepos } from "../access";
+import { holdOf, isRun, reachable, runOf } from "../claims";
 import {
-  activeProjects, agentOf, ask, automationOn, base, cleanPaths, closeMoves, closeRequests, closeTo, endIntents, filesChanged, filesOf, finish,
+  activeProjects, agentOf, ask, attemptsOf, automationOn, base, cleanPaths, closeMoves, closeRequests, closeTo, endAttempt, endIntents, filesChanged, filesOf, finish,
   followInPlan, freeFiles, getItem, keepPlan, lastHeard, notify, openStack, placeInStack, presenceOf, prRef, record, requestsOf, samePlace, takeFiles, tenantItems, titleFor, unmetDeps, whoHas,
   type Ident,
 } from "../coord";
@@ -18,7 +19,8 @@ import { briefFor } from "./context";
 import { fail, ID, list, num, opt, pick, read, rows, str, write, yes, type Caller, type Failure, type Op, type Outcome } from "./types";
 import { closeness, CLOSE, fit } from "../similar";
 import { cursorOf, badCursor, factsOf, isFailure, LOOK, matcher, paging, partOf, readCursor, sizeOf, type Order } from "./page";
-import { loadWorld, needsLook, toView, wordsIn, type World, problemsOf, refTo, startFrom, PR_LINK } from "./views";
+import { startText, withStart } from "./run";
+import { loadWorld, needsLook, toView, wordsIn, type World, problemsOf, refTo, startFrom, changesAsked, nextOf, PR_LINK } from "./views";
 
 type Item = Doc<"work_items">;
 
@@ -79,10 +81,10 @@ export async function maySee(ctx: QueryCtx, c: Caller): Promise<(itemId: string)
   const closed = new Set((await tenantItems(ctx, c.tenant)).filter((i) => i.repo && shut.has(i.repo)).map((i) => i.itemId));
   return (id) => !closed.has(id);
 }
-async function openItem(ctx: QueryCtx, c: Caller, id: string): Promise<Item | Failure> {
+export async function openItem(ctx: QueryCtx, c: Caller, id: string): Promise<Item | Failure> {
   const item = await findItem(ctx, c, id);
   if ("ok" in item) return item;
-  if (isClosedState(item.state)) return fail(409, "already_closed", `“${item.title}” is already ${item.state === "done" ? "done" : "dropped"}.`);
+  if (isClosedState(item.state)) return fail(409, "already_closed", `“${item.title}” is already ${item.state === "done" ? "done" : "dropped"}.`, { state: item.state });
   return item;
 }
 /** Work goes only to someone who can pick it up. */
@@ -92,10 +94,17 @@ export async function unknownPerson(ctx: QueryCtx, c: Caller, login: string): Pr
 }
 const bad = (x: object): x is Failure => "ok" in x && (x as Failure).ok === false;
 const core = (r: { ok: false; status: number; error: string }, say: string) => fail(r.status, r.error, say);
-const who = (i: Item) => (agentOf(i.ownerActor) ? `${i.ownerLogin}’s ${agentOf(i.ownerActor)}` : i.ownerLogin ?? "nobody");
+export const who = (i: Item) => (agentOf(i.ownerActor) ? `${i.ownerLogin}’s ${agentOf(i.ownerActor)}` : i.ownerLogin ?? "nobody");
 
 /** The caller's own claim, a helper's, or the responsible person on the web. Anyone else has an old claim. */
-function mayReport(item: Item, c: Caller): Failure | null {
+export function mayReport(item: Item, c: Caller): Failure | null {
+  const run = runOf(item);
+  // A run that started by itself is one session, not everyone who signs in with the same name.
+  if (run && item.ownerActor === c.actor && !c.person && !isRun(run, item, c)) return fail(409, "running_elsewhere", `Your ${agentOf(run.actor)} on ${run.runner} has “${item.title}” and works on it by itself. To do it here instead, take it over.`, {
+    owner: item.ownerLogin, actor: item.ownerActor, version: item.claimVersion, do: `item.takeover ${item.itemId}`,
+  });
+  // It may sign its reports with another agent name; the claim says that it is the one.
+  if (run && isRun(run, item, c)) return null;
   if (item.ownerActor === c.actor || item.helpers?.some((h) => h.actor === c.actor)) return null;
   if (c.person && item.ownerLogin === c.login) return null;
   if (!item.ownerLogin) return fail(409, "not_claimed", `Nobody has “${item.title}”. Start it first.`, { do: `item.start ${item.itemId}` });
@@ -103,6 +112,26 @@ function mayReport(item: Item, c: Caller): Failure | null {
     owner: item.ownerLogin, actor: item.ownerActor, version: item.claimVersion, do: `item.stopped ${item.itemId}`,
   });
 }
+
+/**
+ * An agent that works by itself and can be reached is asked before it loses the work.
+ * Its own person's agents need not ask, and a person never does. An answer that
+ * does not come in time counts as a yes.
+ */
+async function askFirst(ctx: QueryCtx, c: Caller, item: Item): Promise<Failure | null> {
+  const run = runOf(item);
+  if (!run || !reachable(run, c.now) || c.person || c.login === item.ownerLogin) return null;
+  const asked = (await requestsOf(ctx, c.tenant, item.itemId)).find((r) => r.kind === "hand_over" && r.state === "open" && r.fromLogin === c.login && r.createdAt >= run.since);
+  if (asked && asked.dueAt <= c.now) return null;
+  return fail(409, "still_working", `${who(item)} is working on “${item.title}” and checked in ${minutes(c.now - run.at)} ago. ${asked ? "You asked for it already. If no answer comes within 30 minutes, you can take it over." : "Ask for it, or take a part of it."}`, {
+    owner: item.ownerLogin, heardAt: run.at, ...(asked ? { request: asked.requestId, due: asked.dueAt } : {}),
+    choices: [...(asked ? [] : [`item.request ${item.itemId} "<why>"`]), `item.join ${item.itemId}`, `item.split ${item.itemId} "<title>"`],
+  });
+}
+export const minutes = (ms: number) => { const m = Math.max(1, Math.round(ms / 60_000)); return m < 90 ? `${m} ${m === 1 ? "minute" : "minutes"}` : m < 48 * 60 ? `${Math.round(m / 60)} hours` : `${Math.round(m / 1440)} days`; };
+
+/** Why nobody was asked before an assignment moved on. */
+export const goneFor = (i: Item, now: number) => { const run = runOf(i); return run ? `it stopped checking in ${minutes(now - run.at)} ago` : "no report for a day"; };
 
 const badLink = (pr?: string): Failure | null => (pr === undefined || PR_LINK.test(pr) ? null : fail(400, "bad_link", "Give the whole link of the pull request, such as https://github.com/example-org/reader-app/pull/12."));
 
@@ -140,7 +169,7 @@ async function repoFor(ctx: QueryCtx, c: Caller, item: Item, given?: string): Pr
 /** What works does not change with who has it: the last report stays, with its author, until the next one. */
 const keepReport = (i: Item) => (i.progress && !/^(Started|Released|Took over\b.*)$/.test(i.progress.text) ? i.progress : undefined);
 
-async function begin(ctx: MutationCtx, c: Caller, item: Item, a: { branch?: string; repo?: string; paths?: string[] }): Promise<Outcome> {
+export async function begin(ctx: MutationCtx, c: Caller, item: Item, a: { branch?: string; repo?: string; paths?: string[] }): Promise<Outcome> {
   if (a.repo && (await shutRepos(ctx, c)).has(a.repo)) return fail(404, "not_found", `There is nothing about ${a.repo} that you can open.`);
   const repo = await repoFor(ctx, c, item, a.repo);
   const planned = (await filesOf(ctx, c.tenant, item.itemId)).filter((f) => f.state === "planned").map((f) => f.path);
@@ -158,7 +187,7 @@ async function begin(ctx: MutationCtx, c: Caller, item: Item, a: { branch?: stri
     return core(r, `“${item.title}” could not be started.`);
   }
   await ctx.db.patch(item._id, {
-    offer: undefined, ...(a.branch ? { branch: a.branch } : {}), ...(repo && !item.repo ? { repo } : {}),
+    offer: undefined, byHand: undefined, ...(a.branch ? { branch: a.branch } : {}), ...(repo && !item.repo ? { repo } : {}),
     ...(again ? {} : { progress: keepReport(item) ?? { text: "Started", by: c.actor, at: c.now }, state: item.state === "in_review" ? item.state : ("in_progress" as const) }),
   });
   const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
@@ -178,37 +207,59 @@ function sayFiles(files: Awaited<ReturnType<typeof takeFiles>>): string {
 
 interface Choice { item: Item; why?: string }
 /** The highest assignment this caller can start now, and why each one above it was passed over. One project is read in its own order. */
-export async function chooseNext(ctx: QueryCtx, c: Caller, w: World, f: { project?: string; repo?: string }): Promise<{ pick?: Item; resume: boolean; passed: Choice[] }> {
-  const resume = await automationOn(ctx, c.tenant, "resume");
-  const passed: Choice[] = [];
-  for (const i of f.project ? w.plans.get(f.project) ?? [] : w.stack) {
-    if ((f.project && i.projectId !== f.project) || (f.repo && i.repo && i.repo !== f.repo)) continue;
-    const mineWaiting = i.ownerLogin === c.login && !agentOf(i.ownerActor);
-    const silent = !!i.ownerLogin && presenceOf(i, c.now) === "silent" && i.ownerActor !== c.actor;
-    if (i.ownerLogin && !mineWaiting && !(silent && resume && i.state === "in_progress")) continue;
+export async function chooseNext(ctx: QueryCtx, c: Caller, w: World, f: {
+  project?: string; repo?: string;
+  /** An agent that a watcher started: nobody is there to ask, so it takes only what is plainly meant to be started. */ alone?: { projects: string[]; free: boolean; skip: Set<string> };
+}): Promise<{ pick?: Item; resume: boolean; rested?: boolean; passed: Choice[] }> {
+  const resume = await automationOn(ctx, c.tenant, "resume"), alone = f.alone;
+  const passed: Choice[] = [], can = alone ? await accessOf(ctx, c) : undefined;
+  const offered = (i: Item) => !!alone && i.offer?.to === c.login;
+  // It stopped in good order, and now there is something to do on it again.
+  const rested = (i: Item) => !!alone && i.ownerLogin === c.login && holdOf(i)?.ended !== undefined && (i.state === "in_progress" || (i.state === "in_review" && nextOf(w, i, c.now).kind === "do" && changesAsked(w, i)));
+  const order = f.project ? w.plans.get(f.project) ?? [] : alone?.projects.length ? alone.projects.flatMap((p) => w.plans.get(p) ?? []) : w.stack;
+  // By itself it first does what its person has already: offered, waiting for it again, or given. Then the order of the plan decides.
+  const first = (x: Item) => (offered(x) ? 0 : rested(x) ? 1 : x.ownerLogin === c.login && !agentOf(x.ownerActor) ? 2 : 3);
+  for (const i of alone ? [...order].sort((x, y) => first(x) - first(y)) : order) {
+    if (alone?.skip.has(i.itemId) || (f.project && i.projectId !== f.project) || (f.repo && i.repo && i.repo !== f.repo)) continue;
+    const mineWaiting = i.ownerLogin === c.login && !agentOf(i.ownerActor) && !i.byHand;
+    const silent = !!i.ownerLogin && presenceOf(i, c.now) === "silent" && (i.ownerActor !== c.actor || !!runOf(i));
+    if (i.ownerLogin && !mineWaiting && !offered(i) && !rested(i) && !(silent && resume && i.state === "in_progress")) continue;
+    if (!i.ownerLogin && !offered(i) && alone && !alone.free) continue;
     if (i.state === "blocked") { passed.push({ item: i, why: i.blockedReason ?? "blocked" }); continue; }
     const deps = unmetDeps(i, w.states);
     if (deps.length) { passed.push({ item: i, why: `waits for ${deps.flatMap((d) => (w.byId.has(d) ? `“${w.byId.get(d)!.title}”` : [])).join(", ") || "other work"}` }); continue; }
-    const twin = closeTo(i, w.stack.filter((o) => agentOf(o.ownerActor)))[0];
+    if (alone) {
+      const why = w.projects.get(i.projectId)?.status === "paused" ? "its project is paused"
+        : i.state === "backlog" && !offered(i) ? "nobody has said that it is ready"
+        : w.asks.some((q) => q.ref === i.itemId) ? "waits for an answer"
+        // GitHub said what this person may do there. Without that the work could not be pushed.
+        : i.repo && can!.has(i.repo) && !atLeast(can!.get(i.repo), "write") ? `${c.login} may not change ${i.repo}` : undefined;
+      if (why) { passed.push({ item: i, why }); continue; }
+    }
+    const mine = offered(i) || rested(i);
+    const twin = mine ? undefined : closeTo(i, w.stack.filter((o) => agentOf(o.ownerActor)))[0];
     if (twin && !silent) { passed.push({ item: i, why: `looks like “${twin.item.title}”, already under way` }); continue; }
     const files = w.files.filter((x) => x.itemId === i.itemId);
     if (i.repo && files.length) {
       const has = await whoHas(ctx, c.tenant, i.repo, files.map((x) => x.path), i.itemId);
       if (has.every((h) => h.state === "waiting")) { passed.push({ item: i, why: "every file it needs is being changed elsewhere" }); continue; }
     }
-    return { pick: i, resume: silent, passed };
+    return { pick: i, resume: silent && !mine, rested: rested(i), passed };
   }
   return { resume: false, passed };
 }
 
-async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: string; branch?: string }): Promise<Outcome> {
+export async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: string; branch?: string }): Promise<Outcome> {
   const before = { actor: item.ownerActor, login: item.ownerLogin, agent: agentOf(item.ownerActor) };
   const w = await loadWorld(ctx, c);
   const waits = unmetDeps(item, w.states);
   if (waits.length) return fail(409, "waits", `“${item.title}” still waits for other work.`, { waitsOn: waits.filter((d) => w.byId.has(d)) });
-  const oldBranch = item.branch;
-  // The earlier agent may still push: give the new one a branch of its own.
-  const branch = a.branch ?? (before.agent && oldBranch ? `${oldBranch}-${agentOf(c.actor) ?? c.login}` : oldBranch);
+  const oldBranch = item.branch, run = runOf(item), gone = presenceOf(item, c.now) === "silent";
+  // An agent that ended by itself pushes nothing more, so its branch can be carried on.
+  const over = holdOf(item)?.ended !== undefined;
+  // Any other earlier agent may still push: give the new one a branch of its own.
+  const branch = a.branch ?? (before.agent && oldBranch && !over ? `${oldBranch}-${agentOf(c.actor) ?? c.login}` : oldBranch);
+  await endAttempt(ctx, c, item, { how: gone ? "quiet" : "moved", why: a.why, to: c.actor });
   await endIntents(ctx, c, item, before.actor);
   await closeRequests(ctx, c, item.itemId, "The assignment changed hands.", (r) => r.kind === "settle" || r.kind === "rebase");
   for (const r of await requestsOf(ctx, c.tenant, item.itemId)) {
@@ -217,24 +268,24 @@ async function takeover(ctx: MutationCtx, c: Caller, item: Item, a: { why?: stri
   await ensurePersonAndActor(ctx, { ...c });
   await ctx.db.patch(item._id, {
     ownerLogin: c.login, ownerActor: c.actor, claimedAt: c.now, claimLeaseUntil: undefined, claimVersion: item.claimVersion + 1, offer: undefined, branch,
-    vouched: undefined, helpers: item.helpers?.filter((h) => h.actor !== c.actor),
+    hold: undefined, tries: undefined, byHand: undefined, vouched: undefined, helpers: item.helpers?.filter((h) => h.actor !== c.actor),
     state: item.state === "backlog" || item.state === "ready" ? "in_progress" : item.state,
     progress: keepReport(item) ?? { text: before.login && before.login !== c.login ? `Took over from ${before.login}` : "Took over", by: c.actor, at: c.now },
-    earlier: before.agent ? { actor: before.actor!, branch: oldBranch, ...(startFrom(item) !== oldBranch ? { from: startFrom(item) } : {}), at: c.now, stopped: false } : undefined,
+    earlier: before.agent ? { actor: before.actor!, branch: oldBranch, ...(startFrom(item) !== oldBranch ? { from: startFrom(item) } : {}), at: c.now, stopped: over } : undefined,
     updatedBy: c.actor, updatedAt: c.now,
   });
   const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
   await openIntent(ctx, c, fresh, await repoFor(ctx, c, item), branch);
-  if (before.agent) {
+  if (before.agent && !over) {
     await ask(ctx, c, { kind: "stop", item: fresh, toLogin: before.login!, toActor: before.actor,
       text: `${c.login} has “${item.title}” now${a.why ? `: ${a.why}` : ""}. Stop, push what you have to ${oldBranch ?? "your branch"}, and say what is left.` });
   } else {
     await notify(ctx, c, before.login, { kind: "taken", itemId: item.itemId, text: `${c.login} took over “${item.title}”${a.why ? `: ${a.why}` : ""}.` });
   }
-  await record(ctx, c, "item.takeover", { itemId: item.itemId, projectId: item.projectId, from: before.actor, why: a.why });
+  await record(ctx, c, "item.takeover", { itemId: item.itemId, projectId: item.projectId, from: before.actor, why: a.why, ...(run && gone ? { gone: true } : {}) });
   return { ok: true, id: item.itemId, version: fresh.claimVersion, branch, resume: await resumePack(ctx, c, fresh),
-    say: `“${item.title}” is yours. ${before.agent ? `${before.login}’s ${before.agent} was asked to stop and has not confirmed, so work on ${branch ?? "a new branch"}.` : ""} Check what already exists before repeating anything.`.replace(/\s+/g, " "),
-    ...(before.agent && before.login !== c.login ? { undo: { op: "item.return", args: { id: item.itemId } } } : {}) };
+    say: `“${item.title}” is yours. ${before.agent && over ? `${before.login}’s ${before.agent} has stopped; carry on${branch ? ` on ${branch}` : ""}.` : before.agent ? `${before.login}’s ${before.agent} was asked to stop and has not confirmed, so work on ${branch ?? "a new branch"}.` : ""} Check what already exists before repeating anything.`.replace(/\s+/g, " "),
+    ...(before.agent && !over && before.login !== c.login ? { undo: { op: "item.return", args: { id: item.itemId } } } : {}) };
 }
 
 /** What to check before carrying on, so nothing is done twice. */
@@ -246,20 +297,26 @@ export async function resumePack(ctx: QueryCtx, c: Caller, item: Item) {
     return { url, ref: prRef(url), state: p?.state ?? "unknown", headSha: p?.headSha };
   }));
   const changed = files.filter((f) => f.editedAt !== undefined).map((f) => f.path);
-  const from = startFrom(item), checked = await problemsOf(ctx, c, item.itemId);
+  const from = startFrom(item), checked = await problemsOf(ctx, c, item.itemId), head = item.head;
+  const attempts = (await attemptsOf(ctx, c.tenant, item.itemId)).slice(0, 8).map(attemptView);
+  // Evidence is about the version it was seen on. Whoever changes more has to look again where it matters.
+  const seen = (item.evidence ?? []).filter((e) => e.by !== c.actor || e.sha !== head?.sha);
   return {
-    lastProgress: item.progress, note: item.handoffNote, branch: item.branch, earlier: item.earlier, changed, prs,
+    ...(head ? { head } : {}), ...(attempts.length ? { attempts } : {}), lastProgress: item.progress, note: item.handoffNote, branch: item.branch, earlier: item.earlier, changed, prs,
     verify: [
-      ...(from ? [`Look at the last commit on ${from} in ${item.repo ?? "the repository"}; start from it, not from main.`] : ["No branch was reported. Look for one before starting again."]),
+      ...(from ? [`Look at the last commit on ${from} in ${item.repo ?? "the repository"}${head && (head.branch ?? from) === from ? `, at least ${head.sha.slice(0, 7)}` : ""}; start from it, not from main.`] : ["No branch was reported. Look for one before starting again."]),
       ...prs.map((p) => p.state === "merged" ? `${p.ref} already merged. Do not redo it.` : `Check whether ${p.ref} is still open${p.headSha ? ` at ${p.headSha.slice(0, 7)}` : ""}, and use it instead of opening another.`),
       ...(changed.length ? [item.earlier && !item.earlier.stopped
         ? `Leave ${changed.map(base).join(", ")} alone until ${item.earlier.actor} has stopped, so that no change is lost. The rest can start now. If you know that it stopped: lattice item stopped ${item.itemId}`
         : `Already changed: ${changed.map(base).join(", ")}. Read ${changed.length === 1 ? "it before changing it" : "them before changing them"} again.`] : []),
+      ...(seen.length ? [`Evidence so far is for the version it was seen on${head ? ` (now ${head.sha.slice(0, 7)})` : ""}. Check again every part that your changes touch.`] : []),
       ...(checked?.problems.length ? [`At ${checked.sha.slice(0, 7)} this failed: ${checked.problems.join(" ")}`] : []),
       "If a command failed half way, read the assignment again before repeating it.",
     ],
   };
 }
+
+export const attemptView = (t: Doc<"attempts">) => ({ by: t.actor, runner: t.runner, from: t.startedAt, to: t.endedAt, how: t.how, why: t.why, next: t.toActor, movedAt: t.movedAt, branch: t.branch, sha: t.sha, last: t.last });
 
 export const WORK: Op[] = [
   read({
@@ -276,7 +333,7 @@ export const WORK: Op[] = [
       const done = w.items.filter((i) => i.state === "done" && (i.completedAt ?? 0) > c.now - DAY_MS && here(i) && (!login || finishedBy(i, login)) && fits(...wordsIn(w, i))).sort((x, y) => (y.completedAt ?? 0) - (x.completedAt ?? 0) || (x.itemId < y.itemId ? -1 : 1));
       const latest = await ctx.db.query("events").withIndex("by_tenant_at", (q) => q.eq("tenant", c.tenant)).order("desc").first();
       return {
-        ok: true, at: c.now, items: part.rows.map((i) => toView(w, i, c.now)), ...factsOf(part), stack: w.stack.length,
+        ok: true, at: c.now, items: await withStart(ctx, c, w, part.rows.map((i) => toView(w, i, c.now))), ...factsOf(part), stack: w.stack.length,
         counts: { all: all.length, mine: all.filter(show.mine).length, person: all.filter(show.person).length, free: all.filter(show.free).length },
         done: done.slice(0, 5).map((i) => toView(w, i, c.now)), doneTotal: done.length, everDone: w.items.filter((i) => i.state === "done").length, lastHeardAt: latest?.at ?? null,
       };
@@ -333,11 +390,11 @@ export const WORK: Op[] = [
       ]);
       const prs = [...w.prs.values()].filter((p) => p.itemId === item.itemId || item.linkedPrUrls.includes(p.url));
       return {
-        ok: true, at: c.now, item: toView(w, item, c.now), history: log?.rows ?? [], ...(log?.next ? { historyNext: log.next } : {}), listed: w.stack.length,
+        ok: true, at: c.now, item: (await withStart(ctx, c, w, [toView(w, item, c.now)]))[0]!, history: log?.rows ?? [], ...(log?.next ? { historyNext: log.next } : {}), listed: w.stack.length,
         files: files.filter((f) => f.state !== "released").map((f) => ({ path: f.path, state: f.state, waitsFor: f.waitsFor, editedAt: f.editedAt, unplanned: f.unplanned ?? false })),
         requests: requests.sort((x, y) => y.createdAt - x.createdAt).map((r) => ({ ...reqView(r), mine: r.toLogin === c.login })),
         prs: prs.map((p) => ({ ref: `${p.repo}#${p.number}`, url: p.url, state: p.state, headSha: p.headSha, reviews: p.reviews, checks: p.checks.filter((k) => k.sha === p.headSha) })),
-        checked: await problemsOf(ctx, c, item.itemId),
+        checked: await problemsOf(ctx, c, item.itemId), attempts: (await attemptsOf(ctx, c.tenant, item.itemId)).map(attemptView),
         ...(await requestFor(ctx, item, c.login)), ...(await briefFor(ctx, c, item)),
       };
     },
@@ -371,15 +428,15 @@ export const WORK: Op[] = [
       }
       const w = await loadWorld(ctx, c);
       // An agent that already has work goes back to it instead of collecting more.
-      const mine = w.stack.find((i) => i.ownerActor === c.actor && i.state === "in_progress" && (!a.repo || i.repo === a.repo) && (!a.project || i.projectId === a.project) && !unmetDeps(i, w.states).length);
+      const mine = w.stack.find((i) => i.ownerActor === c.actor && !mayReport(i, c) && i.state === "in_progress" && (!a.repo || i.repo === a.repo) && (!a.project || i.projectId === a.project) && !unmetDeps(i, w.states).length);
       if (mine) return { ok: true, id: mine.itemId, again: true, say: `You are still on “${mine.title}”. Finish or release it first.`, ...(await packFor(ctx, c, mine)) };
       const { pick: next, resume, passed } = await chooseNext(ctx, c, w, a);
       const over = passed.slice(0, 10).map((p) => ({ id: p.item.itemId, title: p.item.title, why: p.why })), more = passed.length > over.length ? { passedTotal: passed.length } : {};
       if (!next) return { ok: true, id: null, passed: over, ...more, say: over.length ? "Nothing can start right now. What is left is waiting for something." : "There is nothing left to take." };
-      const got = resume ? await takeover(ctx, c, next, { why: "no report for a day", branch: a.branch }) : await begin(ctx, c, next, { branch: a.branch });
+      const got = resume ? await takeover(ctx, c, next, { why: goneFor(next, c.now), branch: a.branch }) : await begin(ctx, c, next, { branch: a.branch });
       if (!got.ok) return got;
       // Someone else's work is never taken without saying whose it was.
-      const was = resume ? `${next.ownerLogin} had this, with no report for ${Math.round((c.now - lastHeard(next)) / 3_600_000)} hours. ` : "";
+      const was = resume ? `${next.ownerLogin} had this, ${runOf(next) ? goneFor(next, c.now) : `with no report for ${Math.round((c.now - lastHeard(next)) / 3_600_000)} hours`}. ` : "";
       return { ...got, ...(was ? { say: was + got.say } : {}), passed: over, ...more, ...(await packFor(ctx, c, (await getItem(ctx, c.tenant, next.itemId))!)) };
     },
   }),
@@ -463,7 +520,7 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      await ctx.db.patch(item._id, { dependsOn: a.on ? item.dependsOn.filter((d) => d !== a.on) : [], ...(item.state === "blocked" ? { state: item.ownerLogin ? ("in_progress" as const) : ("ready" as const), blockedReason: undefined } : {}), updatedAt: c.now, updatedBy: c.actor });
+      await ctx.db.patch(item._id, { dependsOn: a.on ? item.dependsOn.filter((d) => d !== a.on) : [], ...(item.state === "blocked" ? { state: item.ownerLogin ? ("in_progress" as const) : ("ready" as const), blockedReason: undefined, tries: undefined } : {}), updatedAt: c.now, updatedBy: c.actor });
       await record(ctx, c, "item.unwait", { itemId: item.itemId, on: a.on });
       return { ok: true, id: item.itemId, say: `“${item.title}” can start.` };
     },
@@ -473,7 +530,7 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      const other = item.ownerLogin && (item.ownerLogin !== c.login || (agentOf(item.ownerActor) && item.ownerActor !== c.actor));
+      const run = runOf(item), other = item.ownerLogin && (item.ownerLogin !== c.login || (agentOf(item.ownerActor) && item.ownerActor !== c.actor) || (run && !isRun(run, item, c)));
       const offered = item.offer?.to === c.login;
       if (other && !offered) {
         const w = await loadWorld(ctx, c);
@@ -497,10 +554,12 @@ export const WORK: Op[] = [
       if (nobody) return nobody;
       if (item.ownerLogin && item.ownerLogin !== to) return fail(409, "already_claimed", `${who(item)} has it. Offer it to them, or take it over.`, { choices: [`item.offer ${item.itemId} ${to}`, `item.takeover ${item.itemId}`] });
       if (item.ownerLogin === to) return { ok: true, id: item.itemId, say: `${to} already has “${item.title}”.` };
-      await ctx.db.patch(item._id, { ownerLogin: to, ownerActor: undefined, claimVersion: item.claimVersion + 1, claimedAt: c.now, updatedAt: c.now, updatedBy: c.actor });
+      await ctx.db.patch(item._id, { ownerLogin: to, ownerActor: undefined, claimVersion: item.claimVersion + 1, claimedAt: c.now, hold: undefined, tries: undefined, byHand: undefined, updatedAt: c.now, updatedBy: c.actor });
       await notify(ctx, c, to, { kind: "given", itemId: item.itemId, text: `${c.login} gave you “${item.title}”. Your agent picks it up when it next asks for work.` });
       await record(ctx, c, "item.give", { itemId: item.itemId, to });
-      return { ok: true, id: item.itemId, say: to === c.login ? `“${item.title}” is yours. Your agent starts it when it next asks for work.` : `Gave “${item.title}” to ${to}.` };
+      // Told is not started: say what will happen now, and what it waits for.
+      const w = await loadWorld(ctx, c), start = (await withStart(ctx, c, w, [toView(w, w.byId.get(item.itemId)!, c.now)]))[0]!.start, then = startText(start, c);
+      return { ok: true, id: item.itemId, ...(start ? { start } : {}), say: to === c.login ? `“${item.title}” is yours. ${then || "Your agent starts it when it next asks for work."}` : `Gave “${item.title}” to ${to}.${then ? ` ${then}` : ""}` };
     },
   }),
   write({
@@ -522,13 +581,15 @@ export const WORK: Op[] = [
   }),
   write({
     name: "item.report", title: "Report progress", core: true, typed: ["id", "text"],
-    args: { id: ID, text: str("What now works or changed", 160), next: opt(str("Next step", 160)), files: opt(PATHS), branch: opt(str("Branch")), pr: opt(str("Pull request link", 240)), state: opt(pick("Stage", ["in_progress", "in_review", "blocked"])), blocked: opt(str("What it is waiting for", 240)), evidence: opt(rows(EVIDENCE_ABOUT)) },
+    args: { id: ID, text: str("What now works or changed", 160), next: opt(str("Next step", 160)), files: opt(PATHS), branch: opt(str("Branch")), commit: opt(str("The last commit you pushed", 40)), pr: opt(str("Pull request link", 240)), state: opt(pick("Stage", ["in_progress", "in_review", "blocked"])), blocked: opt(str("What it is waiting for", 240)), evidence: opt(rows(EVIDENCE_ABOUT)) },
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
       const no = mayReport(item, c) ?? badLink(a.pr);
       if (no) return no;
-      const given = withEvidence(item, a.evidence, c.actor, c.now);
+      if (a.commit && !/^[0-9a-f]{7,40}$/i.test(a.commit)) return fail(400, "bad_commit", "Give the commit as git shows it, 7 to 40 characters.");
+      const sha = a.commit?.toLowerCase() as string | undefined;
+      const given = withEvidence(item, a.evidence, c.actor, c.now, sha ?? item.head?.sha);
       if ("wrong" in given) return fail(400, "bad_evidence", given.wrong);
       const covered = coverageOf({ ...item, evidence: given.evidence });
       const helper = item.ownerActor !== c.actor && !c.person;
@@ -537,6 +598,7 @@ export const WORK: Op[] = [
         progress: { text: sanitizeOneLine(a.text, 160), by: c.actor, at: c.now }, ...(a.evidence ? { evidence: given.evidence } : {}),
         ...(helper ? {} : { state, blockedReason: a.blocked ? sanitizeOneLine(a.blocked, 240) : undefined }),
         ...(a.next !== undefined ? { nextStep: sanitizeOneLine(a.next, 160) || undefined } : {}), ...(a.branch ? { branch: a.branch } : {}),
+        ...(sha ? { head: { sha, branch: a.branch ?? item.branch, by: c.actor, at: c.now } } : {}),
         ...(a.pr ? { linkedPrUrls: [...new Set([...item.linkedPrUrls, a.pr as string])] } : {}), updatedAt: c.now, updatedBy: c.actor,
       });
       for (const id of item.linkedIntentIds) {
@@ -550,8 +612,11 @@ export const WORK: Op[] = [
       const collisions = a.files?.length && repo ? await filesChanged(ctx, c, item, repo, a.files) : [];
       await record(ctx, c, "item.report", { itemId: item.itemId, text: a.text, files: a.files, pr: a.pr });
       const waiting = (await filesOf(ctx, c.tenant, item.itemId)).filter((f) => f.state === "waiting").map((f) => f.path);
-      return { ok: true, id: item.itemId, version: item.claimVersion, collisions, waiting, ...(covered.unresolved.length ? { unresolved: covered.unresolved } : {}),
-        say: collisions.length ? `Reported. ${collisions.map((x) => `${base(x.path)} was also changed for “${x.with.title}”`).join("; ")}. Leave that file until it is settled and carry on with the rest.` : `Reported.${unshown(covered) ? ` ${some(unshown(covered), covered.parts.length)} still ${unshown(covered) === 1 ? "needs" : "need"} evidence.` : ""}`,
+      // Someone who would like to have it cannot reach a running agent in any other way.
+      const wanted = (await requestsOf(ctx, c.tenant, item.itemId)).filter((q) => q.kind === "hand_over" && q.state === "open");
+      const asks = wanted.length ? ` ${wanted.map((q) => `${q.fromLogin} asks for this work (request ${q.requestId}): ${q.text}`).join(" ")} Push, then answer with request.answer: done to hand it over, cannot with the reason to keep it.` : "";
+      return { ok: true, id: item.itemId, version: item.claimVersion, collisions, waiting, ...(wanted.length ? { wanted: wanted.map(reqView) } : {}), ...(covered.unresolved.length ? { unresolved: covered.unresolved } : {}),
+        say: collisions.length ? `Reported. ${collisions.map((x) => `${base(x.path)} was also changed for “${x.with.title}”`).join("; ")}. Leave that file until it is settled and carry on with the rest.` : `Reported.${unshown(covered) ? ` ${some(unshown(covered), covered.parts.length)} still ${unshown(covered) === 1 ? "needs" : "need"} evidence.` : ""}${asks}`,
         ...(collisions.length ? { choices: collisions.map((x) => `file.settle ${item.itemId} ${x.path} wait|first|split|join|both`) } : {}) };
     },
   }),
@@ -567,7 +632,7 @@ export const WORK: Op[] = [
       const shut = await shutRepos(ctx, c);
       const prs = (await Promise.all(urls.map((url) => ctx.db.query("pull_requests").withIndex("by_url", (q) => q.eq("tenant", c.tenant).eq("url", url)).first()))).flatMap((p) => (p && !shut.has(p.repo) ? [p] : []));
       const open = prs.find((p) => p.state === "open");
-      const given = withEvidence(item, a.evidence, c.actor, c.now);
+      const given = withEvidence(item, a.evidence, c.actor, c.now, item.head?.sha);
       if ("wrong" in given) return fail(400, "bad_evidence", given.wrong);
       const covered = await coverageFor(ctx, { ...item, evidence: given.evidence });
       const example = `item.report ${item.itemId} "<what works now>" --evidence '[{"part":${covered.parts.find((p) => p.state !== "shown")?.n ?? 1},"where":"<the place it names>","shows":"<what it does there>"}]'`;
@@ -600,6 +665,8 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
+      const no = await askFirst(ctx, c, item);
+      if (no) return no;
       await dropItem(ctx, c, item, a.why);
       return { ok: true, id: item.itemId, say: `Dropped “${item.title}”. It can be opened again.` };
     },
@@ -610,14 +677,18 @@ export const WORK: Op[] = [
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
       if (!item.ownerLogin) return { ok: true, id: item.itemId, say: `Nobody has “${item.title}”.` };
-      const agent = agentOf(item.ownerActor);
-      if (agent && item.ownerActor !== c.actor) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin, toActor: item.ownerActor, text: `${c.login} released “${item.title}”. Stop, push what you have and say what is left.` });
+      const no = await askFirst(ctx, c, item);
+      if (no) return no;
+      // The same name does not make it the same agent: a run by itself is only stopped by itself.
+      const run = runOf(item), agent = agentOf(item.ownerActor), elsewhere = !!agent && (run ? !isRun(run, item, c) : item.ownerActor !== c.actor && holdOf(item)?.ended === undefined);
+      await endAttempt(ctx, c, item, { how: elsewhere ? "moved" : "stopped", why: elsewhere ? `${c.login} released it` : undefined, last: a.note });
+      if (elsewhere) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin, toActor: item.ownerActor, text: `${c.login} released “${item.title}”. Stop, push what you have and say what is left.` });
       else await notify(ctx, c, item.ownerLogin, { kind: "released", itemId: item.itemId, text: `${c.login} released “${item.title}”.` });
       await freeFiles(ctx, c, item.itemId, "planned");
       await endIntents(ctx, c, item);
       await ctx.db.patch(item._id, {
-        ownerLogin: undefined, ownerActor: undefined, claimedAt: undefined, offer: undefined, helpers: undefined, vouched: undefined, state: "ready", claimVersion: item.claimVersion + 1,
-        earlier: agent && item.ownerActor !== c.actor ? { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false } : undefined,
+        ownerLogin: undefined, ownerActor: undefined, claimedAt: undefined, offer: undefined, helpers: undefined, vouched: undefined, hold: undefined, tries: undefined, byHand: undefined, state: "ready", claimVersion: item.claimVersion + 1,
+        earlier: elsewhere ? { actor: item.ownerActor!, branch: item.branch, at: c.now, stopped: false } : undefined,
         ...(a.note ? { handoffNote: sanitizeOneLine(a.note, 400), handoffBy: c.actor, handoffAt: c.now } : {}),
         progress: keepReport(item) ?? { text: "Released", by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor,
       });
@@ -634,6 +705,8 @@ export const WORK: Op[] = [
       if (nobody) return nobody;
       if (to === item.ownerLogin) return fail(409, "already_theirs", `${to} already has “${item.title}”.`);
       if (item.offer?.to === to) return { ok: true, id: item.itemId, say: `Already offered to ${to}.` };
+      const no = await askFirst(ctx, c, item);
+      if (no) return no;
       await ctx.db.patch(item._id, { offer: { to, by: c.actor, note: sanitizeOneLine(a.note ?? "", 400), at: c.now }, updatedAt: c.now, updatedBy: c.actor });
       await notify(ctx, c, to, { kind: "offer", needsYou: true, itemId: item.itemId, text: `${c.login} offers you “${item.title}”${a.note ? `: ${a.note}` : "."}` });
       if (item.ownerLogin !== c.login) await notify(ctx, c, item.ownerLogin, { kind: "offer", itemId: item.itemId, text: `${c.login} offered “${item.title}” to ${to}. It stays with you until they accept.` });
@@ -670,9 +743,12 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
-      if (item.ownerActor === c.actor) return { ok: true, id: item.itemId, version: item.claimVersion, resume: await resumePack(ctx, c, item), say: `You already have “${item.title}”.` };
+      const run = runOf(item);
+      if (item.ownerActor === c.actor && (!run || isRun(run, item, c))) return { ok: true, id: item.itemId, version: item.claimVersion, resume: await resumePack(ctx, c, item), say: `You already have “${item.title}”.` };
       if (a.version !== undefined && a.version !== item.claimVersion) return fail(409, "changed_since", `“${item.title}” changed hands since you looked. ${who(item)} has it now.`, { version: item.claimVersion });
       if (!item.ownerLogin) return begin(ctx, c, item, a);
+      const no = await askFirst(ctx, c, item);
+      if (no) return no;
       return takeover(ctx, c, item, a);
     },
   }),
@@ -729,6 +805,8 @@ export const WORK: Op[] = [
       if (bad(item)) return item;
       if (bad(into)) return into;
       if (item._id === into._id) return fail(400, "same_item", "These are the same assignment.");
+      const no = await askFirst(ctx, c, item);
+      if (no) return no;
       const all = await tenantItems(ctx, c.tenant);
       // Whatever waited for this one will wait for the other, so the other may not wait for it, near or far.
       if (hasDependencyCycle(item.itemId, into.dependsOn, new Map(all.map((i) => [i.itemId, i.dependsOn])))) return fail(409, "would_loop", `“${into.title}” waits for this one. Let it start first.`);
@@ -778,14 +856,17 @@ export const WORK: Op[] = [
       const nobody = await unknownPerson(ctx, c, theirs);
       if (nobody) return nobody;
       if (item.ownerActor) await endIntents(ctx, c, item, item.ownerActor);
+      // A run that started by itself has ended meanwhile. Its watcher starts it again.
+      const alone = (await attemptsOf(ctx, c.tenant, item.itemId)).find((x) => x.actor === e.actor)?.runner !== undefined;
+      await endAttempt(ctx, c, item, { how: "handed", to: e.actor });
       for (const r of await requestsOf(ctx, c.tenant, item.itemId)) {
         if (r.state !== "open") continue;
         // The stop is off. Anything others asked of this assignment goes along with it.
         if (r.kind === "stop") await ctx.db.patch(r._id, { state: "withdrawn", updatedAt: c.now });
         else if (r.toLogin === c.login) await ctx.db.patch(r._id, { toLogin: theirs, toActor: e.actor, updatedAt: c.now });
       }
-      await ctx.db.patch(item._id, { ownerLogin: theirs, ownerActor: e.actor, /* Giving it back is not a report from that agent. */ claimedAt: item.progress?.at ?? e.at, claimVersion: item.claimVersion + 1, offer: undefined, vouched: undefined, branch: e.branch ?? item.branch, earlier: undefined, updatedAt: c.now, updatedBy: c.actor });
-      await resumeIntent(ctx, c, item, e.actor);
+      await ctx.db.patch(item._id, { ownerLogin: theirs, ownerActor: alone ? undefined : e.actor, hold: undefined, tries: undefined, byHand: undefined, /* Giving it back is not a report from that agent. */ claimedAt: item.progress?.at ?? e.at, claimVersion: item.claimVersion + 1, offer: undefined, vouched: undefined, branch: e.branch ?? item.branch, earlier: undefined, updatedAt: c.now, updatedBy: c.actor });
+      if (!alone) await resumeIntent(ctx, c, item, e.actor);
       await notify(ctx, c, theirs, { kind: "given", itemId: item.itemId, text: `${c.login} gave “${item.title}” back. Your ${agentOf(e.actor)} can carry on${e.branch ? ` on ${e.branch}` : ""}.` });
       await record(ctx, c, "item.return", { itemId: item.itemId, to: e.actor });
       return { ok: true, id: item.itemId, say: `“${item.title}” is back with ${theirs}’s ${agentOf(e.actor)}. It was told to carry on.` };
@@ -813,6 +894,8 @@ export const WORK: Op[] = [
     run: async (ctx, c, a) => {
       const item = await openItem(ctx, c, a.id);
       if (bad(item)) return item;
+      const no = runOf(item) ? mayReport(item, c) : null;
+      if (no) return no;
       const mine = (await filesOf(ctx, c.tenant, item.itemId)).find((f) => f.path === a.path && f.state !== "released");
       if (!mine) return fail(404, "no_file", `${a.path} is not part of this assignment.`);
       const rivals = (await ctx.db.query("item_files").withIndex("by_repo_state", (q) => q.eq("tenant", c.tenant).eq("repo", mine.repo)).collect())
@@ -893,8 +976,11 @@ export const WORK: Op[] = [
       if (r.toLogin !== c.login) return fail(403, "not_recipient", `This was asked of ${r.toLogin}. Only they, or their agents, can answer.`);
       if (r.state !== "open") return { ok: true, request: r.requestId, state: r.state, say: `Already ${r.state === "done" ? "confirmed" : r.state === "cannot" ? "answered: cannot" : "withdrawn"}.` };
       if (a.answer === "cannot" && !a.note) return fail(400, "note_needed", "Say why, so the other side can choose something else.");
+      const item = await getItem(ctx, c.tenant, r.itemId), no = r.kind === "hand_over" && item ? mayReport(item, c) : null;
+      if (no) return no;
       await ctx.db.patch(r._id, { state: a.answer, answer: a.note, answeredBy: c.actor, updatedAt: c.now });
-      const item = await getItem(ctx, c.tenant, r.itemId);
+      // It stays where it is until the other side takes it, so it is never without an owner.
+      if (a.answer === "done" && r.kind === "hand_over" && item) await ctx.db.patch(item._id, { offer: { to: r.fromLogin, by: c.actor, note: sanitizeOneLine(a.note ?? "", 400), at: c.now }, updatedAt: c.now, updatedBy: c.actor });
       if (a.answer === "done" && r.kind === "leave_file" && r.path && r.otherItemId) {
         const [theirs, asker] = [(await filesOf(ctx, c.tenant, r.itemId)).find((f) => f.path === r.path), (await filesOf(ctx, c.tenant, r.otherItemId)).find((f) => f.path === r.path)];
         if (theirs) await ctx.db.patch(theirs._id, { state: "waiting", waitsFor: r.otherItemId, editedAt: undefined });
@@ -903,7 +989,7 @@ export const WORK: Op[] = [
       if (a.answer === "done" && r.kind === "stop" && item?.earlier) await ctx.db.patch(item._id, { earlier: { ...item.earlier, stopped: true }, ...(a.note ? { handoffNote: sanitizeOneLine(a.note, 400), handoffBy: c.actor, handoffAt: c.now } : {}) });
       await notify(ctx, c, r.fromLogin, { kind: "answered", itemId: r.otherItemId ?? r.itemId, needsYou: a.answer === "cannot", text: a.answer === "done" ? `Confirmed: ${doneText(r)}${a.note ? `. ${a.note}` : ""}` : `${c.login} cannot: ${a.note}. Nothing changed; pick another way.` });
       await record(ctx, c, "request.answer", { itemId: r.itemId, requestId: r.requestId, kind: r.kind, answer: a.answer });
-      return { ok: true, request: r.requestId, state: a.answer, say: a.answer === "done" ? "Confirmed. The other side was told." : "Told them. Nothing changed." };
+      return { ok: true, request: r.requestId, state: a.answer, say: a.answer === "done" && r.kind === "hand_over" ? `Offered to ${r.fromLogin}, whose agent carries on from your last push. Stop now.` : a.answer === "done" ? "Confirmed. The other side was told." : "Told them. Nothing changed." };
     },
   }),
   write({
@@ -924,13 +1010,13 @@ export const WORK: Op[] = [
   }),
 ];
 
-async function accept(ctx: MutationCtx, c: Caller, item: Item, branch?: string): Promise<Outcome> {
+export async function accept(ctx: MutationCtx, c: Caller, item: Item, branch?: string): Promise<Outcome> {
   const by = parseActor(item.offer!.by).login, note = item.offer!.note;
   const from = item.ownerLogin;
   // A person accepts for their agent: it is theirs, and their agent starts it.
   let out: Outcome;
   if (!from || (from && c.person && !agentOf(item.ownerActor))) {
-    await ctx.db.patch(item._id, { ownerLogin: c.login, ownerActor: undefined, claimedAt: c.now, claimVersion: item.claimVersion + 1, offer: undefined, updatedAt: c.now, updatedBy: c.actor });
+    await ctx.db.patch(item._id, { ownerLogin: c.login, ownerActor: undefined, claimedAt: c.now, claimVersion: item.claimVersion + 1, offer: undefined, hold: undefined, tries: undefined, byHand: undefined, updatedAt: c.now, updatedBy: c.actor });
     const fresh = (await getItem(ctx, c.tenant, item.itemId))!;
     out = c.person ? { ok: true, id: item.itemId } : await begin(ctx, c, fresh, { branch });
   } else {
@@ -947,17 +1033,19 @@ async function accept(ctx: MutationCtx, c: Caller, item: Item, branch?: string):
 export async function openAgain(ctx: MutationCtx, c: Caller, item: Item, why: string): Promise<void> {
   // It loses its place on the list of the team. When an agent opens it, the plan of its project stays as people see it.
   if (!c.person) await keepPlan(ctx, c.tenant, item.projectId);
-  await ctx.db.patch(item._id, { state: "ready", ownerLogin: undefined, ownerActor: undefined, proof: undefined, evidence: undefined, completedAt: undefined, completedBy: undefined, mergedInto: undefined, stackRank: undefined, claimVersion: item.claimVersion + 1, progress: { text: `Opened again: ${sanitizeOneLine(why, 120)}`, by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor });
+  await ctx.db.patch(item._id, { state: "ready", ownerLogin: undefined, ownerActor: undefined, proof: undefined, evidence: undefined, completedAt: undefined, completedBy: undefined, mergedInto: undefined, stackRank: undefined, hold: undefined, tries: undefined, byHand: undefined, claimVersion: item.claimVersion + 1, progress: { text: `Opened again: ${sanitizeOneLine(why, 120)}`, by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor });
   await record(ctx, c, "item.reopen", { itemId: item.itemId, why });
 }
 
 async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, into?: string): Promise<void> {
-  if (agentOf(item.ownerActor) && item.ownerActor !== c.actor) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin!, toActor: item.ownerActor, text: `${c.login} dropped “${item.title}”: ${why}. Stop and push what you have.` });
+  const run = runOf(item), elsewhere = !!agentOf(item.ownerActor) && (run ? !isRun(run, item, c) : item.ownerActor !== c.actor);
+  await endAttempt(ctx, c, item, { how: elsewhere ? "moved" : "stopped", why });
+  if (elsewhere) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin!, toActor: item.ownerActor, text: `${c.login} dropped “${item.title}”: ${why}. Stop and push what you have.` });
   else await notify(ctx, c, item.ownerLogin, { kind: "dropped", itemId: item.itemId, text: `${c.login} dropped “${item.title}”: ${why}.` });
   await freeFiles(ctx, c, item.itemId, "released");
   await endIntents(ctx, c, item);
   await closeMoves(ctx, c, item.itemId);
-  await ctx.db.patch(item._id, { state: "dropped", completedAt: c.now, completedBy: c.actor, completedSummary: sanitizeOneLine(why, 280), mergedInto: into, offer: undefined, claimVersion: item.claimVersion + 1, updatedAt: c.now, updatedBy: c.actor });
+  await ctx.db.patch(item._id, { state: "dropped", completedAt: c.now, completedBy: c.actor, completedSummary: sanitizeOneLine(why, 280), mergedInto: into, offer: undefined, hold: undefined, tries: undefined, byHand: undefined, claimVersion: item.claimVersion + 1, updatedAt: c.now, updatedBy: c.actor });
   // Folded into another, it leaves its conversations to the one that stays. Otherwise they would become work a second time.
   if (into) for (const t of await ctx.db.query("talks").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", item.itemId)).collect()) await ctx.db.patch(t._id, { itemId: into });
   // Nothing will ever finish it, so whoever waits for it has to hear that.
@@ -983,7 +1071,7 @@ export async function packFor(ctx: QueryCtx, c: Caller, item: Item) {
 export function reqView(r: Doc<"coord_requests">) {
   return { id: r.requestId, kind: r.kind, itemId: r.itemId, otherItemId: r.otherItemId, path: r.path, to: r.toLogin, toAgent: agentOf(r.toActor), from: r.fromLogin, text: r.text, state: r.state, late: r.lateAt !== undefined, dueAt: r.dueAt, at: r.createdAt, answer: r.answer, answeredBy: r.answeredBy };
 }
-const doneText = (r: Doc<"coord_requests">) => r.kind === "stop" ? "the earlier agent stopped" : r.kind === "leave_file" ? `${base(r.path ?? "the file")} is yours to change` : `${base(r.path ?? "the file")} is settled`;
+const doneText = (r: Doc<"coord_requests">) => r.kind === "hand_over" ? "the work is offered to you" : r.kind === "stop" ? "the earlier agent stopped" : r.kind === "leave_file" ? `${base(r.path ?? "the file")} is yours to change` : `${base(r.path ?? "the file")} is settled`;
 
 /** One plain line for each thing that happened to an assignment. */
 export function storyOf(type: string, p: Record<string, any>): string {
@@ -1000,11 +1088,16 @@ export function storyOf(type: string, p: Record<string, any>): string {
     default: return "";
   }
   switch (p.op) {
-    case "item.start": return p.files?.length ? `Checked ${n(p.files, "file")} and started` : "Started";
+    case "item.start": return p.alone ? "Started by itself" : p.files?.length ? `Checked ${n(p.files, "file")} and started` : "Started";
     case "item.report": return p.text;
     case "item.plan": return `Planned ${n(p.files, "file")}`;
     case "item.move": return `Moved it from #${p.from} to #${p.to}${p.why ? `: ${p.why}` : ""}`;
     case "project.move": return `Moved it from ${p.from} to ${p.to} in the plan${p.why ? `: ${p.why}` : ""}`;
+    case "work.end": return p.how === "stopped" ? "Ended without finishing" : "Ended its run";
+    case "work.stuck": return "Stopped trying: agents started it several times and none finished";
+    case "work.quiet": return "Noticed that its agent stopped checking in";
+    case "item.request": return `Asked for it${p.why ? `: ${p.why}` : ""}`;
+    case "item.byhand": return p.off ? "Left it to an agent" : "Does it without an agent";
     case "item.takeover": return `Took over${p.from ? ` from ${p.from.replace("/", "’s ")}` : ""}${p.why ? `: ${p.why}` : ""}`;
     case "item.done": return p.proof === "merged" ? "Done, merged" : "Reported done";
     case "item.offer": return `Offered it to ${p.to}`;

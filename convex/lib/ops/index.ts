@@ -2,6 +2,8 @@
 // and agents alike, so permission and retry rules cannot differ between them.
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { notify } from "../coord";
+import { isRun, isStale, runOf } from "../claims";
+import { getItem } from "../coord";
 import { sha256Hex } from "../ids";
 import { FACT_OPS } from "./fact";
 import { GUARDS, sightOf } from "./guards";
@@ -11,6 +13,7 @@ import { approvalView, askForApproval, PEOPLE } from "./people";
 import { PLAN } from "./plan";
 import { ROADMAP } from "./roadmap";
 import { checkArgs, fail, inputSchema, opt, pick, str, usage, write, type Caller, type Op, type Outcome } from "./types";
+import { RUN } from "./run";
 import { TALK_OPS } from "./talk";
 import { TEAM } from "./team";
 import { WORK } from "./work";
@@ -38,7 +41,7 @@ const DECIDE: Op = write({
   },
 });
 
-export const ALL: Op[] = [...WORK, ...ROADMAP, ...PLAN, ...KNOW, ...FACT_OPS, ...TALK_OPS, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
+export const ALL: Op[] = [...WORK, ...RUN, ...ROADMAP, ...PLAN, ...KNOW, ...FACT_OPS, ...TALK_OPS, ...GUARDS, ...PEOPLE, ...HANDLE, ...TEAM, DECIDE];
 export const OPS = new Map(ALL.map((o) => [o.name, o]));
 
 /** Plain descriptions of every action, for command line help and tool lists. */
@@ -73,6 +76,23 @@ export class Refused extends Error {
   constructor(readonly outcome: Outcome) { super("refused"); }
 }
 
+/** What an agent may still say about work that has moved on: that it stopped, and that it would like it back. */
+const LATE = new Set(["item.stopped", "item.request", "work.keep", "work.end", "work.take"]);
+/** One place refuses what an earlier run still sends, whichever action it uses and whatever name it signs with. */
+async function staleClaim(ctx: MutationCtx, c: Caller, name: string, a: Record<string, unknown>): Promise<Outcome | null> {
+  const id = a.id ?? a.item;
+  if (id !== c.claim!.item || !/^(item|file|change|guard)\./.test(name)) return null;
+  const item = await getItem(ctx, c.tenant, c.claim!.item);
+  if (!item || !isStale(item, c)) return null;
+  return fail(409, "moved_on", `“${item.title}” has moved on since you started. Stop here, push what you have to your own branch, and say so with item.stopped.`, { owner: item.ownerLogin, do: `item.stopped ${item.itemId}` });
+}
+
+/** One run is one agent, whatever name a part of it signs with. So it cannot review its own work under another name either. */
+async function asRun(ctx: MutationCtx, c: Caller): Promise<Caller> {
+  const item = c.claim && !c.person ? await getItem(ctx, c.tenant, c.claim.item) : null, run = item && runOf(item);
+  return run && isRun(run, item, c) ? { ...c, actor: run.actor } : c;
+}
+
 export async function runWrite(ctx: MutationCtx, c: Caller, name: string, raw: unknown, key?: string): Promise<Outcome> {
   const op = OPS.get(name);
   if (!op) return unknown(name);
@@ -86,6 +106,10 @@ export async function runWrite(ctx: MutationCtx, c: Caller, name: string, raw: u
     if (prior && prior.argsHash !== argsHash) return fail(409, "key_reused", "That retry key was used for a different action.");
     if (prior) return { ...(JSON.parse(prior.resultJson) as Outcome), repeated: true } as Outcome;
   }
+  // After the receipt: a repeated call that worked the first time still gets its answer.
+  const stale = c.claim && !LATE.has(name) ? await staleClaim(ctx, c, name, checked.args) : null;
+  if (stale) return stale;
+  c = await asRun(ctx, c);
   const result = op.person && !c.person ? await askForApproval(ctx, c, op, checked.args) : await op.run(ctx, c, checked.args);
   // A refusal can come after a first write. Undo everything, then say why.
   if (!result.ok) throw new Refused(result);

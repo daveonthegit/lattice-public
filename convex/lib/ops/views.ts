@@ -6,6 +6,7 @@ import { shutRepos } from "../access";
 import {
   activeProjects, agentOf, base, byPlan, byStack, closeTo, lastHeard, openStack, presenceOf, prRef, tenantItems, unmetDeps, type Presence,
 } from "../coord";
+import { holdOf, reachable, runOf } from "../claims";
 import { coverageOf, type PartState } from "../coverage";
 import { BUILTINS } from "../guards";
 import { isClosedState } from "../projects";
@@ -27,10 +28,17 @@ export interface ItemView {
   moved?: { by: string; at: number; from: number }; prs: Array<{ ref: string; url: string }>;
   branch?: string; /** Where the earlier work is, until the new agent has reported from its own branch. */ startFrom?: string; version: number; blockedReason?: string; note?: { text: string; by: string; at: number };
   /** One for each part that was asked for, in that order: whether evidence shows it. Absent when it was asked for as one thing. */ proofs?: PartState[];
+  /** The run that started by itself. `alive`: it checks in. `ended`: it stopped in good order. */ run?: { at: number; until: number; alive: boolean; ended?: number; runner?: string };
+  /** A person does it without an agent. */ byHand?: boolean; head?: Item["head"]; tries?: number;
+  /** What starts it, when nobody is on it yet (ops/run). */ start?: Start;
   proof?: Item["proof"]; doneAt?: number; summary?: string; createdBy: string; createdAt: number;
 }
 
+/** `soon`: an agent that can start it checks in now. `waiting`: the last one that could is away. `nobody`: none ever could. `off`: the team switched it off. */
+export interface Start { how: "soon" | "waiting" | "nobody" | "off"; login?: string; agent?: string; at?: number; /** It has other work first. */ busy?: boolean }
+
 export interface World {
+  me: string;
   items: Item[]; byId: Map<string, Item>; /** Every assignment's state, also of those the viewer may not see: they still hold others up. */ states: Map<string, Pick<Item, "state">>; stack: Item[]; place: Map<string, number>;
   /** Open work of each project in the project's own order, and each one's place in it. */ plans: Map<string, Item[]>; planPlace: Map<string, number>;
   projects: Map<string, Doc<"projects">>;
@@ -64,7 +72,7 @@ export async function loadWorld(ctx: QueryCtx, c: { tenant: string; login: strin
   const waiting = new Map<string, Item[]>();
   for (const i of items.filter((o) => !isClosedState(o.state)).sort(byStack)) for (const d of new Set(i.dependsOn)) waiting.set(d, [...(waiting.get(d) ?? []), i]);
   return {
-    plans, planPlace: new Map([...plans.values()].flatMap((plan) => plan.map((i, n): [string, number] => [i.itemId, n + 1]))),
+    me: c.login, plans, planPlace: new Map([...plans.values()].flatMap((plan) => plan.map((i, n): [string, number] => [i.itemId, n + 1]))),
     waiting, items, byId: new Map(items.map((i) => [i.itemId, i])), states: new Map(all.map((i) => [i.itemId, { state: i.state }])), stack, place: new Map(stack.map((i, n) => [i.itemId, n + 1])),
     projects, files, asks, requests: requests.flat().filter((r) => r.state === "open"), prs: new Map(prs.filter((p) => !shut.has(p.repo)).map((p) => [p.url, p])),
   };
@@ -77,7 +85,7 @@ export function refTo(w: World, id: string): Ref | null {
 const refs = (w: World, ids: string[]) => ids.flatMap((id) => refTo(w, id) ?? []);
 
 export function toView(w: World, i: Item, now: number): ItemView {
-  const asked = coverageOf(i).parts;
+  const asked = coverageOf(i).parts, hold = holdOf(i);
   const presence = presenceOf(i, now);
   const waitsOn = refs(w, unmetDeps(i, w.states));
   const own = w.files.filter((f) => f.itemId === i.itemId);
@@ -104,11 +112,16 @@ export function toView(w: World, i: Item, now: number): ItemView {
     offer: i.offer, earlier: i.earlier && !i.earlier.stopped ? i.earlier : undefined, helpers: i.helpers ?? [],
     moved: i.movedBy && i.movedAt && i.movedFrom ? { by: i.movedBy, at: i.movedAt, from: i.movedFrom } : undefined,
     prs: i.linkedPrUrls.filter((url) => PR_LINK.test(url)).map((url) => ({ ref: prRef(url), url })), branch: i.branch, startFrom: startFrom(i), version: i.claimVersion,
+    ...(hold ? { run: { at: hold.at, until: hold.until, alive: reachable(hold, now), ...(hold.ended !== undefined ? { ended: hold.ended } : {}), ...(hold.login === w.me ? { runner: hold.runner } : {}) } } : {}),
+    ...(i.byHand ? { byHand: true } : {}), ...(i.head ? { head: i.head } : {}), ...(i.tries ? { tries: i.tries } : {}),
     blockedReason: i.blockedReason, ...(asked.length ? { proofs: asked.map((p) => p.state) } : {}), proof: i.proof, doneAt: i.completedAt, summary: i.completedSummary,
     note: i.handoffNote && i.handoffBy && i.handoffAt ? { text: i.handoffNote, by: i.handoffBy, at: i.handoffAt } : undefined,
     createdBy: i.createdBy, createdAt: i.createdAt,
   };
 }
+
+/** The newest commit of its open pull request has a review that asks for something. */
+export const changesAsked = (w: Pick<World, "prs">, i: Item) => i.linkedPrUrls.some((u) => { const pr = w.prs.get(u); return pr?.state === "open" && pr.reviews.some((r) => r.sha === pr.headSha && r.by !== pr.author && r.state === "changes_requested"); });
 
 export function nextOf(w: World, i: Item, now: number): Next {
   if (i.state === "done" || i.state === "dropped") return { kind: "done", text: i.state === "done" ? "Done" : "Dropped" };
@@ -129,7 +142,9 @@ export function nextOf(w: World, i: Item, now: number): Next {
     if (seen.some((r) => r.state === "approved")) return { kind: "review", text: `Merge ${pr.repo}#${pr.number}`, who: i.ownerLogin };
     return { kind: "review", text: `Review ${pr.repo}#${pr.number}` };
   }
+  if (!agentOf(i.ownerActor) && i.byHand) return { kind: "do", text: i.nextStep ?? "Done by hand", who: i.ownerLogin };
   if (!agentOf(i.ownerActor)) return { kind: "connect", text: i.nextStep ?? "No agent has started", ...(i.nextStep ? { step: true } : {}), who: i.ownerLogin };
+  if (presenceOf(i, now) === "silent" && runOf(i)) return { kind: "silent", text: "Its agent stopped checking in", who: i.ownerLogin };
   if (presenceOf(i, now) === "silent") return { kind: "silent", text: `No report for ${Math.floor((now - lastHeard(i)) / 3_600_000)}h`, who: i.ownerLogin };
   return { kind: "do", text: i.nextStep ?? (i.state === "in_review" ? "Get it reviewed" : "Keep building"), who: i.ownerLogin };
 }
