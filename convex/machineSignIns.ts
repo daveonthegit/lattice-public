@@ -16,6 +16,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { resolveSession } from "./lib/session";
+import { withLastUse } from "./lib/stamps";
 
 const MAX_LISTED = 100;
 
@@ -75,8 +76,8 @@ export async function listCore(
   ctx: QueryCtx | MutationCtx,
   args: { login: string; tenant: string; currentTokenHash?: string },
 ): Promise<MachineSignInView[]> {
-  const rows = (await ownedRows(ctx, args.login, args.tenant))
-    .filter((r) => r.revokedAt === undefined)
+  const open = (await ownedRows(ctx, args.login, args.tenant)).filter((r) => r.revokedAt === undefined);
+  const rows = (await withLastUse(ctx, open))
     .sort((a, b) => b.lastUsedAt - a.lastUsedAt)
     .slice(0, MAX_LISTED);
   return rows.map((r) => view(r, args.currentTokenHash));
@@ -105,7 +106,7 @@ export async function revokeCore(
     return { ok: false, error: "not_found" };
   }
   await ctx.db.patch(row._id, { revokedAt: args.now ?? Date.now() });
-  return { ok: true, revoked: true, target: view(row, args.currentTokenHash) };
+  return { ok: true, revoked: true, target: view((await withLastUse(ctx, [row]))[0]!, args.currentTokenHash) };
 }
 
 // -- HTTP-facing (token already verified by the router) ---------------------

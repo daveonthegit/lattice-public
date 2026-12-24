@@ -245,6 +245,31 @@ export const coordTables = {
     .index("by_repo", ["tenant", "repo"])
     .index("by_level_checkedAt", ["level", "checkedAt"]),
 
+  // What GitHub reported about access, in order. An answer that was asked for
+  // before such a report may be older than it, and is not kept (vaultSync.setAccess).
+  access_changes: defineTable({
+    tenant: v.string(),
+    n: v.number(), // counts up by one for each report about this organization
+    /** Absent: every repository, or everyone. */
+    repo: v.optional(v.string()),
+    login: v.optional(v.string()),
+    at: v.number(),
+  }).index("by_n", ["tenant", "n"]),
+
+  // Everyone in an organization, for the hourly round. Finding them reads every
+  // assignment, so that is done a few times a day (vaultSync.accessPlan).
+  rosters: defineTable({ tenant: v.string(), logins: v.array(v.string()), at: v.number() }).index("by_tenant", ["tenant"]),
+
+  // When a sign-in was last used and a repository last looked at. Kept apart from
+  // the rows they are about: almost every page reads those, and would load again
+  // each time an agent calls or nothing new was found.
+  stamps: defineTable({
+    tenant: v.string(), // "" for a sign-in without an organization
+    kind: v.union(v.literal("token"), v.literal("source")),
+    ref: v.string(), // the id of the sign-in, or the name of the repository
+    at: v.number(),
+  }).index("by_ref", ["tenant", "kind", "ref"]),
+
   // What GitHub says about a pull request, tied to exact revisions.
   pull_requests: defineTable({
     tenant: v.string(),

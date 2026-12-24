@@ -9,6 +9,7 @@ import { DAY_MS, HOUR_MS } from "../constants";
 import { makeSnippet, normalizeForSearch, resolveLink, extractLinks, tokenize } from "../knowledge";
 import { normalizeRepo, sanitizeOneLine } from "../sanitize";
 import { coverage, words } from "../similar";
+import { withLastLook } from "../stamps";
 import { atDepth, holdSecrets, minutesOf, passagesFor, ROLES, sectionsOf, slug, type Depth } from "../vault";
 import { pageRef, readingFor } from "./context";
 import { factsAnswering } from "./fact";
@@ -28,6 +29,8 @@ const readsOf = async (ctx: Db, c: Caller) =>
   new Map((await ctx.db.query("vault_reads").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).collect()).map((r) => [r.pageId, r]));
 const profileOf = (ctx: Db, c: Caller) => ctx.db.query("profiles").withIndex("by_login", (q) => q.eq("tenant", c.tenant).eq("login", c.login)).first();
 const sourcesOf = (ctx: Db, tenant: string) => ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", tenant)).collect();
+/** With the time each was last found to be up to date. */
+const looksOf = async (ctx: Db, tenant: string) => withLastLook(ctx, tenant, await sourcesOf(ctx, tenant));
 
 async function setProfile(ctx: MutationCtx, c: Caller, patch: Partial<Doc<"profiles">>) {
   const p = await profileOf(ctx, c);
@@ -142,7 +145,7 @@ export const KNOW: Op[] = [
   read({
     name: "know.home", title: "Open knowledge", args: {},
     run: async (ctx, c) => {
-      const [{ pages, can }, reads, profile, sources, w] = await Promise.all([pagesFor(ctx, c), readsOf(ctx, c), profileOf(ctx, c), sourcesOf(ctx, c.tenant), loadWorld(ctx, c)]);
+      const [{ pages, can }, reads, profile, sources, w] = await Promise.all([pagesFor(ctx, c), readsOf(ctx, c), profileOf(ctx, c), looksOf(ctx, c.tenant), loadWorld(ctx, c)]);
       const byId = new Map(pages.map((p) => [p.pageId, p]));
       const open = [...reads.values()].filter((r) => byId.has(r.pageId));
       const task = w.stack.find((i) => i.ownerLogin === c.login);
@@ -416,7 +419,7 @@ export const KNOW: Op[] = [
   read({
     name: "know.sources", title: "See connected repositories", args: {},
     run: async (ctx, c) => {
-      const [sources, can] = await Promise.all([sourcesOf(ctx, c.tenant), accessOf(ctx, c)]);
+      const [sources, can] = await Promise.all([looksOf(ctx, c.tenant), accessOf(ctx, c)]);
       return { ok: true, sources: sources.filter((s) => atLeast(can.get(s.repo), "read") || (s.connectedBy === c.login && !can.has(s.repo))).map((s) => ({ repo: s.repo, state: s.state, pages: s.pages, held: s.held, syncedAt: s.syncedAt, headSha: s.headSha, error: s.error, by: s.connectedBy })) };
     },
   }),

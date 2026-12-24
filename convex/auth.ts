@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import { askAccess } from "./lib/access";
 import { ensurePersonAndActor } from "./lib/dbHelpers";
+import { stamp } from "./lib/stamps";
 import { formatActor, normalizeLogin, sanitizeOneLine } from "./lib/sanitize";
 
 export const issueToken = internalMutation({
@@ -59,7 +60,8 @@ export const verifyToken = internalMutation({
       return null;
     }
 
-    await ctx.db.patch(record._id, { lastUsedAt: now });
+    // Not on the sign-in itself: every page that shows the team reads those.
+    await stamp(ctx, record.tenant, "token", record._id, now);
     const actor = formatActor(record.login, args.agent);
     await ensurePersonAndActor(ctx, {
       login: record.login,

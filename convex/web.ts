@@ -23,6 +23,7 @@ import {
   parseActor,
   sanitizeOneLine,
 } from "./lib/sanitize";
+import { remember } from "./lib/remember";
 import { resolveSession, type SessionState } from "./lib/session";
 import {
   loadTenantActorsForLogin,
@@ -379,7 +380,8 @@ export const session = query({
 /** Sidebar: counts, people and repos, strictly scoped to the viewer's authenticated org. */
 export const shell = query({
   args: { session: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -455,7 +457,8 @@ export const shell = query({
 /** The first screen: who is doing what, per person, strictly scoped to the viewer's org. */
 export const now = query({
   args: { session: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -762,7 +765,8 @@ export const intent = query({
 
 export const person = query({
   args: { session: v.string(), login: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -850,7 +854,8 @@ export const person = query({
 
 export const repo = query({
   args: { session: v.string(), repo: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -924,7 +929,8 @@ export const repo = query({
 
 export const asks = query({
   args: { session: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -977,7 +983,8 @@ export const asks = query({
 
 export const unannounced = query({
   args: { session: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -1035,7 +1042,8 @@ const KNOWLEDGE_Q_MAX = 120;
  */
 export const search = query({
   args: { session: v.string(), q: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -1426,7 +1434,8 @@ export const projectsList = query({
     status: v.optional(v.string()),
     repo: v.optional(v.string()),
   },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
@@ -1463,7 +1472,8 @@ export const projectsList = query({
 
 export const projectDetail = query({
   args: { session: v.string(), projectId: v.string() },
-  handler: async (ctx, args) => {
+  handler: async (base, args) => {
+    const ctx = remember(base);
     const s = await resolveSession(ctx, args.session);
     if (s.state !== "ok") return NOT_SIGNED_IN;
     const tenant = s.tenant;
