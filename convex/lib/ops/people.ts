@@ -3,7 +3,10 @@
 import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { begin, bodyOf, handlingOf, isTheirs, refuseAnswer, settled } from "../asks";
+import { factFor, talkFor } from "../shared";
+import { factQuestion, heldFor } from "./fact";
 import { exceptionsFor, sightOf, type Sight } from "./guards";
+import { waitingTalks } from "./talk";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
 import { DAY_MS, MAX_ASK_LENGTH } from "../constants";
 import { allocateAskId, appendEvent, ensurePersonAndActor } from "../dbHelpers";
@@ -62,15 +65,21 @@ export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">
     project = item.projectId;
   }
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
+  // Asked for by an agent when it could see the facts. Whoever cannot see every one of them now is not asked, and is not told.
+  const about = a.op.startsWith("fact.") ? await factQuestion(ctx, c, a.op, args, sight.reach, a.state === "open") : undefined;
+  if (about === null) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
   // The stored text quotes the beginning. Nobody should agree to something they have not read whole.
-  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: args.id as string } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : "Agree") };
+  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: args.id as string } : {}), id: a.approvalId, op: a.op, text: about?.text ?? a.text, why: about ? about.why : a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : "Agree") };
 }
 
 /** News about a safeguard, a page or a request is closed with the thing it is about. */
-async function newsOpen(ctx: QueryCtx, c: Caller, sight: Sight, link?: string): Promise<boolean> {
+async function newsOpen(ctx: QueryCtx, c: Caller, sight: Sight, link?: string): Promise<boolean | { talk: string }> {
   const repo = link?.match(/^\/safeguards\/repos\/(.+)/)?.[1];
   if (repo) return sight.repo(repo);
+  const fact = link?.match(/\/knowledge(?:\/facts)?\?fact=(\w+)$/)?.[1], talk = link?.match(/^\/p\/[^/]+\/talk\/(\w+)$/)?.[1];
+  if (fact) return !!(await factFor(ctx, c, fact, sight.reach));
+  if (talk) { const t = await talkFor(ctx, c, talk, sight.reach); return !!t && { talk: t.title }; }
   const [, kind, id] = link?.match(/^\/(safeguards|knowledge\/page|approvals)\/([^/?#]+)/) ?? [];
   if (!kind) return true;
   if (kind === "safeguards") return sight.guard(id);
@@ -79,7 +88,9 @@ async function newsOpen(ctx: QueryCtx, c: Caller, sight: Sight, link?: string): 
   return !!row && !!(await approvalView(ctx, c, row, sight));
 }
 
-const noticeView = (n: Doc<"notices">, c: Caller) => ({ id: n._id as string, kind: n.kind, text: n.text, itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined || (c.person && n.actor === c.actor), by: n.actor, ...(n.needsYou ? { needsYou: true } : {}) });
+/** News of a conversation is stored without its name: that is often somebody’s first sentence, and they can take it back. */
+const newsText = (n: Doc<"notices">, open: Awaited<ReturnType<typeof newsOpen>>) => (typeof open === "object" ? n.text.replace("a conversation", () => `“${open.talk}”`) : n.text);
+const noticeView = (n: Doc<"notices">, c: Caller, open: Awaited<ReturnType<typeof newsOpen>> = true) => ({ id: n._id as string, kind: n.kind, text: newsText(n, open), itemId: n.itemId, link: n.link, at: n.at, read: n.readAt !== undefined || (c.person && n.actor === c.actor), by: n.actor, ...(n.needsYou ? { needsYou: true } : {}) });
 
 /** `seen` is the work as this caller sees it, where that was loaded already. */
 export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
@@ -100,7 +111,7 @@ export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
   const over = (n: Doc<"notices">) => n.kind === "guard" && n.needsYou && !!n.link && begun.has(n.link);
   const news = async (rows: Doc<"notices">[]) => {
     const told = await Promise.all(rows.map((n) => newsOpen(ctx, c, sight, n.link)));
-    return rows.filter((n, k) => told[k] && (!n.itemId || see.has(n.itemId)) && !over(n)).map((n) => noticeView(n, c));
+    return rows.flatMap((n, k) => (told[k] && (!n.itemId || see.has(n.itemId)) && !over(n) ? [noticeView(n, c, told[k])] : []));
   };
   // What is not read yet is counted in full, however far back it is.
   const unreadRows = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(500);
@@ -109,8 +120,9 @@ export async function needsYou(ctx: QueryCtx, c: Caller, seen?: World) {
   // A person's own work that stands still until they do something. An agent hears of it when it asks for work.
   const w = c.person ? seen ?? await loadWorld(ctx, c) : null;
   const yours = w?.stack.filter((i) => i.ownerLogin === c.login).flatMap((i) => { const { kind } = nextOf(w, i, c.now); return kind === "connect" || kind === "silent" ? [{ id: i.itemId, n: w.place.get(i.itemId) ?? null, title: i.title, kind }] : []; });
+  const [talks, held] = await Promise.all([waitingTalks(ctx, c, sight.reach), heldFor(ctx, c, sight.reach)]);
   return {
-    ...(yours?.length ? { yours } : {}),
+    ...(yours?.length ? { yours } : {}), talks, held,
     exceptions: await exceptionsFor(ctx, c),
     asks: [...mineAsks, ...asks].map((a) => ({ ...askView(a, c.login), about: about(a.ref) })).filter((a) => a.can === "answer" || a.can === "settle"),
     requests: requests.filter((r) => see.has(r.itemId) && (c.person || !r.toActor || r.toActor === c.actor))
@@ -129,7 +141,7 @@ export const PEOPLE: Op[] = [
     name: "inbox.list", title: "See what needs you", core: true, args: {},
     run: async (ctx, c) => {
       const n = await needsYou(ctx, c);
-      const here = n.asks.length + n.requests.length + n.offers.length + (n.yours?.length ?? 0), decide = n.approvals.filter((a) => a.mine).length + n.exceptions.length;
+      const here = n.asks.length + n.requests.length + n.offers.length + n.talks.length + (n.yours?.length ?? 0), decide = n.approvals.filter((a) => a.mine).length + n.exceptions.length + n.held.length;
       return { ok: true, at: c.now, ...n, ...(c.person ? {} : { forPerson: decide, say: `${here ? `${here} ${here === 1 ? "thing waits" : "things wait"} for your answer.` : "Nothing waits for your answer."}${decide ? ` ${decide} more ${decide === 1 ? "is" : "are"} for ${c.login} to decide, on the web page.` : ""}` }), count: here + (c.person ? decide : 0), unread: n.unread };
     },
   }),
@@ -138,7 +150,7 @@ export const PEOPLE: Op[] = [
     run: async (ctx, c, a) => {
       const from = a.after ? readCursor(a.after) : undefined, limit = sizeOf(a.limit), fits = matcher(a.q);
       if (from === null || (from && (typeof from[0] !== "number" || typeof from[1] !== "number"))) return badCursor();
-      const [sight, can] = await Promise.all([sightOf(ctx, c), maySee(ctx, c)]), out: ReturnType<typeof noticeView>[] = [], opens = new Map<string, boolean>();
+      const [sight, can] = await Promise.all([sightOf(ctx, c), maySee(ctx, c)]), out: ReturnType<typeof noticeView>[] = [], opens = new Map<string, Awaited<ReturnType<typeof newsOpen>>>();
       let last: Doc<"notices"> | undefined, looked = 0;
       const rows = ctx.db.query("notices").withIndex("by_login", (q) => { const mine = q.eq("tenant", c.tenant).eq("login", c.login); return from ? mine.lte("at", from[0] as number) : mine; }).order("desc");
       for await (const n of rows) {
@@ -148,7 +160,7 @@ export const PEOPLE: Op[] = [
         if (!fits(n.text, n.actor) || (n.itemId && !can(n.itemId))) continue;
         const key = n.link ?? "", open = opens.get(key) ?? (await newsOpen(ctx, c, sight, n.link));
         opens.set(key, open);
-        if (open) out.push(noticeView(n, c));
+        if (open) out.push(noticeView(n, c, open));
       }
       return { ok: true, at: c.now, notices: out };
     },
@@ -159,7 +171,9 @@ export const PEOPLE: Op[] = [
       const unread = await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).take(501);
       const hit = unread.slice(0, 500).filter((n) => !a.ids || a.ids.includes(n._id));
       for (const n of hit) await ctx.db.patch(n._id, { readAt: c.now });
-      return { ok: true, seen: hit.length, say: hit.length ? `Marked ${hit.length} as read.${!a.ids && unread.length > 500 ? " There are more; do it again." : ""}` : "Nothing new." };
+      // News about something closed is not counted: a number would already tell of it.
+      const can = await maySee(ctx, c), sight = await sightOf(ctx, c), seen = (await Promise.all(hit.map(async (n) => (!n.itemId || can(n.itemId)) && !!(await newsOpen(ctx, c, sight, n.link))))).filter(Boolean).length;
+      return { ok: true, seen, say: seen ? `Marked ${seen} as read.${!a.ids && unread.length > 500 ? " There are more; do it again." : ""}` : "Nothing new." };
     },
   }),
   write({
@@ -168,7 +182,7 @@ export const PEOPLE: Op[] = [
     run: async (ctx, c) => {
       const can = await maySee(ctx, c), sight = await sightOf(ctx, c);
       const fresh = (await ctx.db.query("notices").withIndex("by_unread", (q) => q.eq("tenant", c.tenant).eq("login", c.login).eq("readAt", undefined)).order("desc").take(200)).filter((n) => n.toldAgentAt === undefined && n.actor !== c.actor && (!n.itemId || can(n.itemId)));
-      const told = await Promise.all(fresh.map((n) => newsOpen(ctx, c, sight, n.link))), unread = fresh.filter((_, i) => told[i]).reverse().slice(0, 12);
+      const told = await Promise.all(fresh.map((n) => newsOpen(ctx, c, sight, n.link))), unread = fresh.flatMap((n, i) => (told[i] ? [{ ...n, text: newsText(n, told[i]!) }] : [])).reverse().slice(0, 12);
       for (const n of unread) await ctx.db.patch(n._id, { toldAgentAt: c.now });
       const open = (await ctx.db.query("coord_requests").withIndex("by_to", (q) => q.eq("tenant", c.tenant).eq("toLogin", c.login).eq("state", "open")).collect()).filter((r) => (!r.toActor || r.toActor === c.actor) && can(r.itemId));
       return { ok: true, news: unread.map((n) => ({ text: n.text, itemId: n.itemId })), requests: open.map((r) => ({ id: r.requestId, text: r.text, itemId: r.itemId })) };

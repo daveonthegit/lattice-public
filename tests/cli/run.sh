@@ -681,6 +681,14 @@ check "--json asks for the record, not the short answer" "$(jqlast '.body.op=="s
 out="$("$LATTICE" item join w7k2p undoable)"
 undo="$(sed -n 's/^undo: lattice //p' <<<"$out")"; eval "\"\$LATTICE\" $undo" >/dev/null
 check "undo is a command that can be typed as it stands" "$([ -n "$undo" ] && jqlast '.body.op=="item.join" and .body.args.part=="it\u0027s; $(id)"' && echo 0 || echo 1)" "$out"
+"$LATTICE" fact share "A tablet keeps 200 articles" --about Tablets --project pay --unsure "Alex was thinking aloud" >/dev/null
+check "fact share sends what is known, and why its person has to decide" "$(jqlast '.path=="/api/act" and .body.op=="fact.share" and .body.args=={text:"A tablet keeps 200 articles",about:"Tablets",project:"pay",unsure:"Alex was thinking aloud"} and (.body.key|length)>5' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" fact list tablets --check >/dev/null
+check "fact list searches, and can show only what someone should look at" "$(jqlast '.path=="/api/read" and .body.op=="fact.list" and .body.args=={q:"tablets",check:true}' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" talk start pay "Do we keep the pictures?" --to sam >/dev/null
+check "talk start asks a person in a project" "$(jqlast '.body.op=="talk.start" and .body.args=={project:"pay",text:"Do we keep the pictures?",to:"sam"}' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" talk work t7k2pq --join w7k2p >/dev/null
+check "talk work joins a conversation to work there is" "$(jqlast '.body.op=="talk.work" and .body.args=={talk:"t7k2pq",join:"w7k2p"}' && echo 0 || echo 1)" "$(last)"
 out="$("$LATTICE" item joim w7k2p 2>&1)"; rc=$?
 check "a mistyped action gets the nearest one" "$([ $rc = 1 ] && [[ "$out" == *"no action item.joim. Did you mean: lattice item join?"* ]] && echo 0 || echo 1)" "$out"
 out="$("$LATTICE" stak list 2>&1)"; rc=$?

@@ -6,7 +6,7 @@
   --font: -apple-system, BlinkMacSystemFont, "Public Sans", ui-sans-serif, sans-serif;
   --mono: ui-monospace, "SF Mono", "JetBrains Mono", monospace;
   --r: 12px; --r-sm: 8px;
-  --bg: #f4f5f9; --panel: #ffffff; --raised: #ffffff; --bar: rgba(250, 250, 253, .8); --side-bg: #ffffff;
+  --bg: #f4f5f9; --panel: #ffffff; --raised: #ffffff; --bar: rgba(250, 250, 253, .8); --sheet-bar: rgba(255, 255, 255, .82); --side-bg: #ffffff;
   --hover: #f6f8fc; --sel: #eaf2fe; --line: #e6e6eb; --line-2: #d3d3da; --line-3: #8a8a92;
   --fg: #1d1d1f; --fg-soft: #37373c; --fg-2: #515157; --fg-3: #67676e; --on-fg: #ffffff;
   --accent: #0071e3; --accent-btn: #0071e3; --accent-btn-hover: #0062c5; --on-accent: #ffffff; --link: #0062cc; --link-line: #a9cbf3; --focus-ring: rgba(0, 113, 227, .2);
@@ -28,7 +28,7 @@
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #161619; --panel: #1f1f23; --raised: #2a2a2f; --bar: rgba(31, 31, 35, .78); --side-bg: #18181c;
+    --bg: #161619; --panel: #1f1f23; --raised: #2a2a2f; --bar: rgba(31, 31, 35, .78); --sheet-bar: rgba(31, 31, 35, .82); --side-bg: #18181c;
     --hover: #29292e; --sel: #26364d; --line: #35353b; --line-2: #4a4a52; --line-3: #85858f;
     --fg: #f5f5f7; --fg-soft: #dcdce1; --fg-2: #c2c2c9; --fg-3: #a5a5ae; --on-fg: #17171a;
     --accent: #4aa3ff; --accent-btn: #0a6fdc; --accent-btn-hover: #2380e6; --link: #86bfff; --link-line: #3e6695; --focus-ring: rgba(74, 163, 255, .28);
@@ -47,6 +47,6 @@
     --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M4 7.2l2 2 4-4.4' fill='none' stroke='%2317171a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   }
 }
-@media (prefers-contrast: more) { :root { --line: #a9a9b2; --line-2: #6f6f78; --fg-3: #4a4a50; --fg-2: #37373c; --bar: var(--panel); } }
+@media (prefers-contrast: more) { :root { --line: #a9a9b2; --line-2: #6f6f78; --fg-3: #4a4a50; --fg-2: #37373c; --bar: var(--panel); --sheet-bar: var(--panel); } }
 @media (prefers-contrast: more) and (prefers-color-scheme: dark) { :root { --line: #6a6a75; --line-2: #9a9aa5; --fg-3: #cfcfd6; --fg-2: #e2e2e7; } }
-@media (prefers-reduced-transparency: reduce) { :root { --bar: var(--panel); } }
+@media (prefers-reduced-transparency: reduce) { :root { --bar: var(--panel); --sheet-bar: var(--panel); } }

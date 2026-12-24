@@ -16,6 +16,7 @@ import { ProjectsPage } from "./pages/Projects";
 import { SignInsPage } from "./pages/SignIns";
 import { ChangePage } from "./pages/Changes";
 import { ApprovalPage } from "./pages/ForYou";
+import { FactsPage } from "./pages/Facts";
 import { ReaderPage } from "./pages/Reader";
 import { ProjectsRoad, RoadmapPage } from "./pages/Roadmap";
 import { AutomationsPage, ChangesPage, ProfilePage, ResultsPage, SafeguardPage, SafeguardsPage } from "./pages/Safeguards";
@@ -44,6 +45,8 @@ export function App() {
                 <Route path="work" element={<HomePage list />} />
                 <Route path="p/:projectId" element={<ProjectPage />} />
                 <Route path="p/:projectId/a/:id" element={<ProjectPage />} />
+                <Route path="p/:projectId/talk" element={<ProjectPage tab="talk" />} />
+                <Route path="p/:projectId/talk/:talkId" element={<ProjectPage tab="talk" />} />
                 <Route path="p/:projectId/knowledge" element={<ProjectPage tab="knowledge" />} />
                 <Route path="p/:projectId/people" element={<ProjectPage tab="people" />} />
                 <Route path="a/:id" element={<HomePage list />} />
@@ -73,6 +76,7 @@ export function App() {
                 <Route path="unannounced" element={<LoosePage />} />
                 <Route path="knowledge" element={<VaultHome />} />
                 <Route path="knowledge/page/:id" element={<ReaderPage />} />
+                <Route path="knowledge/facts" element={<FactsPage />} />
                 <Route path="knowledge/pages" element={<VaultPages />} />
                 <Route path="knowledge/map" element={<VaultMap />} />
                 <Route path="knowledge/changes" element={<VaultChanges />} />

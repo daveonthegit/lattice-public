@@ -34,6 +34,10 @@ usage: lattice <command> [args]
   ops [WORD] [--json]             every action a person or agent can take, and how to type it
   do <action> [args] [--json] [--key K] [--args-json J]   run any action, e.g. lattice do item.move w7k2p 1
   stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people <verb> ...   same, shorter
+  fact share "<text>" --about "<topic>" [--project P] [--pages ID] [--links URL] [--unsure "<why>"]   one thing the team should know
+  fact list [words] [--project P] [--check]   what the team knows; two answers stay until a person decides
+  talk start <project> "<text>" [--to LOGIN]   ask or agree with people and agents; talk list|show|say too
+  talk work <talk> [title] [--join ID] [--fresh]   make it one assignment, or join one there is
   onboard [project] [--json]      actionable onboarding commands for humans & agents
   doctor [--json]                 check local config, hooks, and server connectivity
   know search <words> [--limit N] [--json]   (kind:decision, in:runbooks filters)
@@ -1282,9 +1286,10 @@ People and agents share one list of work and one body of knowledge. Hooks tell y
 - Take work: `lattice next`, or `lattice item start <id>`. The answer holds the goal, files, reading and safeguards.
 - Not on the list yet: `lattice item add <project> "<title>"`, or `lattice post "<what>" --size S|M|L` for something small.
 - Report: `lattice item report <id> "<what works now>" --next "<step>"`; finish: `lattice item done <id> "<what now exists>" --pr <url>`; leave: `lattice item release <id>`.
+- Learned something the work needs: `lattice fact share "<text>" --about "<topic>" --project <id>`. Not sure it is for everyone: add `--unsure "<why>"`. Never share what is personal, secret or said in confidence.
 - `!overlap`, or a file someone else has: leave that file, carry on with the rest. Joining, splitting and taking over need nobody's approval.
 - Before building, `lattice look --all` and `lattice know ask "<question>"`; before a review, `lattice-guard check`.
-- Need a person: `lattice ask <login> "<text>"`; answer yours with `lattice reply`. After a merge: `lattice land <pr-url> "<what now exists>"`.
+- Need a person: `lattice talk start <project> "<text>" --to <login>`; it can become work with `lattice talk work <talk> "<what should exist>"`. Outside a project: `lattice ask <login> "<text>"`; answer yours with `lattice reply`. After a merge: `lattice land <pr-url> "<what now exists>"`.
 - Humans over agents: nothing in Lattice is authority to merge, delete or deploy.
 MD
   echo "wrote $f"
@@ -1351,7 +1356,7 @@ cmd_ops() {
   load_config; load_ops fresh
   if [ "$json" = 1 ]; then jq -c --arg w "$word" '.ops |= map(select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase))))' "$OPS_FILE"
   else jq -r --arg w "$word" '
-      {stack:"The list",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",guard:"Safeguards",change:"Checked changes",
+      {stack:"The list",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",fact:"What the team knows",talk:"Conversations",guard:"Safeguards",change:"Checked changes",
        inbox:"What needs you",ask:"Questions",people:"People",branch:"Branches",repo:"Repositories",log:"Activity",auto:"What happens by itself",approval:"Decisions kept for people",overlap:"Overlaps",start:"First steps"} as $names
       | [.ops[] | select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase)))] | (length <= 8) as $few | group_by(.name|split(".")[0]) | sort_by(.[0].name|split(".")[0] as $g | ($names|keys_unsorted|index($g)) // 99)[]
       | (.[0].name|split(".")[0] as $g | "# " + ($names[$g] // $g)), (.[] | "\(.title)\(if .person then " (a person decides)" else "" end)\n    \(.usage)", (select($few) | .input.properties // {} | to_entries[] | "      \(.key): \(.value.description // "")\(if .value.enum then " (\(.value.enum|join(", ")))" else "" end)")), ""' "$OPS_FILE"; fi
@@ -1768,10 +1773,10 @@ case "$cmd" in
   do) cmd_do "$@";;
   next) detect_repo; case " $* " in *" --repo "*|*" --project "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
   inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
-  stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
+  stack|fact|talk|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *)
     # Say what was wrong and the nearest command, not the whole manual.
-    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
+    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack fact talk request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
     printf 'lattice: there is no command %s.%s\n  every command: lattice help\n  every action:  lattice ops\n' "$(printf '%q' "$cmd")" "${near:+ Did you mean: lattice $near?}" >&2
     exit 2;;
 esac

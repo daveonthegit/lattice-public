@@ -10,9 +10,10 @@ import { copyText } from "../format";
 import { Look, More, NoMatch, Pick, useLook, useParts, useShown } from "../lists";
 import { useAct, useBusy, useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
+import { Facts, From, type FactView } from "./Facts";
 
 export function VaultNav() {
-  return <nav className="subnav" aria-label="Knowledge">{[["/knowledge", "Home"], ["/knowledge/pages", "Pages"], ["/knowledge/map", "Map"], ["/knowledge/changes", "Changes"], ["/knowledge/history", "Yours"], ["/knowledge/sources", "Sources"]].map(([to, name]) => <NavLink key={to} to={to!} end>{name}</NavLink>)}</nav>;
+  return <nav className="subnav" aria-label="Knowledge">{[["/knowledge", "Home"], ["/knowledge/facts", "Facts"], ["/knowledge/pages", "Pages"], ["/knowledge/map", "Map"], ["/knowledge/changes", "Changes"], ["/knowledge/history", "Yours"], ["/knowledge/sources", "Sources"]].map(([to, name]) => <NavLink key={to} to={to!} end>{name}</NavLink>)}</nav>;
 }
 
 interface Home {
@@ -50,6 +51,7 @@ function HomeBody({ h }: { h: Home }) {
     <div className="vcols">
       <div>
         {h.reading[0] ? <Link className="carry" to={pageUrl(h.reading[0].id)}><span className="quiet">Continue reading</span><b>{h.reading[0].title}</b><span className="carrybar"><i style={{ transform: `scaleX(${h.reading[0].progress})` }} /></span><span className="quiet">{h.reading[0].left} min left</span></Link> : null}
+        <Facts few={3} />
         {h.task && h.task.reading.length ? <section className="vsec"><h2>For your assignment</h2><p className="hint"><Link className="lnk" to={`/a/${h.task.id}`}>{h.task.n ? `#${h.task.n} ` : ""}{h.task.title}</Link><span className="nowrap">{unread.length ? ` · ${h.task.minutes} min to read` : " · all read"}</span></p>{h.task.reading.map((p) => <PageRow key={p.id} p={p} because={p.because} done={p.read} lead />)}</section>
           : next ? <section className="vsec"><h2>Read this first</h2>{h.start.path.filter((p) => !p.done).slice(0, 3).map((p) => <PageRow key={p.id} p={p} because={p.because} lead />)}</section> : null}
         <div className="shelves">{h.shelves.map((s) => <section key={s.key} className="vsec"><h2>{s.title}{s.count > s.pages.length ? <>{" "}<span className="n">{s.count}</span></> : null}</h2>{s.pages.map((p) => <PageRow key={p.id} p={p} />)}{s.count > s.pages.length ? <Link className="lnk small" to={`/knowledge/pages?shelf=${s.key}`}>All {s.count} pages</Link> : null}</section>)}</div>
@@ -68,8 +70,8 @@ const QUESTION = /\?$|^(how|why|what|where|when|who|which|can|does|do|is|are|sho
 interface Found { page: PageRef; section: string; title: string; text: string }
 function Results({ q, go }: { q: string; go: number }) {
   const late = useDeferredValue(q), [kind, setKind] = useState(""), p = useParts<PageRef & { snippet: string }>("know.search", { q: late, ...(kind ? { kind } : {}) }, (x) => x.results as Array<PageRef & { snippet: string }>), r = p.first, act = useAct(), [busy, run] = useBusy();
-  const [answer, setAnswer] = useState<{ q: string; found: Found[]; files?: string[] } | null>(null), [kinds, setKinds] = useState<{ q: string; all: string[] }>({ q: "", all: [] });
-  const ask = () => run(async () => { const a = await act("know.ask", { text: q }, { quiet: true }); if (a.ok) setAnswer({ q, found: a.found, files: a.files }); });
+  const [answer, setAnswer] = useState<{ q: string; found: Found[]; files?: string[]; facts?: FactView[] } | null>(null), [kinds, setKinds] = useState<{ q: string; all: string[] }>({ q: "", all: [] });
+  const ask = () => run(async () => { const a = await act("know.ask", { text: q }, { quiet: true }); if (a.ok) setAnswer({ q, found: a.found, files: a.files, facts: a.facts }); });
   // Enter asks, when what was typed is a question.
   const asked = useRef(go);
   useEffect(() => { if (go === asked.current && go === 0) return; asked.current = go; if (go && QUESTION.test(q)) void ask(); }, [go]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -79,7 +81,7 @@ function Results({ q, go }: { q: string; go: number }) {
   useEffect(() => { setKind(""); }, [late]);
   return (
     <div className="results">
-      {answer?.q === q ? <Answer found={answer.found} files={answer.files} q={q} /> : QUESTION.test(q) ? <button className="askline" aria-disabled={busy} onClick={() => void ask()}><Icon name="chat-round-line" /><span><b>{busy ? "Looking in the pages…" : "Answer this from the pages"}</b><span className="quiet">Quoted, with the page it comes from</span></span><Icon name="alt-arrow-right" size="sm" /></button> : null}
+      {answer?.q === q ? <Answer found={answer.found} files={answer.files} facts={answer.facts} q={q} /> : QUESTION.test(q) ? <button className="askline" aria-disabled={busy} onClick={() => void ask()}><Icon name="chat-round-line" /><span><b>{busy ? "Looking in the pages…" : "Answer this from the pages"}</b><span className="quiet">Quoted, with the page it comes from</span></span><Icon name="alt-arrow-right" size="sm" /></button> : null}
       {!r ? <Waiting rows={4} label="Searching" /> : !r.ok ? <Empty title="The search did not work"><p>{r.say}</p></Empty> : list.length || kind ? <>
         <div className="reshead"><h2>{answer?.q === q && !answer.found.length && !answer.files?.length ? "Not close matches, but they share a word" : count(p.total ?? list.length, "page")}</h2>{known.length > 1 || kind ? <div className="chips"><button aria-pressed={!kind} onClick={() => setKind("")}>All</button>{known.map((k) => <button key={k} aria-pressed={kind === k} onClick={() => setKind(k)}>{kindName(k)}</button>)}</div> : null}</div>
         {list.map((p) => <div key={p.id} className="hit"><PageRow p={p} /><p className="snip">{p.snippet.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*#|]/g, "")}</p></div>)}<More p={p} one="page" /></> : <NoAnswer q={q} />}
@@ -88,9 +90,9 @@ function Results({ q, go }: { q: string; go: number }) {
 }
 
 /** Words cut from pages, never rewritten, each with a way back to where it stands. */
-export function Answer({ found, q, files = [] }: { found: Found[]; q: string; files?: string[] }) {
-  if (!found.length && !files.length) return <NoAnswer q={q} />;
-  return <section className="answerbox" aria-label="Answer">{files.length ? <><p className="quiet small">Files this page describes</p><ul className="qfiles">{files.map((f) => <li key={f} className="mono">{f}</li>)}</ul></> : null}{found.length ? <p className="quiet small">From the pages you can open</p> : null}{found.map((f, n) => <blockquote key={n}><p>{f.text}</p><footer><Link className="lnk" to={`${pageUrl(f.page.id)}#${f.section}`}>{f.page.title}{f.title && f.title !== f.page.title ? `, “${f.title}”` : ""}</Link>{f.page.status === "stale" ? <span className="trust t-stale">May be out of date</span> : null}</footer></blockquote>)}</section>;
+export function Answer({ found, q, files = [], facts = [] }: { found: Found[]; q: string; files?: string[]; /** Sentences the team shared. They come first, being shorter. */ facts?: FactView[] }) {
+  if (!found.length && !files.length && !facts.length) return <NoAnswer q={q} />;
+  return <section className="answerbox" aria-label="Answer">{facts.length ? <div className="answerfacts"><p className="quiet small">What the team knows</p><ul>{facts.map((f) => <li key={f.id}><Link to={`${f.project ? `/p/${f.project}/knowledge` : "/knowledge/facts"}?fact=${f.id}`}>{f.text}</Link><From f={f} now={Date.now()} />{f.standing === "disputed" ? <p className="factwhy"><Icon name="danger-triangle" size="sm" /><span><b>There is another answer.</b> Nobody has decided yet.</span></p> : null}</li>)}</ul></div> : null}{files.length ? <><p className="quiet small">Files this page describes</p><ul className="qfiles">{files.map((f) => <li key={f} className="mono">{f}</li>)}</ul></> : null}{found.length ? <p className="quiet small">From the pages you can open</p> : null}{found.map((f, n) => <blockquote key={n}><p>{f.text}</p><footer><Link className="lnk" to={`${pageUrl(f.page.id)}#${f.section}`}>{f.page.title}{f.title && f.title !== f.page.title ? `, “${f.title}”` : ""}</Link>{f.page.status === "stale" ? <span className="trust t-stale">May be out of date</span> : null}</footer></blockquote>)}</section>;
 }
 function NoAnswer({ q }: { q: string }) {
   return <Empty title="No page you can open answers this"><p>An agent can look in the code and answer from there, or you can ask a teammate.</p><Link className="btn" to={`/asks?new=1&text=${encodeURIComponent(q)}`}>Ask a teammate</Link></Empty>;

@@ -12,6 +12,7 @@ import { inline } from "../Markdown";
 import { useRead, useSteady, useTitle } from "../ops";
 import { Proof, Seat, type ShownPart } from "../Proof";
 import { Icon } from "../ui";
+import { Doubt, From, useVoice, Voice, type FactView } from "./Facts";
 import { Ask, Decide, type Inbox } from "./ForYou";
 import { NextLine } from "./Stack";
 import { ChangeCheck, type Change } from "./Changes";
@@ -22,6 +23,7 @@ interface Shown {
   requests: Array<{ id: string; kind: string; to: string; from: string; text: string; state: string; late: boolean; at: number; answer?: string; mine: boolean; itemId: string }>;
   prs: Array<{ ref: string; url: string; state: string }>; unresolved?: string[]; /** Each thing the request asks for, and what shows it. */ parts?: ShownPart[];
   reading: Array<PageRef & { because: string }>; readingMinutes: number; guards: Array<{ id: string; title: string; remedy: string; level: string }>;
+  /** The conversations it came from, and what is known about it. */ talks: Array<{ id: string; title: string; project: string; by: string; at: number; lines: number; last?: { by: string; text: string } }>; known: Array<FactView & { use?: false; because?: string }>;
 }
 type Told = { id: string; at: number; by: string; op: string; state?: string; text: string; said?: boolean };
 type Mode = "offer" | "give" | "release" | "takeover" | "join" | "edit" | "wait" | "split" | "merge" | "done" | "drop" | "ask" | "reopen" | null;
@@ -82,7 +84,7 @@ function Holder({ i, now }: { i: ItemView; now: number }) {
 const Fact = ({ name, children }: { name: string; children: ReactNode }) => <div><dt>{name}</dt><dd>{children}</dd></div>;
 
 function Body({ d, inPlan }: { d: Shown; inPlan?: boolean }) {
-  const { viewer } = useApp(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, inbox = useRead<Inbox>("inbox.list");
+  const { viewer } = useApp(), voice = useVoice(), who = useWho(), whose = useWhose(), named = useNamed(), i = d.item, now = d.at, inbox = useRead<Inbox>("inbox.list");
   const [mode, setMode] = useState<Mode>(null);
   const closed = i.state === "done" || i.state === "dropped";
   const facts = (
@@ -119,6 +121,8 @@ function Body({ d, inPlan }: { d: Shown; inPlan?: boolean }) {
       {d.parts ? <Proof parts={d.parts} now={now} closed={closed} /> : inPlan && !closed ? <OneThing d={d} /> : null}
       {inPlan ? i.shared.filter((s) => !s.both).map((s) => <SharedCard key={s.path} s={s} i={i} />) : null}
       {inPlan && d.parts && i.brief ? <section className="dsec folds"><Fold title="The whole request"><Brief text={i.brief} /></Fold></section> : null}
+      {d.talks.length ? <section className="dsec"><h3>{d.talks.length === 1 ? "Where it came from" : "Conversations about it"}</h3><ul className="talklist">{d.talks.map((t) => <li key={t.id}><Link className="talkrow" to={`/p/${t.project}/talk/${t.id}`}><Voice by={t.last?.by ?? t.by} /><span><b>{t.title}</b><small>{t.last ? `${voice(t.last.by)}: ${t.last.text.replace(/[`*]/g, "")}` : ""}</small></span><Icon name="alt-arrow-right" size="sm" /></Link></li>)}</ul></section> : null}
+      {d.known.length && !closed ? <section className="dsec"><h3>What to know</h3><ul className="toknow">{d.known.map((f) => <li key={f.id} ><Link to={`${f.project ? `/p/${f.project}/knowledge` : "/knowledge/facts"}?fact=${f.id}`}>{f.text}</Link><From f={f} now={now} />{f.because !== undefined ? <p className="factwhy"><Icon name="danger-triangle" size="sm" /><span><b>There is another answer.</b> Agents use this one for now. <Link className="lnk" to={`${f.project ? `/p/${f.project}/knowledge` : "/knowledge/facts"}?fact=${f.id}`}>Compare and decide</Link></span></p> : f.use === false ? <p className="factwhy plainwhy">The other answer. Not used for now.</p> : <Doubt f={f} />}</li>)}</ul></section> : null}
       {d.reading.length && !closed ? <section className="dsec"><h3>Read first <span>{d.readingMinutes} min</span></h3><p className="hint">The agent that takes this gets the same pages.</p>{d.reading.map((p) => <PageRow key={p.id} p={p} because={p.because} />)}</section> : null}
       <Checks d={d} />
       {inPlan ? <section className="dsec"><h3>Where it is</h3>{facts}</section> : null}

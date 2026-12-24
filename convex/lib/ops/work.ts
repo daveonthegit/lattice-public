@@ -294,13 +294,13 @@ export const WORK: Op[] = [
   }),
   read({
     name: "item.find", title: "Find an assignment by its words", core: true, typed: ["q"],
-    args: { q: LOOK, state: opt(pick("Open work if left out", ["open", "closed", "any"])), repo: opt(str("Put this repository first")), not: opt(str("Leave this assignment out", 40)), ...paging(20) },
+    args: { q: LOOK, state: opt(pick("Open work if left out", ["open", "closed", "any"])), repo: opt(str("Put this repository first")), project: opt(str("Only from this project", 80)), not: opt(str("Leave this assignment out", 40)), ...paging(20) },
     run: async (ctx, c, a) => {
       const w = await loadWorld(ctx, c), fits = matcher(a.q), want = (a.q ?? "").trim(), state = a.state ?? "open";
       const pool = state === "open" ? w.stack : w.items.filter((i) => state === "any" || isClosedState(i.state));
       // The closest names first, then the order of the list, then what finished last. A slip of one letter still finds it.
       const near = new Map(pool.map((i) => [i.itemId, !want || i.itemId === want.toLowerCase() || `#${w.place.get(i.itemId)}` === want ? 0 : Math.min(fit(i.title, want), fits(...wordsIn(w, i)) ? 8 : 9)]));
-      const part = partOf(pool.filter((i) => i.itemId !== a.not && near.get(i.itemId)! < 9), (i) => [a.repo && i.repo !== a.repo ? 1 : 0, near.get(i.itemId)!, ...(w.place.has(i.itemId) ? [0, ...inStack(i)] : [1, ...byFinish(i)])], a, 20);
+      const part = partOf(pool.filter((i) => i.itemId !== a.not && (!a.project || i.projectId === a.project) && near.get(i.itemId)! < 9), (i) => [a.repo && i.repo !== a.repo ? 1 : 0, near.get(i.itemId)!, ...(w.place.has(i.itemId) ? [0, ...inStack(i)] : [1, ...byFinish(i)])], a, 20);
       if (isFailure(part)) return part;
       return { ok: true, items: part.rows.map((i) => ({ ...refTo(w, i.itemId)!, state: i.state, repo: i.repo, projectId: i.projectId, near: near.get(i.itemId)! })), ...factsOf(part) };
     },
@@ -591,10 +591,7 @@ export const WORK: Op[] = [
       const item = await findItem(ctx, c, a.id);
       if (bad(item)) return item;
       if (!isClosedState(item.state)) return fail(409, "not_closed", `“${item.title}” is still open.`);
-      // It loses its place on the list of the team. When an agent opens it, the plan of its project stays as people see it.
-      if (!c.person) await keepPlan(ctx, c.tenant, item.projectId);
-      await ctx.db.patch(item._id, { state: "ready", ownerLogin: undefined, ownerActor: undefined, proof: undefined, evidence: undefined, completedAt: undefined, completedBy: undefined, mergedInto: undefined, stackRank: undefined, claimVersion: item.claimVersion + 1, progress: { text: `Opened again: ${sanitizeOneLine(a.why, 120)}`, by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor });
-      await record(ctx, c, "item.reopen", { itemId: item.itemId, why: a.why });
+      await openAgain(ctx, c, item, a.why);
       return { ok: true, id: item.itemId, say: `“${item.title}” is open again.` };
     },
   }),
@@ -946,6 +943,14 @@ async function accept(ctx: MutationCtx, c: Caller, item: Item, branch?: string):
   return { ...out, say: c.person ? `“${item.title}” is yours. Your agent carries on from here.` : `You have “${item.title}” now.${note ? ` Note: ${note}` : ""}` };
 }
 
+/** Opens finished or dropped work again, with nobody on it. */
+export async function openAgain(ctx: MutationCtx, c: Caller, item: Item, why: string): Promise<void> {
+  // It loses its place on the list of the team. When an agent opens it, the plan of its project stays as people see it.
+  if (!c.person) await keepPlan(ctx, c.tenant, item.projectId);
+  await ctx.db.patch(item._id, { state: "ready", ownerLogin: undefined, ownerActor: undefined, proof: undefined, evidence: undefined, completedAt: undefined, completedBy: undefined, mergedInto: undefined, stackRank: undefined, claimVersion: item.claimVersion + 1, progress: { text: `Opened again: ${sanitizeOneLine(why, 120)}`, by: c.actor, at: c.now }, updatedAt: c.now, updatedBy: c.actor });
+  await record(ctx, c, "item.reopen", { itemId: item.itemId, why });
+}
+
 async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, into?: string): Promise<void> {
   if (agentOf(item.ownerActor) && item.ownerActor !== c.actor) await ask(ctx, c, { kind: "stop", item, toLogin: item.ownerLogin!, toActor: item.ownerActor, text: `${c.login} dropped “${item.title}”: ${why}. Stop and push what you have.` });
   else await notify(ctx, c, item.ownerLogin, { kind: "dropped", itemId: item.itemId, text: `${c.login} dropped “${item.title}”: ${why}.` });
@@ -953,6 +958,8 @@ async function dropItem(ctx: MutationCtx, c: Caller, item: Item, why: string, in
   await endIntents(ctx, c, item);
   await closeMoves(ctx, c, item.itemId);
   await ctx.db.patch(item._id, { state: "dropped", completedAt: c.now, completedBy: c.actor, completedSummary: sanitizeOneLine(why, 280), mergedInto: into, offer: undefined, claimVersion: item.claimVersion + 1, updatedAt: c.now, updatedBy: c.actor });
+  // Folded into another, it leaves its conversations to the one that stays. Otherwise they would become work a second time.
+  if (into) for (const t of await ctx.db.query("talks").withIndex("by_item", (q) => q.eq("tenant", c.tenant).eq("itemId", item.itemId)).collect()) await ctx.db.patch(t._id, { itemId: into });
   // Nothing will ever finish it, so whoever waits for it has to hear that.
   if (!into) for (const i of (await tenantItems(ctx, c.tenant)).filter((x) => !isClosedState(x.state) && x.dependsOn.includes(item.itemId))) {
     const to = i.ownerLogin ?? parseActor(i.createdBy).login;
@@ -1014,6 +1021,7 @@ export function storyOf(type: string, p: Record<string, any>): string {
     case "item.vouch": return "Said it is still going";
     case "item.reopen": return `Opened it again: ${p.why}`;
     case "item.drop": return `Dropped it: ${p.why}`;
+    case "talk.work": return "Tracked a conversation here";
     case "file.settle": return `${base(p.path)}: ${({ wait: "waits", first: "goes first", split: "became a follow-up", join: "done together", both: "both versions carry on" } as Record<string, string>)[p.how] ?? p.how}`;
     case "request.answer": return p.answer === "done" ? "Confirmed a request" : "Could not do what was asked";
     default: return "";

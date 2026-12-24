@@ -25,6 +25,8 @@ OPS = [op("project.find", {"q": S}, ["q"], write=False), op("item.next", {"proje
        op("ask.answer", {"ask": S, "answer": {**S, "description": "yes, no, or your own words"}, "text": S}, ["ask", "answer", "text"]), op("ask.list", {"closed": B}, [], write=False),
        op("ask.queue", {"after": S}, [], write=False), op("ask.take", {"ask": S, "runner": S}, ["ask"]), op("ask.told", {"ask": S, "event": S, "runner": S, "shown": B}, []),
        op("ask.report", {"ask": S, "text": S, "runner": S, "version": N}, ["ask", "text"]), op("ask.handoff", {"ask": S, "why": S, "text": S, "runner": S, "version": N}, ["ask", "why", "text"]),
+       op("fact.share", {"text": S, "about": S, "project": S, "pages": L, "unsure": S}, ["text"]), op("fact.list", {"q": S, "project": S, "check": B}, ["q"], write=False),
+       op("talk.start", {"project": S, "text": S, "to": S}, ["project", "text"]), op("talk.work", {"talk": S, "title": S, "join": S, "fresh": B}, ["talk", "title"]),
        op("guard.level", {"guard": S, "level": S}, ["guard", "level"], person=True)]
 
 class H(BaseHTTPRequestHandler):

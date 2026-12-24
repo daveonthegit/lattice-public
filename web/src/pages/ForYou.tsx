@@ -11,6 +11,8 @@ import { groupNews, isOpen, toggled } from "../groups";
 import { ItemPick, Look, More, useFewItems, useParts, useShown } from "../lists";
 import { useAct, useBusy, useRead, useSteady, useTitle } from "../ops";
 import { Icon } from "../ui";
+import { HeldCard, type HeldFact } from "./Facts";
+import { Say } from "./Talk";
 
 type About = { id: string; title: string } | undefined;
 export interface Inbox {
@@ -20,6 +22,7 @@ export interface Inbox {
   offers: Array<{ id: string; title: string; note?: string; from: string; at: number }>;
   approvals: Array<{ id: string; /** The work it is about, where it is about work. */ itemId?: string; project?: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number; /** The question it is about, whole. */ question?: { id: string; from: string; text: string; cut: boolean } }>;
   yours?: Array<{ id: string; n: number | null; title: string; kind: string }>;
+  /** Conversations where someone waits for this person. */ talks: Array<{ id: string; title: string; project: string; by: string; text: string; at: number }>; /** What an agent was unsure about. Nobody else sees it. */ held: HeldFact[];
   exceptions: Array<{ id: string; guard: string; title: string; repo: string; path: string; why: string; by: string; until: number }>;
   notices: Array<{ id: string; kind: string; text: string; itemId?: string; link?: string; at: number; read: boolean; by: string; needsYou?: boolean }>; newsNext?: string;
 }
@@ -29,7 +32,7 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
   const inbox = useSteady(useRead<Inbox>("inbox.list")), start = useRead("start.show");
   if (!inbox) return compact ? null : <div className="you"><h2>For you</h2><Waiting rows={3} label="Loading what needs you" /></div>;
   if (!inbox.ok) return null;
-  const mine = inbox.approvals.filter((a) => a.mine), n = inbox.asks.length + inbox.requests.length + inbox.offers.length + mine.length + inbox.exceptions.length + (inbox.yours?.length ?? 0);
+  const mine = inbox.approvals.filter((a) => a.mine), n = inbox.asks.length + inbox.requests.length + inbox.offers.length + mine.length + inbox.talks.length + inbox.held.length + inbox.exceptions.length + (inbox.yours?.length ?? 0);
   // With nothing on the list either, the list below says how to begin.
   if (bare && compact && !n) return null;
   const steps = !(bare && !compact) && start?.ok && !start.hidden && !start.complete ? (start.steps as Array<{ title: string; done: boolean }>) : null;
@@ -46,12 +49,14 @@ export function ForYou({ compact, bare }: { compact?: boolean; bare?: boolean })
 }
 
 /** Everything that waits for this person, of the whole team or of one project. */
-export function InboxCards({ inbox, at, one }: { inbox: Pick<Inbox, "offers" | "asks" | "requests" | "approvals" | "yours"> & { exceptions?: Inbox["exceptions"] }; at: number; one?: boolean }) {
+export function InboxCards({ inbox, at, one }: { inbox: Pick<Inbox, "offers" | "asks" | "requests" | "approvals" | "yours" | "talks" | "held"> & { exceptions?: Inbox["exceptions"] }; at: number; one?: boolean }) {
   return <Cards one={!!one} cards={[
     ...inbox.offers.map((o) => [o.id, o.title, <Offer key={o.id} o={o} now={at} />] as const),
     ...inbox.asks.map((a) => [a.id, a.text, <Ask key={a.id} a={a} now={at} />] as const),
+    ...inbox.talks.map((t) => [t.id, t.text, <TalkCard key={t.id} t={t} now={at} />] as const),
     ...inbox.requests.map((r) => [r.id, r.text, <Request key={r.id} r={r} now={at} />] as const),
     ...inbox.approvals.filter((a) => a.mine).map((a) => [a.id, a.text, <Decide key={a.id} a={a} now={at} />] as const),
+    ...inbox.held.map((f) => [f.id, f.text, <HeldCard key={f.id} f={f} now={at} />] as const),
     ...(inbox.exceptions ?? []).map((e) => [e.id, `Let ${e.path} break “${e.title}”?`, <Exception key={e.id} e={e} />] as const),
     ...(inbox.yours ?? []).map((y) => [y.id, y.title, <Yours key={y.id} y={y} />] as const),
   ]} />;
@@ -114,6 +119,11 @@ function Request({ r, now }: { r: Inbox["requests"][number]; now: number }) {
   );
 }
 
+/** Someone waits for an answer in a conversation. It is given here, or read in full there. */
+function TalkCard({ t, now }: { t: Inbox["talks"][number]; now: number }) {
+  return <article className="ycard talkcard"><Head by={t.by} verb={`asks you in “${t.title}”`} at={t.at} now={now} /><Words text={t.text}><Say label="Your answer" talk={t.id} /></Words><Link className="cabout" to={`/p/${t.project}/talk/${t.id}`}>Open the conversation<Icon name="alt-arrow-right" size="sm" /></Link></article>;
+}
+
 const Offer = ({ o, now }: { o: Inbox["offers"][number]; now: number }) => { const { workAt = "/a/" } = useApp(); return (
   <article className="ycard"><Head by={o.from} verb="offers you this" at={o.at} now={now} /><p className="ctext">{o.title}</p>{o.note ? <p className="cwhy">{o.note}</p> : null}
     <div className="btnrow"><Do op="item.accept" args={{ id: o.id }} kind="primary">Accept</Do><Do op="item.accept" args={{ id: o.id, pass: true }}>Pass</Do><Link className="btn ghost" to={`${workAt}${o.id}`}>Open</Link></div></article>
@@ -151,7 +161,7 @@ type Notice = Inbox["notices"][number];
 function News({ inbox, compact }: { inbox: Inbox; compact?: boolean }) {
   const act = useAct(), named = useNamed(), [all, setAll] = useState(false), [open, setOpen] = useState<ReadonlySet<string>>(new Set()), [text, setText] = useState(""), q = useDeferredValue(text.trim());
   // What already has a card above is not news as well.
-  const news = (l: Notice[]) => l.filter((n) => !["approval", "exception", "ask", "request", "offer"].includes(n.kind));
+  const news = (l: Notice[]) => l.filter((n) => !["approval", "exception", "ask", "request", "offer", "talk_you"].includes(n.kind));
   const p = useParts<Notice>("inbox.news", q ? { q } : {}, (r) => news(r.notices as Notice[]), q ? {} : { first: { ok: true, notices: inbox.notices, next: inbox.newsNext } });
   const fresh = news(inbox.notices).filter((n) => !n.read), older = Math.max(0, inbox.unread - inbox.notices.filter((n) => !n.read).length), unread = fresh.length + older, groups = groupNews(all ? p.rows : fresh), list = all ? groups : groups.slice(0, 5), left = groups.length - list.length;
   if (!news(inbox.notices).length) return null;

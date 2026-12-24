@@ -11,6 +11,7 @@ import { normalizeRepo, sanitizeOneLine } from "../sanitize";
 import { coverage, words } from "../similar";
 import { atDepth, holdSecrets, minutesOf, passagesFor, ROLES, sectionsOf, slug, type Depth } from "../vault";
 import { pageRef, readingFor } from "./context";
+import { factsAnswering } from "./fact";
 import { factsOf, isFailure, LOOK, matcher, paging, partOf } from "./page";
 import { fail, list, num, opt, pick, read, str, write, yes, type Caller, type Op } from "./types";
 import { byFinish, findItem } from "./work";
@@ -238,8 +239,9 @@ export const KNOW: Op[] = [
       const files = /\b(where|which files?|code)\b/i.test(a.text) ? [...new Set([near, byId.get(found[0]?.pageId ?? "")].flatMap((p) => p?.codePaths.map((x) => x.path) ?? []))].slice(0, 6) : [];
       const questionId = newId("q", 6);
       await ctx.db.insert("vault_questions", { tenant: c.tenant, questionId, login: c.login, pageId: near?.pageId, quote: a.quote, text: sanitizeOneLine(a.text, 400), found: found.map((f) => ({ pageId: f.pageId, section: f.section, text: f.text })), answerCites: [], at: c.now });
-      return { ok: true, id: questionId, files, found: found.map((f) => ({ page: pageRef(byId.get(f.pageId)!), section: f.section, title: f.title, text: f.text })),
-        say: files.length ? `In ${files.join(", ")}.` : found.length ? `Found in ${[...new Set(found.map((f) => byId.get(f.pageId)!.title))].join(" and ")}.` : "No page you can open answers this. An agent can answer it, or ask a teammate." };
+      const facts = near ? [] : await factsAnswering(ctx, c, a.text, p?.projectId);
+      return { ok: true, id: questionId, files, ...(facts.length ? { facts } : {}), found: found.map((f) => ({ page: pageRef(byId.get(f.pageId)!), section: f.section, title: f.title, text: f.text })),
+        say: files.length ? `In ${files.join(", ")}.` : facts.length ? `The team knows ${facts.length === 1 ? "one thing" : `${facts.length} things`} about this${found.length ? ", and pages say more" : ""}.` : found.length ? `Found in ${[...new Set(found.map((f) => byId.get(f.pageId)!.title))].join(" and ")}.` : "No page you can open answers this. An agent can answer it, or ask a teammate." };
     },
   }),
   read({

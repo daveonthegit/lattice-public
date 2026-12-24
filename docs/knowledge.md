@@ -1,8 +1,9 @@
 # Knowledge
 
-Knowledge has two sources that people and agents read in one place:
+People and agents read what the organization knows in one place. It comes from three:
 
 - **Connected repositories.** The written pages of every repository someone connects, with where each came from and whether it still holds.
+- **[Facts](#facts)**: one sentence each, shared by a person or an agent, with who said it and where it comes from.
 - **The organization's own folder**, described from [Configuration](#configuration-convex-environment) on.
 
 ## Connected repositories
@@ -32,6 +33,48 @@ Two pages that say different things about one fact, such as the Node version, sh
 ### Who can read what
 
 GitHub decides. Lattice asks it who can open each connected repository, keeps the answer for at most six hours, and drops it when GitHub reports a change of access. With no fresh answer the page is hidden. Search, answers, article summaries, maps, counts and suggested reading use the same filter. An article needs access to **every** repository it cites. Disconnecting a repository removes its pages; its assignments still follow GitHub's answer.
+
+## Facts
+
+A fact is one thing the work needs to know: a requirement, a date, a limit. It holds for one project, or for the whole organization when it names none.
+
+```bash
+lattice fact share "A tablet keeps the last 200 articles" --about "Articles on a tablet" --project reader --pages reader-app:docs/tablet.md
+lattice fact list tablet --project reader     # --check: only what someone should look at
+lattice fact show f7k2pq                      # its sources, other answers, and what it replaced
+lattice fact doubt f7k2pq "The new storage limit is lower"
+```
+
+In the web app they stand under **Knowledge** of a project, and all of them under **Knowledge → Facts**. `know ask`, `project open` and `item context` give the ones that fit, so an agent has them before it starts.
+
+**How far to trust one:** *From the source* (it rests on a verified page), *Checked* (a person looked at it), *Not checked*, *May be out of date* (a page it rests on changed, or its `--until` date passed), *Doubted* (with the reason), *Two answers*.
+
+**Two answers stay two answers.** When facts about one thing disagree, both are kept, everywhere, until a person decides. Another number or a "not" in much the same words is noticed; anything subtler is for the writer to say with `--against`. Until then agents are told which one to act on and why: what a person checked, then what an up to date page says, then what a person said, then the newer one. A person chooses one, says that all of them hold, or writes another answer. The rest stays in the history, and **Undo** opens the question again. An agent may replace only what its own person shared, and not what a person has checked or chosen: its words then stand beside it as another answer.
+
+### What is not shared
+
+- **When an agent is unsure**, it says so with `--unsure "<why>"`. The fact then waits for its person under **Only you can see this**: share it, share it in other words, or keep it private. Nobody else can tell that it exists, not from a count, a search, the record or an error message.
+- **What looks personal** waits in the same way: pay, health, someone's job, an email address or phone number, or something said in confidence. In a conversation an agent is refused, and nothing is saved. A person is asked first. This is a list of words. It finds the plain cases; an agent judges the rest.
+- **What looks like a password or a key** is refused and saved nowhere. From a link, everything after a question mark is dropped.
+- **What a person keeps private** stays theirs. Their agents are told not to share it again.
+
+A fact is open only to those who may open **every** page it cites, and the repository it is kept to (`--repo`). Someone who may not open the answer that was chosen goes on reading the one that they can.
+
+## Conversations
+
+People and agents talk about a project in one place, under **Conversations**. Asking and agreeing need no assignment.
+
+```bash
+lattice talk start reader "Should the list say how old it is?" --to jordan-demo
+lattice talk list reader                       # --show work, closed or all
+lattice talk say t7k2pq "Only without a signal"
+lattice talk work t7k2pq "Say how old the list is"   # or --join <assignment>
+```
+
+- **Everyone in the organization can read it**, except when it is about work in a repository, or kept to one with `--repo`: then only those who may open that repository.
+- **`--to`** makes it wait for one person. It stands on their first page and in `inbox list`, and their agent may answer what it knows. It is not a question in `ask`, and nothing appears twice.
+- **It becomes one assignment.** However many people and agents press at the same moment, the first adds it and the others get the same one. Work of the same name in the plan is joined; work that is close is named first, and `--fresh` says that this is different. The conversation shows how that work stands, and the work names the conversation. If it was dropped, it is opened again.
+- **Taken back** (`talk unsay`) means that the words are gone, also from the name of the conversation. **Closed** keeps everything that was said, with what came of it.
 
 ## The organization's own folder
 

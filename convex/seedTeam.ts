@@ -12,7 +12,7 @@ const MIN = 60_000, TENANT = "example-org", ME = "alex-demo", JO = "jordan-demo"
 const TABLES = [
   "events", "people", "actors", "tokens", "sessions", "intents", "landings", "asks", "gh_activity", "overlaps", "projects", "milestones", "work_items",
   "op_receipts", "item_files", "coord_requests", "notices", "approvals", "automations", "repo_access", "pull_requests", "vault_sources", "vault_pages", "vault_texts", "vault_reads", "vault_notes",
-  "vault_questions", "profiles", "corrections", "guards", "guard_known", "guard_hits", "guard_exceptions", "repo_profiles", "change_checks",
+  "vault_questions", "facts", "talks", "talk_lines", "profiles", "corrections", "guards", "guard_known", "guard_hits", "guard_exceptions", "repo_profiles", "change_checks",
 ] as const;
 const hex = (s: string) => { let h = 7; for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h.toString(16).padStart(8, "0").repeat(5); };
 const allowed = () => { if (process.env.LATTICE_ALLOW_DEMO_SEED !== "1") throw new Error("demo seed disabled: set LATTICE_ALLOW_DEMO_SEED=1 (dev only)"); };
@@ -190,6 +190,34 @@ export const team = internalAction({
     await alex("know.bookmark", { page: "reader-app:docs/adr/0007-one-database.md" });
     const jordan = person(JO);
     await jordan("know.note", { page: "reader-app:docs/offline.md", quote: "The furthest position wins", text: "People asked about this twice. Worth a line in the app itself.", shared: true });
+    // ---- what the team told each other -------------------------------------------
+    const P = "offline-reader", say = (who: typeof claude, ago: number, talk: string, text: string, more = {}) => who(ago, "talk.say", { talk, text, ...more });
+    const old = (await gemini(9 * D, "talk.start", { project: P, title: "Which phones do we test on?", text: "The paywall flash only showed on an old phone. Which one is the oldest we promise to support?" })).id;
+    await say(jordanWeb, 9 * D - 40 * MIN, old, "A phone from 2021. Anything older is under one in a hundred readers.");
+    await jordanWeb(8 * D, "talk.close", { talk: old, outcome: "We test on a phone from 2021 and on the newest one." });
+    const low = (await gemini(4 * D, "talk.start", { project: P, title: "What happens when the battery is low?", text: "Fetching in the background costs power. Should it go on when the battery is nearly empty?" })).id;
+    await say(codex, 4 * D - 20 * MIN, low, "It wakes the radio for about four seconds each time. On an old phone that is one percent for every hour.");
+    await say(jordanWeb, 4 * D - 2 * H, low, "Then stop below 20 percent, and say so in the list. Nobody should find an empty phone because of us.");
+    await codex(4 * D - 3 * H, "talk.work", { talk: low, join: ids.fetch });
+    const age = (await jordanWeb(26 * H, "talk.start", { project: P, title: "Should the list say how old it is?", text: "On the train I could not tell whether I was reading today’s articles or yesterday’s. Do we want to say when the list was last fetched?" })).id;
+    await say(codex, 25 * H, age, "The time is there already: `lastFetch` in the store. Showing it is one line on the list page.\n\nTwo things to decide first:\n\n- Do we show it always, or only without a signal?\n- “Updated 3 hours ago”, or the time itself?");
+    await say(gemini, 5 * H, age, "In the paywall test, readers looked for it only when something seemed wrong. I would show it without a signal, and leave the list calm the rest of the time.");
+    await say(jordanWeb, 80 * MIN, age, "Only without a signal, then. In words, not as a time.");
+    await gemini(100 * MIN, "talk.start", { project: P, title: "Do we keep the pictures of old articles?", text: "Pictures take about 80 percent of the space. May the app remove those of articles older than a month?", to: JO });
+
+    const know = (who: typeof claude, ago: number, about: string, text: string, more = {}) => who(ago, "fact.share", { about, text, project: P, ...more });
+    const kept = (await know(claude, 12 * D, "Articles on a phone", "A phone keeps the last 200 articles, newest first.", { pages: ["reader-app:docs/adr/0007-one-database.md"] })).id;
+    await alex("fact.check", { fact: kept });
+    await know(gemini, 6 * D, "Articles on a tablet", "A tablet keeps the last 200 articles, the same as a phone.", { pages: ["reader-app:docs/offline.md"] });
+    await know(codex, 3 * H, "Articles on a tablet", "A tablet keeps the last 500 articles, because it has room for them.", { links: ["https://example.com/plans/tablet"] });
+    await know(codex, 5 * D, "New articles", "The service sends at most 50 articles at a time, and says where to carry on.", { pages: ["sync-service:docs/architecture.md"] });
+    await know(claude, 4 * D, "Your place on two phones", "When two phones disagree, the furthest place wins.", { pages: ["reader-app:docs/offline.md"], adds: true });
+    await know(codex, 4 * D - 3 * H, "Battery", "Fetching in the background stops below 20 percent.", { talk: low });
+    await know(gemini, 8 * D, "Oldest phone", "We test on a phone from 2021. Older ones are not promised anything.", { talk: old });
+    await jordanWeb(16 * D, "fact.share", { about: "Releases", text: "Releases go out on Tuesdays, and never on a Friday.", links: ["https://example.com/handbook/releases"] });
+    await claude(15 * D, "fact.share", { about: "Words people see", text: "A message says what happened and what to do next, never a code.", pages: ["team-handbook:conventions/words.md"] });
+    await gemini(7 * D, "fact.share", { about: "Support", text: "Support answers within one working day, and knows about a release the day before it." });
+    await codex(2 * H, "fact.share", { about: "Launch", text: "The launch may move if the shop review takes longer than a week.", project: P, unsure: "Jordan said it while thinking aloud" });
     await alex("start.role", { role: "engineer" });
     if (a.as === SAM) return { session: web[SAM]!, token, ids };
     return { session: web[a.as ?? ME]!, token, ids };

@@ -35,6 +35,8 @@ function item(r: any): Short {
   put("failing checks", [...new Set((r.prs as Array<{ checks: Array<{ name: string; conclusion: string }> }>).flatMap((p) => p.checks.filter((k) => ["failure", "timed_out", "cancelled", "action_required"].includes(k.conclusion)).map((k) => k.name)))].join(", "));
   put("problems", r.checked?.problems.length && `${r.checked.problems.join(" ")} (at ${r.checked.sha.slice(0, 7)})`);
   put("files", r.files.length > 0 && `${r.files.slice(0, 3).map((f: any) => f.path).join(", ")}${r.files.length > 3 ? ` and ${r.files.length - 3} more` : ""}`);
+  for (const f of (r.known ?? []) as any[]) lines.push(fact(f, now));
+  for (const t of (r.talks ?? []) as any[]) put("conversation", `${t.title}${t.last ? ` · ${t.last.by}: ${cut(t.last.text, 140)}` : ""} (lattice talk show ${t.id})`);
   put("read first", (r.reading as Array<{ id: string; title: string }>).map((p) => `${p.title} (lattice know read ${p.id})`).join("; "));
   return { say: `${v.n ? `#${v.n} ` : ""}“${v.title}” is ${state(v.state)}, ${v.owner ? `with ${v.owner}${v.agent ? `/${v.agent}` : ""}` : "and free to take"}.`, lines };
 }
@@ -54,6 +56,11 @@ function question(a: any, now: number, whole = false) {
 const planned = (v: ItemView, now: number) => row({ ...v, n: null }, now).replace(/^/, `${v.plan ?? "–"}. `);
 /** Where a page stands comes before what it says. */
 const known = (p: any) => cut(`page ${p.id} · ${p.title} · [${p.says}${p.why ? `: ${p.why}` : ""}]${p.replacedBy ? ` · now: ${p.replacedBy.id}` : ""}`, 320);
+
+/** A fact with whoever said it, how far to trust it, and which of two answers to act on. */
+const fact = (f: any, now: number) => cut(`${f.use === false ? "disputed" : "known"} ${f.id} · ${f.about}: ${f.text} · [${f.says}${f.why ? `: ${f.why}` : ""}${f.use === false ? "; do not act on this one" : f.because ? `; use this one until a person decides. ${f.because}` : ""}] · ${f.by}, ${ago(f.at, now)}${f.sources?.length ? `, from ${f.sources.map((s: any) => s.kind === "page" || s.kind === "link" ? s.id : `${s.kind} ${s.id}`).join(" and ")}` : ""}`, 700);
+const TALKS: Record<string, (t: any) => string> = { open: () => "open", waits: (t) => `waits for ${t.waitsFor}`, work: (t) => `work ${t.work.id}, ${state(t.work.state)}, ${t.work.owner ?? "nobody has it"}`, done: (t) => `done as ${t.work.id}`, closed: () => "closed" };
+const talk = (t: any, now: number) => cut(`${t.id} · ${t.title} · [${TALKS[t.state]!(t)}, ${ago(t.lastAt, now)}]${t.last ? ` · ${t.last.by}: ${t.last.text}` : ""}`, 340);
 
 export interface Short { say: string; lines: string[] }
 const SHORT: Record<string, (r: any) => Short> = {
@@ -92,8 +99,20 @@ const SHORT: Record<string, (r: any) => Short> = {
       ...r.plan.map((v: ItemView) => planned(v, r.at)), ...(r.total > r.plan.length ? [`and ${r.total - r.plan.length} more: lattice project plan ${r.project.id}`] : []),
       ...r.needs.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text}`, 320)), ...r.needs.asks.map((a: any) => question(a, r.at)),
       ...r.changes.rows.map((x: any) => cut(`changed: ${x.item ? `${x.item.title} · ` : ""}${x.text} (${ago(x.at, r.at)})`, 260)),
+      ...r.facts.top.map((f: any) => fact(f, r.at)), ...(r.facts.total > r.facts.top.length ? [`${some(r.facts.total, "fact")} in all: lattice fact list --project ${r.project.id}`] : []),
+      ...r.talks.rows.map((t: any) => `conversation ${talk(t, r.at)}`), ...(r.talks.total > r.talks.rows.length ? [`${some(r.talks.total, "open conversation")}: lattice talk list ${r.project.id}`] : []),
       ...(r.knowledge.total ? [`knowledge: ${some(r.knowledge.total, "page")}, ${r.knowledge.check} to check (lattice project knowledge ${r.project.id})`] : []),
     ],
+  }),
+  "fact.list": (r) => ({
+    say: r.counts.all ? `${some(r.counts.all, "fact")}${r.disputes.length ? `, ${r.disputes.length} with two answers` : ""}.` : "Nothing is known about this yet.",
+    lines: [...r.disputes.flatMap((d: any) => d.facts.map((f: any, n: number) => fact({ ...f, ...(n ? { use: false } : { because: d.because }) }, r.at))), ...r.facts.map((f: any) => fact(f, r.at))],
+  }),
+  "fact.mine": (r) => ({ say: `${r.held.length ? `${some(r.held.length, "thing")} for your person to decide. ` : ""}${some(r.recent, "fact")} shared for them this week.`, lines: [...r.held.map((f: any) => `for a person ${f.id}: ${f.about}: ${f.text} · ${f.why ?? ""}`), ...r.facts.map((f: any) => fact(f, r.at))] }),
+  "talk.list": (r) => ({ say: r.talks.length ? `${some(r.total, "conversation")}.` : "No conversation here.", lines: r.talks.map((t: any) => talk(t, r.at)) }),
+  "talk.show": (r) => ({
+    say: `“${r.talk.title}”: ${TALKS[r.talk.state]!(r.talk)}.${r.next ? " This is the newest part." : ""}`,
+    lines: [...[...r.lines].reverse().map((l: any) => l.kind === "said" ? `${l.by}, ${ago(l.at, r.at)}: ${l.gone ? "[taken back]" : cut(l.text, MAX)}` : `${l.by}, ${ago(l.at, r.at)}: [${{ work: `tracked as ${l.item?.id} ${l.item?.title}`, apart: `taken apart from ${l.item?.id}`, closed: `closed${l.text ? `: ${l.text}` : ""}`, opened: "opened again" }[l.kind as "work"]}]`), ...r.facts.map((f: any) => fact(f, r.at))],
   }),
   "project.plan": (r) => ({ say: r.items.length ? `${some(r.total, "assignment")}, in the order of the project.` : "Nothing in this part of the plan.", lines: r.items.map((v: ItemView) => planned(v, r.at)) }),
   "project.knowledge": (r) => ({ say: r.pages.length ? `${some(r.total, "page")}, ${r.counts.check} to check.` : "Nothing is written down here yet.", lines: r.pages.map(known) }),
@@ -133,6 +152,8 @@ const SHORT: Record<string, (r: any) => Short> = {
       say: r.say ?? (r.count ? `${some(r.count, "thing")} for you.` : "Nothing waits for you."),
       lines: [
         ...r.asks.map((a: any) => `question ${a.id} from ${a.from}: ${cut(a.text, MAX)}${a.can === "settle" ? ` · they suggest: ${cut(a.reply ?? "", MAX)}` : ""}${lost(a)} (lattice ask answer ${a.id} ${a.can === "settle" ? "yes|no" : "\"…\""})`),
+        ...r.talks.map((t: any) => `conversation ${t.id} “${t.title}” waits for you. ${t.by}: ${cut(t.text, MAX)} (lattice talk say ${t.id} "…")`),
+        ...r.held.map((f: any) => cut(`for a person ${f.id}: may the team know this about “${f.about}”? ${f.text}`, 420)),
         ...r.requests.map((q: any) => `request ${q.id} from ${q.from}: ${cut(q.text, MAX)} (lattice request answer ${q.id} done|cannot)`),
         ...r.offers.map((o: any) => cut(`offer ${o.id} from ${o.from}: ${o.title} (lattice item accept ${o.id})`, 320)),
         ...(r.yours ?? []).map((y: any) => cut(`yours ${y.id}: ${y.title} · ${y.kind === "silent" ? "its agent went quiet" : "no agent has started"}`, 320)),
@@ -146,7 +167,7 @@ const SHORT: Record<string, (r: any) => Short> = {
 };
 
 /** Where each list keeps its rows. */
-const ROWS: Record<string, string> = { "stack.list": "items", "done.list": "items", "project.list": "projects", "repo.list": "repos", "ask.list": "asks", "project.plan": "items", "project.knowledge": "pages", "project.mine": "projects" };
+const ROWS: Record<string, string> = { "stack.list": "items", "done.list": "items", "project.list": "projects", "repo.list": "repos", "ask.list": "asks", "project.plan": "items", "project.knowledge": "pages", "project.mine": "projects", "fact.list": "facts", "fact.mine": "facts", "talk.list": "talks", "talk.show": "lines" };
 
 /** Undefined where the full answer is already the short one. */
 export function briefly(op: string, r: Outcome): Short | undefined {

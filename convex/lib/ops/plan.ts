@@ -10,10 +10,12 @@ import { isClosedState, normalizeSlug } from "../projects";
 import { fit } from "../similar";
 import { loadTenantMembership } from "../tenantScope";
 import { pageRef } from "./context";
+import { factsAbout, viewer } from "./fact";
 import { belongs, sourceLink, toCheck } from "./know";
 import { factsOf, firstOf, isFailure, LOOK, matcher, paging, partOf } from "./page";
 import { needsYou } from "./people";
 import { projectOf, stonesOf } from "./roadmap";
+import { latestTalks } from "./talk";
 import { fail, ID, num, opt, pick, read, str, write, yes, type Caller, type Failure, type Op } from "./types";
 import { loadWorld, nextOf, toView, wordsIn, type World } from "./views";
 import { findItem, finishedBy, inPlan, logRow, readLog } from "./work";
@@ -35,8 +37,8 @@ const countsOf = (plan: Item[], w: World, now: number) => Object.fromEntries(FIL
 function needsIn(n: Awaited<ReturnType<typeof needsYou>>, w: World, projectId: string) {
   const here = (id?: string) => !!id && w.byId.get(id)?.projectId === projectId;
   const asks = n.asks.filter((a) => here(a.about?.id)), requests = n.requests.filter((r) => here(r.about?.id)), offers = n.offers.filter((o) => here(o.id));
-  const yours = (n.yours ?? []).filter((y) => here(y.id)), approvals = n.approvals.filter((a) => a.mine && a.project === projectId);
-  return { asks, requests, offers, yours, approvals, count: asks.length + requests.length + offers.length + yours.length + approvals.length };
+  const yours = (n.yours ?? []).filter((y) => here(y.id)), approvals = n.approvals.filter((a) => a.mine && a.project === projectId), talks = n.talks.filter((t) => t.project === projectId), held = n.held.filter((f) => f.project === projectId);
+  return { asks, requests, offers, yours, approvals, talks, held, count: asks.length + requests.length + offers.length + yours.length + approvals.length + talks.length + held.length };
 }
 
 // ---- what changed ------------------------------------------------------------------
@@ -106,6 +108,12 @@ async function knowledgeOf(ctx: QueryCtx, c: Caller, p: Project) {
   const [{ pages }, sources] = await Promise.all([pagesFor(ctx, c), ctx.db.query("vault_sources").withIndex("by_repo", (q) => q.eq("tenant", c.tenant)).collect()]);
   const byId = new Map(pages.map((x) => [x.pageId, x])), own = pages.filter((x) => belongs(x, p));
   return { own, sources, view: (x: Doc<"vault_pages">) => knownPage(x, byId, sources, p) };
+}
+
+/** The few facts to know before anything else: where two answers stand against each other, then the newest. */
+async function knownIn(ctx: QueryCtx, c: Caller, p: Project) {
+  const v = await viewer(ctx, c), here = v.all.filter((f) => !f.projectId || f.projectId === p.projectId), disputed = v.groups.filter((g) => g.some((f) => here.includes(f)));
+  return { total: here.length, disputed: disputed.length, top: await factsAbout(ctx, c, p.projectId, undefined, 5, v) };
 }
 
 /** Whether this person may work in each repository, as far as anybody asked GitHub. A mapping is not a permission. */
@@ -185,7 +193,7 @@ export const PLAN: Op[] = [
     run: async (ctx, c, a) => {
       const p = await projectOf(ctx, c, a.project);
       if (!p) return noProject(a.project);
-      const w = await loadWorld(ctx, c), [stones, needs, known, repos] = await Promise.all([stonesOf(ctx, c, p.projectId), needsYou(ctx, c, w), knowledgeOf(ctx, c, p), reposOf(ctx, c, p)]);
+      const w = await loadWorld(ctx, c), [stones, needs, known, repos, talks, facts] = await Promise.all([stonesOf(ctx, c, p.projectId), needsYou(ctx, c, w), knowledgeOf(ctx, c, p), reposOf(ctx, c, p), latestTalks(ctx, c, w, p.projectId), knownIn(ctx, c, p)]);
       const plan = w.plans.get(p.projectId) ?? [], part = firstOf(plan, inPlan), all = w.items.filter((i) => i.projectId === p.projectId);
       const goals = stones.filter((m) => m.status !== "dropped").map((m) => {
         const own = all.filter((i) => i.milestoneId === m.milestoneId && i.state !== "dropped"), left = own.filter((i) => i.state !== "done").length;
@@ -195,7 +203,7 @@ export const PLAN: Op[] = [
         ok: true, at: c.now, project: { id: p.projectId, name: p.name, status: p.status, goal: p.vision?.summary ?? p.summary, ...(p.vision && p.visionUpdatedBy ? { goalBy: p.visionUpdatedBy, goalAt: p.visionUpdatedAt } : {}), lead: p.lead, target: p.targetDate, aliases: p.aliases ?? [] },
         now: goals.find((g) => !g.reached), goals, counts: countsOf(plan, w, c.now), finished: all.filter((i) => i.state === "done").length,
         plan: part.rows.map((i) => toView(w, i, c.now)), ...factsOf(part),
-        needs: needsIn(needs, w, p.projectId), changes: await changesIn(ctx, c, w, p.projectId), people: await peopleIn(ctx, c, w, p), repos,
+        needs: needsIn(needs, w, p.projectId), changes: await changesIn(ctx, c, w, p.projectId), people: await peopleIn(ctx, c, w, p), repos, talks, facts,
         knowledge: { total: known.own.length, check: known.own.filter(toCheck).length, top: [...known.own].filter((x) => x.status !== "superseded").sort((x, y) => firstToRead(p)(x) - firstToRead(p)(y) || y.changedAt - x.changedAt || (x.pageId < y.pageId ? -1 : 1)).slice(0, 4).map(known.view).map(({ id, title, standing, says }) => ({ id, title, standing, says })) },
       };
     },

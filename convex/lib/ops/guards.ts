@@ -4,6 +4,7 @@
 import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { accessOf, atLeast, openPage, shutRepos as closedRepos, type Level } from "../access";
+import { reachOf } from "../shared";
 import { getItem, newId, notify, record } from "../coord";
 import { DAY_MS } from "../constants";
 import { badRule, BUILTINS, enforcement, LEVEL_NAME, LEVELS, METHOD_NAME, METHODS, missingFor, needsFor, recurring, type Guard, type GuardLevel, type Rule } from "../guards";
@@ -448,9 +449,9 @@ export const GUARDS: Op[] = [
 
 /** What this person may know about safeguards, for lists that only point at one. */
 export async function sightOf(ctx: Db, c: Caller) {
-  const [shut, guards, exceptions] = await Promise.all([shutRepos(ctx, c), guardsOf(ctx, c), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect()]);
-  const seen = new Set(guards.filter((g) => !g.repos.some((r) => shut.has(r))).map((g) => g.guardId)), of = new Map(exceptions.map((e) => [e.exceptionId, e.guardId]));
-  return { repo: (r: string) => !shut.has(normalizeRepo(r)), guard: (id: string) => seen.has(id), exception: (id: string) => seen.has(of.get(id) ?? "") };
+  const [reach, guards, exceptions] = await Promise.all([reachOf(ctx, c), guardsOf(ctx, c), ctx.db.query("guard_exceptions").withIndex("by_guard", (q) => q.eq("tenant", c.tenant)).collect()]);
+  const { shut } = reach, seen = new Set(guards.filter((g) => !g.repos.some((r) => shut.has(r))).map((g) => g.guardId)), of = new Map(exceptions.map((e) => [e.exceptionId, e.guardId]));
+  return { reach, repo: (r: string) => !shut.has(normalizeRepo(r)), guard: (id: string) => seen.has(id), exception: (id: string) => seen.has(of.get(id) ?? "") };
 }
 export type Sight = Awaited<ReturnType<typeof sightOf>>;
 
