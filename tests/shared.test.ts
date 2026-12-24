@@ -180,22 +180,35 @@ describe("two answers about one thing", () => {
     expect(r.facts).toEqual([]);
     expect(r.disputes).toMatchObject([{ because: "A person said it.", facts: [{ id: b, standing: "disputed" }, { id: a, standing: "disputed" }] }]);
     const short = briefly("fact.list", r as any)!.lines;
-    expect(short[0]).toContain("use this one until a person decides"); expect(short[1]).toContain("do not act on this one");
+    expect(short[0]).toContain("use this one until it is settled"); expect(short[1]).toContain("do not act on this one");
     expect((await alex.act("know.ask", { text: "Does a tablet keep the last 200 articles?" })).facts.map((f: any) => f.id)).toEqual([b, a]);
     expect((await alex.read("inbox.list")).notices).toMatchObject([{ kind: "dispute" }]);
   });
 
-  it("is settled by a person only; the other answer stays in the history and can come back", async () => {
-    const { alex, jordan, jordanAgent, a, b } = await two();
-    const asked = await jordanAgent.act("fact.settle", { fact: b });
-    expect(asked).toMatchObject({ ok: true }); expect((await known(alex)).r.disputes).toHaveLength(1);
-    expect((await jordan.read("inbox.list")).approvals).toHaveLength(1);
-    const done = await alex.act("fact.settle", { fact: a });
+  it("is settled by a person at once; the other answer stays in the history and can come back", async () => {
+    const { alex, jordan, a, b } = await two(), done = await alex.act("fact.settle", { fact: a });
     expect((await known(jordan)).texts).toEqual(["A tablet keeps the last 200 articles."]);
     expect(await jordan.read("fact.show", { fact: a })).toMatchObject({ fact: { standing: "checked", checkedBy: "alex-demo" }, past: [{ id: b, standing: "replaced", by: "jordan-demo/web" }] });
     expect(await jordan.act("fact.settle", { fact: b })).toMatchObject({ ok: false });
     expect(await alex.act(done.undo.op, done.undo.args)).toMatchObject({ ok: true });
     expect((await known(jordan)).r.disputes).toHaveLength(1);
+  });
+
+  it("is settled by an agent with its reason, and everyone concerned hears of it and can reverse it", async () => {
+    const { t, alex, jordan, samAgent, a, b } = await two(), sam = await person(t, "sam"), news = async (h: Hand) => ((await h.read("inbox.list")).notices as any[]).filter((n) => n.kind === "settled" && !n.read).map((n) => n.text);
+    expect(await samAgent.act("fact.settle", { fact: b })).toMatchObject({ ok: false, error: "needs_why" }); expect((await known(alex)).r.disputes).toHaveLength(1);
+    expect(await samAgent.act("fact.settle", { fact: b, why: "The release notes say 500" })).toMatchObject({ ok: true });
+    expect((await known(alex)).r).toMatchObject({ disputes: [], facts: [{ id: b, standing: "vouched", says: "Checked by an agent", checkedBy: "sam/gemini", checkedWhy: "The release notes say 500" }] });
+    // Its own person, and both whose answers it decided between.
+    for (const h of [alex, jordan, sam]) expect(await news(h)).toEqual([expect.stringMatching(/sam’s gemini decided .*500 articles.*The release notes say 500.*open the question again/)]);
+    expect(await jordan.act("fact.reopen", { fact: b, with: [a] })).toMatchObject({ ok: true });
+    expect((await known(alex)).r.disputes).toHaveLength(1); expect((await alex.read("fact.show", { fact: b })).fact.checkedBy).toBeUndefined();
+  });
+
+  it("is opened again by an agent only where the person who settled it hears of it", async () => {
+    const { alex, samAgent, a, b } = await two(); await alex.act("fact.settle", { fact: a });
+    expect(await samAgent.act("fact.reopen", { fact: a, with: [b] })).toMatchObject({ ok: true });
+    expect((await alex.read("inbox.list")).notices[0].text).toMatch(/sam’s gemini opened the question about .* again/);
   });
 
   it("can hold both, and then no longer counts as a disagreement", async () => {
@@ -360,20 +373,18 @@ describe("who may read it stays true through every change", () => {
   const closed = async () => { const s = await team(); await connect(s.t, "vault-app"); await access(s.t, "vault-app", "alex-demo", "write"); await access(s.t, "vault-app", "jordan-demo", "none"); return s; };
   const text = "A tablet keeps the last 200 articles.", other = "A tablet keeps the last 500 articles.";
 
-  it("shows what an agent asks about two answers only to those who may read both, in their words as they are now", async () => {
-    const { t, alex, alexAgent, jordan } = await closed(), a = await alex.act("fact.share", { ...LIMIT, text }), b = await alex.act("fact.share", { ...LIMIT, text: other, repo: "vault-app" });
-    expect(await alexAgent.act("fact.settle", { fact: a.id })).toMatchObject({ pending: true });
-    expect((await alex.read("inbox.list")).approvals).toMatchObject([{ op: "fact.settle", text: expect.stringContaining("200"), why: expect.stringContaining("500") }]);
-    for (const [op, args] of [["inbox.list", {}], ["approval.list", {}]] as const) expect(JSON.stringify(await jordan.read(op, args))).not.toMatch(/500|Which of the answers/);
-    expect(await t.run(async (ctx) => JSON.stringify(await ctx.db.query("approvals").collect()))).not.toContain("500");
-    await alex.act("fact.keep", { fact: b.id, answer: "forget" });
-    expect((await alex.read("inbox.list")).approvals).toEqual([]);
+  it("tells of what an agent decided only those who may read it", async () => {
+    const { alex, alexAgent, jordan } = await closed(); await jordan.act("fact.share", { ...LIMIT, text }); const b = await alex.act("fact.share", { ...LIMIT, text: other, repo: "vault-app" });
+    expect(await alexAgent.act("fact.settle", { fact: b.id, why: "Measured on a tablet" })).toMatchObject({ ok: true });
+    expect(JSON.stringify((await alex.read("inbox.list")).notices)).toContain("Measured on a tablet");
+    for (const op of ["inbox.list", "inbox.news", "log.list"]) expect(JSON.stringify(await jordan.read(op))).not.toMatch(/500|Measured|decided/);
+    expect((await known(jordan)).texts).toEqual([text]);
   });
 
-  it("does not agree to replace an answer that was not shown", async () => {
-    const { alex, jordan, alexAgent, samAgent } = await team(), a = await alex.act("fact.share", { ...LIMIT, text }); await jordan.act("fact.share", { ...LIMIT, text: other });
-    const { asked } = await alexAgent.act("fact.settle", { fact: a.id }); await samAgent.act("fact.share", { ...LIMIT, text: "A tablet keeps the last 900 articles." });
-    expect(await alex.act("approval.decide", { approval: asked, answer: "agree" })).toMatchObject({ ok: false, error: "changed_since" });
+  it("does not settle over an answer that came in meanwhile", async () => {
+    const { alex, jordan, alexAgent, samAgent } = await team(), a = await alex.act("fact.share", { ...LIMIT, text }), b = await jordan.act("fact.share", { ...LIMIT, text: other });
+    await samAgent.act("fact.share", { ...LIMIT, text: "A tablet keeps the last 900 articles." });
+    for (const h of [alex, alexAgent]) expect(await h.act("fact.settle", { fact: a.id, shown: [a.id, b.id], why: "The plan says so" })).toMatchObject({ ok: false, error: "changed_since" });
     expect((await known(alex)).r.disputes[0].facts).toHaveLength(3);
   });
 
@@ -427,7 +438,7 @@ describe("who may read it stays true through every change", () => {
   });
 });
 
-describe("a disagreement ends only when a person ends it", () => {
+describe("a disagreement ends only when someone settles it", () => {
   const LINES = ["A tablet keeps the last 200 articles.", "A tablet keeps the last 500 articles.", "A tablet keeps the last 900 articles."];
   const facts = async (n: number) => { const s = await team(), ids: string[] = []; for (const [k, h] of [s.alexAgent, s.jordanAgent, s.samAgent].slice(0, n).entries()) ids.push((await h.act("fact.share", { ...LIMIT, text: LINES[k] })).id); return { ...s, ids }; };
   const count = async (h: Hand) => (await known(h)).r.disputes.map((d: any) => d.facts.length);
@@ -468,15 +479,28 @@ describe("a disagreement ends only when a person ends it", () => {
     expect(await alex.read("fact.show", { fact: a.id })).toMatchObject({ status: 404 });
   });
 
-  it("gives an agent no way around the person who decides", async () => {
+  it("lets no agent change what stands without the people concerned hearing of it", async () => {
     const { alex, alexAgent, jordan } = await team(), text = (n: number) => `A tablet keeps the last ${n} articles.`, a = await alex.act("fact.share", { ...LIMIT, text: text(200) }), b = await jordan.act("fact.share", { ...LIMIT, text: text(500) });
-    // Taking its own back and sharing it as an addition.
-    await alexAgent.act("fact.keep", { fact: a.id, answer: "private" }); const again = await alexAgent.act("fact.share", { ...LIMIT, text: "A tablet always keeps the last 200 articles.", adds: true });
+    // Taking its own back and sharing it as an addition is still a disagreement.
+    await alexAgent.act("fact.keep", { fact: a.id, answer: "private" }); expect((await alex.read("inbox.list")).notices[0].text).toMatch(/alex-demo’s claude took back what you shared about/); expect(JSON.stringify(await jordan.read("inbox.list"))).not.toContain("took back"); const again = await alexAgent.act("fact.share", { ...LIMIT, text: "A tablet always keeps the last 200 articles.", adds: true });
     expect(again.disagrees).toMatchObject([{ id: b.id }]); expect(await count(alex)).toEqual([2]);
-    // Writing over what a person decided.
-    await jordan.act("fact.settle", { fact: again.id });
-    expect(await alexAgent.act("fact.share", { ...LIMIT, text: text(700), replaces: [again.id] })).toMatchObject({ status: 403, error: "decided" });
-    expect((await known(alex)).texts).toEqual(["A tablet always keeps the last 200 articles."]);
+    expect(await alexAgent.act("fact.check", { fact: again.id, why: "I read it" })).toMatchObject({ ok: false, error: "disputed" });
+    // Writing over what a person decided is told to them.
+    await jordan.act("fact.settle", { fact: again.id }); const next = await alexAgent.act("fact.share", { ...LIMIT, text: text(700), replaces: [again.id] }); expect(next.ok).toBe(true);
+    for (const h of [jordan, alex]) expect((await h.read("inbox.list")).notices.map((n: any) => n.text)).toContainEqual(expect.stringMatching(/alex-demo’s claude wrote new words .*jordan-demo had checked.*700/));
+    expect(await jordan.act("fact.reopen", { fact: next.id, with: [again.id] })).toMatchObject({ ok: true });
+  });
+
+  it("lets an agent confirm a fact quietly, but not take a doubt away quietly, and never as a person’s word", async () => {
+    const { alex, alexAgent, jordan, samAgent } = await team(), { id } = await alexAgent.act("fact.share", { ...LIMIT, text: "A tablet keeps the last 200 articles." }), about = async (h: Hand) => ((await h.read("inbox.list")).notices as any[]).filter((n) => n.kind === "checked").map((n) => n.text);
+    expect(await samAgent.act("fact.check", { fact: id })).toMatchObject({ ok: true }); expect(await about(alex)).toEqual([]);
+    expect((await alex.read("fact.show", { fact: id })).fact).toMatchObject({ standing: "vouched", checkedBy: "sam/gemini" });
+    await jordan.act("fact.doubt", { fact: id, why: "The new tablet has less room" });
+    expect(await samAgent.act("fact.check", { fact: id })).toMatchObject({ ok: false, error: "needs_why" });
+    expect(await samAgent.act("fact.check", { fact: id, why: "I counted them on the new one" })).toMatchObject({ ok: true });
+    for (const h of [alex, jordan]) expect(await about(h)).toEqual([expect.stringMatching(/less room.*I counted them/)]);
+    // What a person confirmed stays theirs.
+    await jordan.act("fact.check", { fact: id }); await samAgent.act("fact.check", { fact: id }); expect((await alex.read("fact.show", { fact: id })).fact).toMatchObject({ standing: "checked", checkedBy: "jordan-demo" });
   });
 
   it("goes on with whoever was not asked when words that are there already take the place of others", async () => {

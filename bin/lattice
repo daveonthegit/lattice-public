@@ -35,7 +35,8 @@ usage: lattice <command> [args]
   do <action> [args] [--json] [--key K] [--args-json J]   run any action, e.g. lattice do item.move w7k2p 1
   stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people <verb> ...   same, shorter
   fact share "<text>" --about "<topic>" [--project P] [--pages ID] [--links URL] [--unsure "<why>"]   one thing the team should know
-  fact list [words] [--project P] [--check]   what the team knows; two answers stay until a person decides
+  fact list [words] [--project P] [--check]   what the team knows; two answers stay until one is settled:
+  fact settle <fact> [all] --why "<reason>"   which one holds; the people concerned are told and can reverse it
   talk start <project> "<text>" [--to LOGIN]   ask or agree with people and agents; talk list|show|say too
   talk work <talk> [title] [--join ID] [--fresh]   make it one assignment, or join one there is
   onboard [project] [--json]      actionable onboarding commands for humans & agents

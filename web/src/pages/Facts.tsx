@@ -1,6 +1,6 @@
 // What the team knows, one sentence at a time. The subject stands on the left,
 // the sentence beside it, and under it who said so and where it comes from.
-// Two answers about one thing stand side by side until a person decides.
+// Two answers about one thing stand side by side until someone settles it.
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import type { FactView } from "../../../convex/lib/ops/fact";
@@ -30,7 +30,7 @@ function Source({ s }: { s: FactView["sources"][number] }) {
 export function From({ f, now }: { f: FactView; now: number }) {
   const voice = useVoice(), who = useWho(), some = f.sources.slice(0, 2);
   return (
-    <p className="factfrom"><Voice by={f.by} /><span>{voice(f.by)}, {ago(f.at, now)}{some.length ? ", from " : ""}{some.map((s, n) => <span key={s.id}>{n ? " and " : ""}<Source s={s} /></span>)}{f.sources.length > 2 ? ` and ${f.sources.length - 2} more` : ""}{f.also.length ? `. ${f.also.slice(0, 2).map((x, n) => voice(x, n > 0)).join(" and ")}${f.also.length > 2 ? ` and ${f.also.length - 2} others` : ""} said so too` : ""}{f.standing === "checked" && f.checkedBy ? <span className="factok"><Icon name="check-circle" size="sm" />Checked by {who(f.checkedBy, "you")}</span> : null}</span></p>
+    <p className="factfrom"><Voice by={f.by} /><span>{voice(f.by)}, {ago(f.at, now)}{some.length ? ", from " : ""}{some.map((s, n) => <span key={s.id}>{n ? " and " : ""}<Source s={s} /></span>)}{f.sources.length > 2 ? ` and ${f.sources.length - 2} more` : ""}{f.also.length ? `. ${f.also.slice(0, 2).map((x, n) => voice(x, n > 0)).join(" and ")}${f.also.length > 2 ? ` and ${f.also.length - 2} others` : ""} said so too` : ""}{!f.checkedBy || f.standing === "stale" || f.standing === "doubted" ? null : <><span className="apart">{" "}</span>{f.standing === "checked" ? <span className="factok"><Icon name="check-circle" size="sm" />Checked by {who(f.checkedBy, "you")}</span> : <span className="factby">Checked by {voice(f.checkedBy, true)}</span>}</>}</span></p>
   );
 }
 /** Said only where a reader should not simply believe it. */
@@ -70,15 +70,19 @@ function Fact({ f, now, open, onOpen }: { f: FactView; now: number; open: boolea
 }
 /** What can be done about it, and what was said before. */
 function Deeds({ f, now, onGone }: { f: FactView; now: number; onGone: () => void }) {
-  const act = useAct(), named = useNamed(), [busy, run] = useBusy(), [mode, setMode] = useState<"" | "doubt" | "correct">(""), [why, setWhy] = useState(""), [no, setNo] = useState(""), r = useRead<{ past: FactView[] }>("fact.show", { fact: f.id }), id = useId();
+  const act = useAct(), voice = useVoice(), named = useNamed(), [busy, run] = useBusy(), [mode, setMode] = useState<"" | "doubt" | "correct">(""), [why, setWhy] = useState(""), [no, setNo] = useState(""), r = useRead<{ past: FactView[]; beside: FactView[] }>("fact.show", { fact: f.id }), id = useId();
   const own = f.standing === "held" || f.standing === "private", decide = (answer: string) => run(async () => { const x = await act("fact.keep", { fact: f.id, answer }); if (x.ok) onGone(); });
+  // A decision can be reversed long after it was made, also by whoever only heard of it.
+  const again = (all: FactView[]) => <button className="btn reopen" aria-disabled={busy} onClick={() => void run(async () => { const x = await act("fact.reopen", { fact: f.id, with: all.map((y) => y.id) }); if (x.ok) onGone(); })}>Open the question again</button>;
   if (mode === "correct") return <FactForm project={f.project} about={f.about} text={f.text} replaces={[f.id]} onDone={() => { setMode(""); onGone(); }} onCancel={() => setMode("")} />;
   if (mode === "doubt") return <form className="factform" onSubmit={(e) => { e.preventDefault(); if (why.trim()) void run(async () => { const x = await act("fact.doubt", { fact: f.id, why }, { own: true }); if (x.ok) setMode(""); else setNo(named(x.say ?? "")); }); }} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setMode(""); } }}><label htmlFor={id}>What makes you doubt it?</label><input id={id} className="field" autoFocus maxLength={200} autoComplete="off" value={why} onChange={(e) => { setWhy(e.target.value); setNo(""); }} />{no ? <p className="errline" role="alert">{no}</p> : null}<div className="btnrow"><button className={`btn ${why.trim() ? "primary" : "short"}`} aria-disabled={busy || !why.trim()}>Mark it as doubted</button><button type="button" className="btn ghost" onClick={() => setMode("")}>Cancel</button></div></form>;
   return (
     <>
       {own ? <div className="btnrow"><button className="btn" aria-disabled={busy} onClick={() => void decide("share")}>Share it</button><button className="btn" aria-disabled={busy} onClick={() => void decide("forget")}>Delete it</button></div>
         : f.standing === "replaced" ? f.mine ? <div className="btnrow"><button className="btn" aria-disabled={busy} onClick={() => void decide("private")}>Stop sharing it</button></div> : null : <div className="btnrow"><button className="btn" aria-disabled={busy} onClick={() => void run(() => act("fact.check", { fact: f.id }))}>It still holds</button><button className="btn" onClick={() => setMode("correct")}>Correct it</button><button className="btn" onClick={() => setMode("doubt")}>I doubt it</button>{f.mine ? <button className="btn" aria-disabled={busy} onClick={() => void decide("private")}>Stop sharing it</button> : null}</div>}
-      {r?.ok && r.past.length ? <div className="past"><h4>What it replaced</h4><ul>{r.past.map((x) => <li key={x.id}><p>{x.text}</p><From f={x} now={now} /></li>)}</ul></div> : null}
+      {f.checkedBy && f.checkedWhy ? <p className="factreason">{voice(f.checkedBy)} gave this reason: {f.checkedWhy}</p> : null}
+      {r?.ok && r.beside.length ? <div className="past"><h4>Said to hold as well</h4><ul>{r.beside.map((x) => <li key={x.id}><p>{x.text}</p><From f={x} now={now} /></li>)}</ul>{again(r.beside)}</div> : null}
+      {r?.ok && r.past.length ? <div className="past"><h4>What it replaced</h4><ul>{r.past.map((x) => <li key={x.id}><p>{x.text}</p><From f={x} now={now} /></li>)}</ul>{f.standing === "replaced" ? null : again(r.past)}</div> : null}
     </>
   );
 }

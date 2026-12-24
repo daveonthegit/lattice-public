@@ -81,9 +81,9 @@ export const noKeeping = (raw: string) => `There is no repository ${normalizeRep
 
 // ---- how far to trust a fact ---------------------------------------------------------
 
-export type Standing = "disputed" | "doubted" | "stale" | "checked" | "source" | "said" | "replaced" | "held" | "private";
+export type Standing = "disputed" | "doubted" | "stale" | "checked" | "source" | "vouched" | "said" | "replaced" | "held" | "private";
 export const STANDS: Record<Standing, string> = {
-  disputed: "Two answers", doubted: "Doubted", stale: "May be out of date", checked: "Checked", source: "From the source", said: "Not checked", replaced: "Replaced", held: "Only you can see this", private: "Only you can see this",
+  disputed: "Two answers", doubted: "Doubted", stale: "May be out of date", checked: "Checked", source: "From the source", vouched: "Checked by an agent", said: "Not checked", replaced: "Replaced", held: "Only you can see this", private: "Only you can see this",
 };
 /** `pages` holds what its pages say now. `why` is there whenever a reader should not simply believe it. */
 export function standingOf(f: Fact, pages: Map<string, Page>, now: number, disputed: boolean): { standing: Standing; why?: string } {
@@ -93,8 +93,8 @@ export function standingOf(f: Fact, pages: Map<string, Page>, now: number, dispu
   if (disputed) return { standing: "disputed", ...(old ? { why: old } : {}) };
   if (f.doubt) return { standing: "doubted", why: f.doubt.why };
   if (old) return { standing: "stale", why: old };
-  if (f.checkedBy) return { standing: "checked" };
-  return { standing: f.sources.some((s) => s.kind === "page" && pages.get(s.ref)?.status === "verified") ? "source" : "said" };
+  if (f.checkedBy && !f.checkedBy.includes("/")) return { standing: "checked" };
+  return { standing: f.sources.some((s) => s.kind === "page" && pages.get(s.ref)?.status === "verified") ? "source" : f.checkedBy ? "vouched" : "said" };
 }
 /** Why it may no longer hold: its time is over, or a page it rests on moved since it was written or checked. */
 function agedBy(f: Fact, pages: Map<string, Page>, now: number): string | undefined {
@@ -110,11 +110,11 @@ function agedBy(f: Fact, pages: Map<string, Page>, now: number): string | undefi
   return undefined;
 }
 
-/** Which of several answers to act on until a person decides, and why that one. */
-const WEIGHT: Record<string, [number, string]> = { checked: [4, "A person checked it."], source: [3, "It comes from a page that is up to date."], person: [2, "A person said it."], agent: [1, "It is the newer one."] };
+/** Which of several answers to act on until it is settled, and why that one. */
+const WEIGHT: Record<string, [number, string]> = { checked: [4, "A person checked it."], source: [3, "It comes from a page that is up to date."], person: [2, "A person said it."], vouched: [1.5, "An agent checked it."], agent: [1, "It is the newer one."] };
 export function rank(facts: Fact[], pages: Map<string, Page>, now: number): { order: Fact[]; because: string } {
   const at = (f: Fact) => Math.max(f.at, f.checkedAt ?? 0);
-  const of = (f: Fact) => { const s = standingOf(f, pages, now, false).standing; return s === "stale" || s === "doubted" ? 0 : WEIGHT[s === "said" ? (f.by.endsWith("/web") ? "person" : "agent") : s]![0]; };
+  const of = (f: Fact) => { const s = standingOf(f, pages, now, false).standing; return s === "stale" || s === "doubted" ? 0 : WEIGHT[(s === "said" || s === "vouched") && f.by.endsWith("/web") ? "person" : s === "said" ? "agent" : s]![0]; };
   const order = [...facts].sort((a, b) => of(b) - of(a) || at(b) - at(a) || (a.factId < b.factId ? -1 : 1)), [first, second] = order;
   if (!first || !second) return { order, because: "" };
   if (of(first) === of(second)) return { order, because: "It is the newer one." };

@@ -1,7 +1,8 @@
 // What the team knows, one sentence at a time, each with where it comes from.
 // Agents share only what the work needs. What they are unsure about, or what
 // looks personal, waits for their person and is seen by nobody else. Two answers
-// about one thing are both kept until a person says which one holds.
+// about one thing are both kept until someone says which one holds. An agent may
+// say it too, with its reason; the people concerned hear of it and can open it again.
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { agentOf, getItem, newId, notify, record } from "../coord";
 import { pagesFor } from "../access";
@@ -23,7 +24,7 @@ const linkOf = (f: Pick<Fact, "projectId" | "factId">) => `${f.projectId ? `/p/$
 
 export interface FactView {
   id: string; text: string; about: string; scope: "project" | "org"; project?: string; standing: string; says: string; why?: string;
-  by: string; at: number; also: string[]; mine: boolean; checkedBy?: string; checkedAt?: number; until?: number;
+  by: string; at: number; also: string[]; mine: boolean; checkedBy?: string; checkedAt?: number; /** Why it was chosen or confirmed. */ checkedWhy?: string; until?: number;
   sources: Array<{ kind: "page" | "link" | "item" | "talk"; id: string; title: string; repo?: string; url?: string; project?: string }>;
   /** Other answers this reader may see. */ rivals?: string[]; replacedBy?: string;
 }
@@ -43,7 +44,7 @@ export async function viewer(ctx: QueryCtx, c: Caller) {
     }))).flat();
     return {
       id: f.factId, text: f.text, about: f.about, scope: f.projectId ? "project" : "org", ...(f.projectId ? { project: f.projectId } : {}), standing, says: STANDS[standing], ...(why ? { why } : {}),
-      by: f.by, at: f.at, also: f.also.map((x) => x.by), mine: f.login === c.login, ...(f.checkedBy ? { checkedBy: f.checkedBy, checkedAt: f.checkedAt } : {}), ...(f.until ? { until: f.until } : {}),
+      by: f.by, at: f.at, also: f.also.map((x) => x.by), mine: f.login === c.login, ...(f.checkedBy ? { checkedBy: f.checkedBy, checkedAt: f.checkedAt, ...(f.checkedWhy ? { checkedWhy: f.checkedWhy } : {}) } : {}), ...(f.until ? { until: f.until } : {}),
       sources, ...(rivals.length ? { rivals } : {}), ...(f.replacedBy && (await factFor(ctx, c, f.replacedBy, reach)) ? { replacedBy: f.replacedBy } : {}),
     };
   };
@@ -87,22 +88,9 @@ export async function heldFor(ctx: QueryCtx, c: Caller, reach?: Reach) {
     .sort((a, b) => b.at - a.at).map((f) => ({ id: f.factId, text: f.text, about: f.about, project: f.projectId, why: f.heldWhy, by: f.by, at: f.at }));
 }
 
-/** What an agent asks about facts, in their words as they are now. Null for whoever may not read every one of them. */
-export async function factQuestion(ctx: QueryCtx, c: Caller, op: string, args: Record<string, any>, reach: Reach, open: boolean): Promise<{ text: string; why?: string } | null> {
-  const all = await Promise.all([...new Set([args.fact, ...(args.shown ?? []), ...(args.with ?? [])] as string[])].map((id) => factFor(ctx, c, id, reach)));
-  if (all.some((f) => !f)) return null;
-  // Once it was settled in another way there is nothing left to ask.
-  if (open && op !== "fact.reopen" && all.some((f) => f!.state !== "shared")) return null;
-  if (open && op === "fact.settle" && !all.some((f) => all.some((x) => f!.rivals.includes(x!.factId)))) return null;
-  const [f, ...others] = all as [Fact, ...Fact[]], other = others.length ? { why: `The other${others.length > 1 ? "s" : ""}: ${others.map((x) => x.text).join(" / ")}` } : {};
-  if (op === "fact.settle") return { text: args.how === "all" ? `Do all answers about “${f.about}” hold: ${f.text}` : `Does this hold about “${f.about}”: ${f.text}`, ...other };
-  if (op === "fact.reopen") return { text: `Open the question about “${f.about}” again?`, ...other };
-  return { text: `Does this still hold: ${f.text}`, ...(f.doubt ? { why: f.doubt.why } : {}) };
-}
-
 // ---- sharing ------------------------------------------------------------------------
 
-/** Makes it known to the team, beside whatever says something else about the same thing. `kept` are disagreements it takes over: only a person ends one. */
+/** Makes it known to the team, beside whatever says something else about the same thing. `kept` are disagreements it takes over: they end when someone settles them. */
 async function publish(ctx: MutationCtx, c: Caller, f: Fact, against: string[], adds: boolean, kept: string[] = []): Promise<Fact[]> {
   await ctx.db.patch(f._id, { state: "shared", heldWhy: undefined, at: c.now });
   // Only what the writer may see is compared. Telling them that something closed disagrees would already be telling.
@@ -119,6 +107,20 @@ async function publish(ctx: MutationCtx, c: Caller, f: Fact, against: string[], 
   await record(ctx, c, "fact.share", { factId: f.factId, projectId: f.projectId });
   return rivals;
 }
+/** What an agent decided is told to its person too, and to everyone whose words or decision it changed: they can reverse it. */
+async function tellDecided(ctx: MutationCtx, c: Caller, f: Fact, kind: string, text: string, logins: Array<string | undefined>) {
+  for (const login of new Set([...logins.map((x) => x?.split("/")[0]), ...(c.person ? [] : [c.login])])) await notify(ctx, c, login, { kind, link: linkOf(f), text, evenSelf: !c.person });
+}
+/** A reason that everyone who may read the fact can read. */
+function reason(c: Caller, raw: string | undefined, needed: boolean): string | undefined | Failure {
+  const why = raw ? sanitizeOneLine(raw, 200) : "";
+  if (!why) return needed && !c.person ? fail(400, "needs_why", "Say why with --why. The people concerned read it, and can reverse this.") : undefined;
+  if (holdSecrets(why).held) return fail(400, "looks_secret", "The reason has something in it that looks like a password or a key.");
+  const hint = personal(why);
+  return hint ? fail(409, "looks_private", `${hint} Give a reason everyone here may read.`) : why;
+}
+const nameOf = (c: Caller) => (c.person ? c.login : `${c.login}’s ${agentOf(c.actor) ?? "agent"}`);
+const hand = (c: Caller) => (c.person ? c.login : c.actor);
 /** Takes a fact out of every disagreement. What it had replaced holds again, with the disagreements it had, or belongs to what replaced this one. */
 async function withdraw(ctx: MutationCtx, c: Caller, f: Fact) {
   const after = (await ctx.db.get(f._id))?.replacedBy;
@@ -169,7 +171,7 @@ export const FACT_OPS: Op[] = [
       project: opt(str("Project id; left out, it holds for the whole organization", 80)), pages: opt(list("Page ids it comes from", 400)), links: opt(list("Links it comes from", 500)),
       item: opt(str("Assignment it comes from", 40)), talk: opt(str("Conversation it comes from", 40)), repo: opt(str("Only for people who may open this repository", 100)), until: opt(str("Holds until this date, as 2030-01-31", 10)),
       unsure: opt(str("Why you are not sure it should be shared. It then waits for your person, and nobody else sees it", 200)),
-      against: opt(list("Facts it disagrees with. Both stay until a person decides", 40)), replaces: opt(list("Facts of yours it takes the place of", 40)), adds: opt(yes("It adds to what is known about this, and disagrees with none of it. From an agent, another number or a “not” is still kept as another answer")),
+      against: opt(list("Facts it disagrees with. Both stay until someone settles it", 40)), replaces: opt(list("Facts of yours it takes the place of", 40)), adds: opt(yes("It adds to what is known about this, and disagrees with none of it. From an agent, another number or a “not” is still kept as another answer")),
       sure: opt(yes("For a person: share it although it looks personal")),
     },
     run: async (ctx, c, a) => {
@@ -188,9 +190,7 @@ export const FACT_OPS: Op[] = [
       const apart = shared.find((f) => (a.against ?? []).includes(f.factId) && f.projectId && projectId && f.projectId !== projectId);
       if (apart) return fail(409, "other_project", `“${apart.about}” is about another project, so the two do not disagree.`);
       const old = shared.filter((f) => (a.replaces ?? []).includes(f.factId)), others = old.find((f) => f.login !== c.login);
-      if (others && !c.person) return fail(403, "not_yours", `${others.login} shared “${others.about}”. Say that yours disagrees with it, and a person decides.`, { choices: [`fact.share "…" --about "${others.about}" --against ${others.factId}`] });
-      const decided = c.person ? undefined : old.find((f) => f.checkedBy);
-      if (decided) return fail(403, "decided", `${decided.checkedBy} said that what is known about “${decided.about}” holds. Say that yours disagrees with it, and a person decides.`, { choices: [`fact.share "…" --about "${decided.about}" --against ${decided.factId}`] });
+      if (others && !c.person) return fail(403, "not_yours", `${others.login} shared “${others.about}”. Say that yours disagrees with it. Which one holds can be settled then.`, { choices: [`fact.share "…" --about "${others.about}" --against ${others.factId}`] });
       if (c.person && why && !a.unsure && !a.sure) return fail(409, "looks_private", `${why} Share it only if everyone here may know it.`, { why });
       // New words for something closed are closed as well. Whoever may not open them goes on reading what they read before.
       const bound = { repos: [...new Set([...from.repos, ...old.flatMap((f) => f.repos)])], citeRepos: [...new Set([...from.citeRepos, ...old.flatMap((f) => f.citeRepos)])] };
@@ -211,7 +211,7 @@ export const FACT_OPS: Op[] = [
         const left = [...new Set(settles.flatMap((f) => f.rivals))].filter((x) => x !== same.factId && !same.rivals.includes(x) && !same.beside.includes(x) && !settles.some((f) => f.factId === x));
         for (const x of left) { const f = await ctx.db.query("facts").withIndex("by_factId", (q) => q.eq("tenant", c.tenant).eq("factId", x)).first(); if (f) await ctx.db.patch(f._id, { rivals: [...f.rivals, same.factId] }); }
         if (left.length) await ctx.db.patch(same._id, { rivals: [...same.rivals, ...left] });
-        if (settles.length) await ctx.db.patch(same._id, { checkedBy: c.login, checkedAt: c.now, doubt: undefined });
+        if (settles.length) await ctx.db.patch(same._id, { checkedBy: c.login, checkedAt: c.now, checkedWhy: undefined, doubt: undefined });
         if (voice || (fits && more.length)) await ctx.db.patch(same._id, { ...(voice ? { also: [...same.also, { by: c.actor, at: c.now }] } : {}), ...(fits && more.length ? { sources: [...same.sources, ...more].slice(0, 12) } : {}) });
         return { ok: true, id: same.factId, state: "shared", again: true, say: voice ? "That was known already. You are named with it now." : "That is known already." };
       }
@@ -222,12 +222,14 @@ export const FACT_OPS: Op[] = [
       for (const f of old) {
         await ctx.db.patch(f._id, { state: "replaced", replacedBy: factId });
         await notify(ctx, c, f.login, { kind: "settled", link: `${linkOf({ projectId, factId })}`, text: `${c.login} wrote new words for what you shared about “${f.about}”. Yours are kept in its history.` });
+        // What a person had checked or chosen is not changed behind their back.
+        if (!c.person && f.checkedBy && !f.checkedBy.includes("/")) await tellDecided(ctx, c, { ...f, factId }, "settled", `${nameOf(c)} wrote new words for “${f.about}”, which ${f.checkedBy} had checked: ${text} The earlier ones are kept in its history.`, [f.checkedBy]);
       }
       const rivals = await publish(ctx, c, (await ctx.db.get(id))!, (a.against ?? []).filter((x: string) => !(a.replaces ?? []).includes(x)), !!a.adds && c.person, [...new Set(old.flatMap((f) => f.rivals))].filter((x) => !old.some((f) => f.factId === x)));
       const near = rivals.length || a.adds ? [] : shared.filter((f) => !old.includes(f) && inScope(f, projectId) && sameWords(f.about, about)).slice(0, 5).map((f) => ({ id: f.factId, text: f.text }));
       return {
         ok: true, id: factId, state: "shared", ...(rivals.length ? { disagrees: rivals.map((f) => ({ id: f.factId, text: f.text, by: f.login })) } : {}), ...(near.length ? { near } : {}),
-        say: `Shared with ${project ? `everyone on ${project.name}` : "the whole organization"}, from you.${rivals.length ? ` It disagrees with what ${[...new Set(rivals.map((f) => f.login))].join(" and ")} said about “${about}”. Both are kept until a person decides.` : near.length ? ` More is known about “${about}”. If yours disagrees with it, say so with --against.` : ""}`,
+        say: `Shared with ${project ? `everyone on ${project.name}` : "the whole organization"}, from you.${rivals.length ? ` It disagrees with what ${[...new Set(rivals.map((f) => f.login))].join(" and ")} said about “${about}”. Both are kept until it is settled.` : near.length ? ` More is known about “${about}”. If yours disagrees with it, say so with --against.` : ""}`,
         undo: { op: "fact.keep", args: { fact: factId, answer: "private" } },
       };
     },
@@ -259,7 +261,7 @@ export const FACT_OPS: Op[] = [
       if (!f) return noFact(a.fact);
       const v = await viewer(ctx, c), group = v.groups.find((g) => g.some((x) => x.factId === f.factId)), past = (await sharedFor(ctx, c, v.reach)).filter((x) => x.state === "replaced" && x.replacedBy === f.factId);
       const best = group && v.best(group);
-      return { ok: true, at: c.now, fact: await v.view(f), ...(best ? { use: best.order[0]!.factId, because: best.because, others: await Promise.all(best.order.filter((x) => x.factId !== f.factId).map(v.view)) } : {}), past: await Promise.all(inOrder(past, (x) => [-x.at, x.factId]).map(v.view)) };
+      return { ok: true, at: c.now, fact: await v.view(f), ...(best ? { use: best.order[0]!.factId, because: best.because, others: await Promise.all(best.order.filter((x) => x.factId !== f.factId).map(v.view)) } : {}), beside: await Promise.all(v.all.filter((x) => f.state === "shared" && f.beside.includes(x.factId)).map(v.view)), past: await Promise.all(inOrder(past, (x) => [-x.at, x.factId]).map(v.view)) };
     },
   }),
   read({
@@ -284,7 +286,8 @@ export const FACT_OPS: Op[] = [
       if (a.answer === "forget") { await withdraw(ctx, c, f); await ctx.db.delete(f._id); return { ok: true, id: f.factId, state: "gone", say: "Deleted. Nobody can read it any more." }; }
       if (a.answer === "private") {
         const gave = !!(await ctx.db.get(f._id))?.replacedBy;
-        if (f.state !== "private") { await withdraw(ctx, c, f); await ctx.db.patch(f._id, { state: "private", replacedBy: undefined, also: [], heldWhy: undefined, checkedBy: undefined, checkedAt: undefined, doubt: undefined }); }
+        if (f.state !== "private") { await withdraw(ctx, c, f); await ctx.db.patch(f._id, { state: "private", replacedBy: undefined, also: [], heldWhy: undefined, checkedBy: undefined, checkedAt: undefined, checkedWhy: undefined, doubt: undefined }); }
+        if (!c.person && (f.state === "shared" || f.state === "replaced")) await tellDecided(ctx, c, f, "settled", `${nameOf(c)} took back what you shared about “${f.about}”. Only you can see it now, and you can share it again.`, []);
         return { ok: true, id: f.factId, state: "private", say: "Only you can see this now. Your agents will not share it.", ...(c.person && !gave ? { undo: { op: "fact.keep", args: { fact: f.factId, answer: "share" } } } : {}) };
       }
       const text = a.text ? sanitizeOneLine(a.text, 280) : f.text, about = a.about ? sanitizeOneLine(a.about, 60) : f.about;
@@ -297,56 +300,60 @@ export const FACT_OPS: Op[] = [
     },
   }),
   write({
-    name: "fact.settle", title: "Decide between answers that disagree", core: true, person: true, typed: ["fact", "how"], args: { fact: str("The fact that holds", 40), how: opt(pick("This one holds and the others do not, or all of them hold", ["this", "all"])), shown: opt(list("The answers you decided between. Refused when others came in since", 40)) },
-    ask: async (ctx, c, a) => {
-      const v = await viewer(ctx, c), group = v.groups.find((g) => g.some((f) => f.factId === a.fact)), f = group?.find((x) => x.factId === a.fact);
-      if (!f) return (await factFor(ctx, c, a.fact)) ? fail(409, "no_dispute", "Nothing you can see disagrees with it.") : noFact(a.fact);
-      // The words stay with the facts. Who may read those is looked up again whenever this is shown.
-      return { text: "Which of the answers holds?", link: linkOf(f), args: { fact: a.fact, how: a.how ?? "this", shown: group!.map((x) => x.factId).sort() } };
-    },
+    name: "fact.settle", title: "Decide between answers that disagree", core: true, typed: ["fact", "how"], args: { fact: str("The fact that holds", 40), why: opt(str("Why. An agent has to say it: the people concerned are told and can reverse this", 200)), how: opt(pick("This one holds and the others do not, or all of them hold", ["this", "all"])), shown: opt(list("The answers you decided between. Refused when others came in since", 40)) },
     run: async (ctx, c, a) => {
       const v = await viewer(ctx, c), group = v.groups.find((g) => g.some((f) => f.factId === a.fact)), f = group?.find((x) => x.factId === a.fact);
       if (!f) return (await factFor(ctx, c, a.fact)) ? fail(409, "no_dispute", "This was settled meanwhile. Nothing changed.") : noFact(a.fact);
+      const why = reason(c, a.why, true);
+      if (why && typeof why !== "string") return why;
       const others = group!.filter((x) => x !== f), here = new Set(group!.map((x) => x.factId)), all = a.how === "all";
       if (a.shown && group!.some((x) => !a.shown.includes(x.factId))) return fail(409, "changed_since", `Another answer about “${f.about}” came in meanwhile. Look at all of them first.`);
       for (const x of group!) {
         // What was replaced keeps what it stood against. If this answer is withdrawn one day, the question is open again.
-        await ctx.db.patch(x._id, all ? { rivals: x.rivals.filter((id) => !here.has(id)), beside: [...new Set([...x.beside, ...[...here].filter((id) => id !== x.factId)])] } : x === f ? { checkedBy: c.login, checkedAt: c.now, doubt: undefined } : { state: "replaced", replacedBy: f.factId });
+        await ctx.db.patch(x._id, all ? { rivals: x.rivals.filter((id) => !here.has(id)), beside: [...new Set([...x.beside, ...[...here].filter((id) => id !== x.factId)])] } : x === f ? { checkedBy: hand(c), checkedAt: c.now, checkedWhy: why, doubt: undefined } : { state: "replaced", replacedBy: f.factId });
       }
       // An answer that this person may not see goes on standing against the one that holds now.
       if (!all) for (const x of await ctx.db.query("facts").withIndex("by_state", (q) => q.eq("tenant", c.tenant).eq("state", "shared")).collect()) if (!here.has(x.factId) && !f.rivals.includes(x.factId) && others.some((o) => o.rivals.includes(x.factId))) {
         await ctx.db.patch(x._id, { rivals: [...x.rivals, f.factId] });
         const now = (await ctx.db.get(f._id))!; await ctx.db.patch(f._id, { rivals: [...now.rivals, x.factId] });
       }
-      for (const login of new Set(others.map((x) => x.login))) await notify(ctx, c, login, { kind: "settled", link: linkOf(f), text: all ? `${c.login} said that every answer about “${f.about}” holds.` : `${c.login} decided about “${f.about}”. Yours is kept with its history.` });
+      const told = all ? `${nameOf(c)} said that every answer about “${f.about}” holds.` : c.person ? `${c.login} decided about “${f.about}”. Yours is kept with its history.` : `${nameOf(c)} decided about “${f.about}”: ${f.text}`;
+      await tellDecided(ctx, c, f, "settled", c.person ? told : `${told.replace(/\.$/, "")}. Why: ${why!.replace(/\.$/, "")}. You can open the question again.`, [...(c.person ? others : group!).map((x) => x.login), ...(c.person ? [] : group!.map((x) => x.checkedBy))]);
       await record(ctx, c, "fact.settle", { factId: f.factId, projectId: f.projectId });
       return { ok: true, id: f.factId, say: all ? "All of them hold. They no longer count as a disagreement." : `Settled. ${others.length === 1 ? "The other answer is" : "The other answers are"} kept in its history.${others.some((x) => !covers(f, x)) ? " Whoever may not open its source goes on reading the other." : ""}`, undo: { op: "fact.reopen", args: { fact: f.factId, with: others.map((x) => x.factId) } } };
     },
   }),
   write({
-    name: "fact.reopen", title: "Open a settled disagreement again", person: true, typed: ["fact"], args: { fact: FACT, with: list("The answers it stood against", 40) },
-    ask: async (ctx, c, a) => { const f = await factFor(ctx, c, a.fact); return f && { text: "Open a settled question again?", link: linkOf(f) }; },
+    name: "fact.reopen", title: "Open a settled disagreement again", typed: ["fact"], args: { fact: FACT, with: list("The answers it stood against", 40) },
     run: async (ctx, c, a) => {
       const f = await factFor(ctx, c, a.fact), others = await Promise.all((a.with as string[]).map((id) => factFor(ctx, c, id)));
       if (!f || f.state !== "shared") return noFact(a.fact);
       const back = others.filter((x): x is Fact => !!x && (x.replacedBy === f.factId || x.beside.includes(f.factId)));
       if (!back.length) return fail(409, "changed_since", "Those answers changed since. Nothing was opened again.");
       const ids = [f, ...back].map((x) => x.factId);
-      for (const x of [f, ...back]) await ctx.db.patch(x._id, { state: "shared", replacedBy: undefined, rivals: [...new Set([...x.rivals, ...ids.filter((id) => id !== x.factId)])], beside: x.beside.filter((id) => !ids.includes(id)), ...(x === f && f.checkedBy === c.login ? { checkedBy: undefined, checkedAt: undefined } : {}) });
+      for (const x of [f, ...back]) await ctx.db.patch(x._id, { state: "shared", replacedBy: undefined, rivals: [...new Set([...x.rivals, ...ids.filter((id) => id !== x.factId)])], beside: x.beside.filter((id) => !ids.includes(id)), ...(x === f ? { checkedBy: undefined, checkedAt: undefined, checkedWhy: undefined } : {}) });
+      if (!c.person) await tellDecided(ctx, c, f, "dispute", `${nameOf(c)} opened the question about “${f.about}” again. Both answers stand until it is settled.`, [f.checkedBy, ...[f, ...back].map((x) => x.login)]);
       return { ok: true, id: f.factId, say: "Both answers stand again." };
     },
   }),
   write({
-    name: "fact.check", title: "Say that a fact still holds", person: true, typed: ["fact"], args: { fact: FACT },
-    ask: async (ctx, c, a) => { const f = await factFor(ctx, c, a.fact); return f && { text: "Does something the team knows still hold?", link: linkOf(f) }; },
+    name: "fact.check", title: "Say that a fact still holds", typed: ["fact"], args: { fact: FACT, why: opt(str("How you know. It is told to whoever doubted it", 200)) },
     run: async (ctx, c, a) => {
       const f = await factFor(ctx, c, a.fact);
       if (!f || f.state !== "shared") return noFact(a.fact);
-      const pages = new Map((await pagesFor(ctx, c)).pages.map((p) => [p.pageId, p]));
-      // A person looked at it as it is now, so what it rests on counts from here.
-      await ctx.db.patch(f._id, { checkedBy: c.login, checkedAt: c.now, doubt: undefined, ...(f.until !== undefined && f.until < c.now ? { until: undefined } : {}), sources: f.sources.flatMap((s) => (s.kind !== "page" ? [s] : pages.has(s.ref) ? [{ ...s, sha: pages.get(s.ref)!.sha }] : [])) });
-      if (f.login !== c.login) await notify(ctx, c, f.login, { kind: "checked", link: linkOf(f), text: `${c.login} checked what you shared about “${f.about}”.` });
-      return { ok: true, id: f.factId, say: "Checked by you." };
+      const why = reason(c, a.why, !!f.doubt);
+      if (why && typeof why !== "string") return why;
+      const pages = new Map((await pagesFor(ctx, c)).pages.map((p) => [p.pageId, p])), was = standingOf(f, pages, c.now, false);
+      // What a person confirmed and nothing has questioned since stays theirs.
+      if (!c.person && was.standing === "checked") return { ok: true, id: f.factId, say: "A person checked it already, and nothing changed since." };
+      // To confirm one of two answers is to settle it, and that is told to the people concerned.
+      if (!c.person && (await factsFor(ctx, c)).some((x) => f.rivals.includes(x.factId))) return fail(409, "disputed", `There is another answer about “${f.about}”. Settle it if you know which one holds.`, { choices: [`fact.settle ${f.factId} --why "…"`] });
+      // Someone looked at it as it is now, so what it rests on counts from here.
+      await ctx.db.patch(f._id, { checkedBy: hand(c), checkedAt: c.now, checkedWhy: why, doubt: undefined, ...(f.until !== undefined && f.until < c.now ? { until: undefined } : {}), sources: f.sources.flatMap((s) => (s.kind !== "page" ? [s] : pages.has(s.ref) ? [{ ...s, sha: pages.get(s.ref)!.sha }] : [])) });
+      if (c.person) await notify(ctx, c, f.login, { kind: "checked", link: linkOf(f), text: `${c.login} checked what you shared about “${f.about}”.` });
+      // Confirming what nobody questioned is not news. Taking away a doubt or a warning is.
+      else if (was.standing === "doubted" || was.standing === "stale") await tellDecided(ctx, c, f, "checked", `${nameOf(c)} says that “${f.about}” still holds. ${was.standing === "doubted" ? `It was doubted: ${was.why}` : was.why}${why ? ` Why it holds: ${why}` : ""}`, [f.login, f.doubt?.by, f.checkedBy]);
+      return { ok: true, id: f.factId, say: c.person ? "Checked by you." : "Checked. It says that you did, not a person." };
     },
   }),
   write({

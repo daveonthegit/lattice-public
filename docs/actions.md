@@ -135,7 +135,7 @@ lattice talk work t7k2pq "Say how old the list is"                     # one ass
 | Action | What it does |
 | --- | --- |
 | `fact.share` | Shares one sentence with its sources. `against` keeps another answer beside it, `replaces` gives new words to your own |
-| `fact.settle`, `fact.reopen`, `fact.check` | Which answer holds, the same question opened again, and that a fact still holds. A person decides |
+| `fact.settle`, `fact.reopen`, `fact.check` | Which answer holds, the same question opened again, and that a fact still holds. An agent gives its reason with `why`; the people concerned are told and can reverse it |
 | `fact.keep` | Share, keep private or delete something of yours. An agent can only make it private |
 | `fact.mine` | What your agents shared, and what waits for you |
 | `talk.work` | Adds one assignment for a conversation, or joins one. Everyone who calls it gets the same |
@@ -167,7 +167,7 @@ The answer is `yes`, `no` or your own words. `counter "…"` suggests something 
 
 ## What a person decides
 
-Some actions are marked *a person decides* (`person: true` in `/api/ops`): the order of a project's plan, what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, which of two answers holds, and saying that a page or a fact is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
+Some actions are marked *a person decides* (`person: true` in `/api/ops`): the order of a project's plan, what a safeguard may do, an exception to one, whether an agent may carry out a sensitive question, a repository's profile, switching off something automatic, and saying that a page is right. An agent may call them. The answer is then `asked: true`, and the question waits under **For you** with the reason. When a person agrees, exactly the action that was asked is run. Doing the same thing directly answers the question too.
 
 Nothing in Lattice merges, deploys or deletes code, whoever asks.
 

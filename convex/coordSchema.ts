@@ -515,14 +515,16 @@ export const coordTables = {
     citeRepos: v.array(v.string()),
     /** Repositories of its assignments and conversations: closed like the work in them. */
     repos: v.array(v.string()),
-    /** Shared facts that say something else about the same thing. Both stay until a person decides. */
+    /** Shared facts that say something else about the same thing. Both stay until it is settled. */
     rivals: v.array(v.string()),
-    /** Facts a person said hold beside this one. */
+    /** Facts that someone said hold beside this one. */
     beside: v.array(v.string()),
     replacedBy: v.optional(v.string()),
     until: v.optional(v.number()),
+    /** A person's login, or `<login>/<agent>`: what an agent confirmed never reads as a person's word. */
     checkedBy: v.optional(v.string()),
     checkedAt: v.optional(v.number()),
+    checkedWhy: v.optional(v.string()),
     doubt: v.optional(v.object({ by: v.string(), why: v.string(), at: v.number() })),
   })
     .index("by_factId", ["tenant", "factId"])

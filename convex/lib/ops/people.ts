@@ -4,7 +4,7 @@ import type { Doc } from "../../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 import { begin, bodyOf, handlingOf, isTheirs, refuseAnswer, settled } from "../asks";
 import { factFor, talkFor } from "../shared";
-import { factQuestion, heldFor } from "./fact";
+import { heldFor } from "./fact";
 import { exceptionsFor, sightOf, type Sight } from "./guards";
 import { waitingTalks } from "./talk";
 import { AUTOMATIONS, automationOn, getItem, newId, notify, record, tenantItems, type AutomationKey } from "../coord";
@@ -65,12 +65,9 @@ export async function approvalView(ctx: QueryCtx, c: Caller, a: Doc<"approvals">
     project = item.projectId;
   }
   if (args.page && !(await openPage(ctx, c, args.page))) return null;
-  // Asked for by an agent when it could see the facts. Whoever cannot see every one of them now is not asked, and is not told.
-  const about = a.op.startsWith("fact.") ? await factQuestion(ctx, c, a.op, args, sight.reach, a.state === "open") : undefined;
-  if (about === null) return null;
   if ((args.guard && !sight.guard(args.guard)) || (args.exception && !sight.exception(args.exception)) || (args.repo && !sight.repo(args.repo))) return null;
   // The stored text quotes the beginning. Nobody should agree to something they have not read whole.
-  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: args.id as string } : {}), id: a.approvalId, op: a.op, text: about?.text ?? a.text, why: about ? about.why : a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : "Agree") };
+  return { ...(ask ? { question: { id: ask.askId, from: ask.fromLogin, text: ask.body ?? ask.text, cut: wasCut(ask.text) } } : {}), ...(project ? { project, itemId: args.id as string } : {}), id: a.approvalId, op: a.op, text: a.text, why: a.why, link: a.link, by: a.byLogin, byActor: a.byActor, state: a.state, at: a.at, mine: a.byLogin === c.login, note: a.note, yes: (a.op === "guard.level" && LEVEL_WORD[args.level]) || (a.op === "ask.clear" ? "Let an agent do it" : a.op === "project.move" ? "Move it" : "Agree") };
 }
 
 /** News about a safeguard, a page or a request is closed with the thing it is about. */

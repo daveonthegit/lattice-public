@@ -58,7 +58,7 @@ const planned = (v: ItemView, now: number) => row({ ...v, n: null }, now).replac
 const known = (p: any) => cut(`page ${p.id} · ${p.title} · [${p.says}${p.why ? `: ${p.why}` : ""}]${p.replacedBy ? ` · now: ${p.replacedBy.id}` : ""}`, 320);
 
 /** A fact with whoever said it, how far to trust it, and which of two answers to act on. */
-const fact = (f: any, now: number) => cut(`${f.use === false ? "disputed" : "known"} ${f.id} · ${f.about}: ${f.text} · [${f.says}${f.why ? `: ${f.why}` : ""}${f.use === false ? "; do not act on this one" : f.because ? `; use this one until a person decides. ${f.because}` : ""}] · ${f.by}, ${ago(f.at, now)}${f.sources?.length ? `, from ${f.sources.map((s: any) => s.kind === "page" || s.kind === "link" ? s.id : `${s.kind} ${s.id}`).join(" and ")}` : ""}`, 700);
+const fact = (f: any, now: number) => cut(`${f.use === false ? "disputed" : "known"} ${f.id} · ${f.about}: ${f.text} · [${f.says}${f.why ? `: ${f.why}` : ""}${f.use === false ? "; do not act on this one" : f.because ? `; use this one until it is settled. ${f.because}` : ""}] · ${f.by}, ${ago(f.at, now)}${f.sources?.length ? `, from ${f.sources.map((s: any) => s.kind === "page" || s.kind === "link" ? s.id : `${s.kind} ${s.id}`).join(" and ")}` : ""}`, 700);
 const TALKS: Record<string, (t: any) => string> = { open: () => "open", waits: (t) => `waits for ${t.waitsFor}`, work: (t) => `work ${t.work.id}, ${state(t.work.state)}, ${t.work.owner ?? "nobody has it"}`, done: (t) => `done as ${t.work.id}`, closed: () => "closed" };
 const talk = (t: any, now: number) => cut(`${t.id} · ${t.title} · [${TALKS[t.state]!(t)}, ${ago(t.lastAt, now)}]${t.last ? ` · ${t.last.by}: ${t.last.text}` : ""}`, 340);
 

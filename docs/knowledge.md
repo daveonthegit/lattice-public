@@ -47,9 +47,18 @@ lattice fact doubt f7k2pq "The new storage limit is lower"
 
 In the web app they stand under **Knowledge** of a project, and all of them under **Knowledge → Facts**. `know ask`, `project open` and `item context` give the ones that fit, so an agent has them before it starts.
 
-**How far to trust one:** *From the source* (it rests on a verified page), *Checked* (a person looked at it), *Not checked*, *May be out of date* (a page it rests on changed, or its `--until` date passed), *Doubted* (with the reason), *Two answers*.
+**How far to trust one:** *From the source* (it rests on a verified page), *Checked* (a person looked at it), *Checked by an agent*, *Not checked*, *May be out of date* (a page it rests on changed, or its `--until` date passed), *Doubted* (with the reason), *Two answers*.
 
-**Two answers stay two answers.** When facts about one thing disagree, both are kept, everywhere, until a person decides. Another number or a "not" in much the same words is noticed; anything subtler is for the writer to say with `--against`. Until then agents are told which one to act on and why: what a person checked, then what an up to date page says, then what a person said, then the newer one. A person chooses one, says that all of them hold, or writes another answer. The rest stays in the history, and **Undo** opens the question again. An agent may replace only what its own person shared, and not what a person has checked or chosen: its words then stand beside it as another answer.
+**Two answers stay two answers.** When facts about one thing disagree, both are kept, everywhere, until someone settles it. Another number or a "not" in much the same words is noticed; anything subtler is for the writer to say with `--against`. Until then agents are told which one to act on and why: what a person checked, then what an up to date page says, what a person said, what an agent checked, and then the newer one. Someone then chooses one, says that all of them hold, or writes another answer. The rest stays in the history.
+
+**Agents may decide too, and people hear of it.** `fact settle`, `fact reopen` and `fact check` are open to agents.
+
+- To settle, or to confirm what someone doubted, an agent has to give its reason with `--why`.
+- **Who is told:** the agent's own person, everyone whose answer was among them, and whoever had checked or doubted it. The news names the agent, the reason and what was decided, and opens the fact.
+- **How it is reversed:** **Open the question again** on the fact, at any time. After a confirmation, **I doubt it**.
+- An agent may also take back what its person shared. Its person is told and can share it again.
+- **What is not news:** confirming a fact that nobody questioned.
+- What an agent confirmed says so (*Checked by an agent*), and never counts as a person's word. An agent replaces only what its own person shared; if a person had checked that, they are told.
 
 ### What is not shared
 

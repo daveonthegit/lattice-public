@@ -683,6 +683,8 @@ undo="$(sed -n 's/^undo: lattice //p' <<<"$out")"; eval "\"\$LATTICE\" $undo" >/
 check "undo is a command that can be typed as it stands" "$([ -n "$undo" ] && jqlast '.body.op=="item.join" and .body.args.part=="it\u0027s; $(id)"' && echo 0 || echo 1)" "$out"
 "$LATTICE" fact share "A tablet keeps 200 articles" --about Tablets --project pay --unsure "Alex was thinking aloud" >/dev/null
 check "fact share sends what is known, and why its person has to decide" "$(jqlast '.path=="/api/act" and .body.op=="fact.share" and .body.args=={text:"A tablet keeps 200 articles",about:"Tablets",project:"pay",unsure:"Alex was thinking aloud"} and (.body.key|length)>5' && echo 0 || echo 1)" "$(last)"
+"$LATTICE" fact settle fa1 all --why "Both were measured" >/dev/null
+check "fact settle says which answer holds, and why" "$(jqlast '.path=="/api/act" and .body.op=="fact.settle" and .body.args=={fact:"fa1",how:"all",why:"Both were measured"}' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" fact list tablets --check >/dev/null
 check "fact list searches, and can show only what someone should look at" "$(jqlast '.path=="/api/read" and .body.op=="fact.list" and .body.args=={q:"tablets",check:true}' && echo 0 || echo 1)" "$(last)"
 "$LATTICE" talk start pay "Do we keep the pictures?" --to sam >/dev/null

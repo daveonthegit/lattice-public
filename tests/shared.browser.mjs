@@ -34,6 +34,14 @@ for (const size of ["desktop", "phone"]) {
     await fact.locator(".facttext").click(); await fact.getByRole("heading", { name: "What it replaced" }).waitFor(); assert.match(await fact.innerText(), /the last 200 articles, the same as a phone/, "the other answer is gone");
     await button(page, "Undo").click(); await two.waitFor(); await button(two, /^Use this answer/, false).first().waitFor(); assert.equal((await read("fact.list", { project: "offline-reader" })).disputes.length, 1);
   });
+  await check("what an agent decided is on the first page of its person, with the reason, and is reversed there", size, "/", async ({ page, as, read, go }) => {
+    const use = (await read("fact.list", { project: "offline-reader" })).disputes[0].facts.find((f) => f.text.includes("500")), why = "The tablet plan was changed last week";
+    assert.ok((await as("sam-demo/gemini", "fact.settle", { fact: use.id, why })).ok); assert.equal((await read("fact.list", { project: "offline-reader" })).disputes.length, 0);
+    await as("alex-demo/claude", "fact.reopen", { fact: use.id, with: (await read("fact.show", { fact: use.id })).past.map((f) => f.id) }); assert.ok((await as("alex-demo/claude", "fact.settle", { fact: use.id, why })).ok);
+    await go("/work"); if (size === "phone") await button(page, /^What changed/, false).click(); await page.getByRole("link", { name: /claude decided about “Articles on a tablet”.*changed last week/ }).first().click();
+    const fact = page.locator(`#fact-${use.id}.open`); await fact.waitFor(); const said = await fact.innerText(); assert.match(said, /Checked by [^\n]*claude/); assert.ok(!/Checked by you\b/.test(said), "it reads as if a person had checked it"); assert.ok(said.includes(why), "the reason is missing");
+    await button(fact, "Open the question again").click(); const two = page.locator(".dispute", { hasText: "Articles on a tablet" }); await two.waitFor(); assert.equal((await read("fact.list", { project: "offline-reader" })).disputes[0].facts.length, 2);
+  });
   await check("what an agent was unsure about is seen by its person alone, and kept private it stays that way", size, "/", async ({ page, as, sees, go, read }) => {
     assert.ok((await held(as)).ok); assert.ok(!(await sees("jordan-demo")).includes("Marketing"), "shared before anyone agreed");
     await go(KNOWN); const card = page.locator(".heldfact"); await card.getByText("Only you can see this").waitFor(); await button(card, "Keep private").click(); await card.waitFor({ state: "detached" });
