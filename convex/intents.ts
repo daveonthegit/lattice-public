@@ -269,6 +269,8 @@ export const touchIntent = internalMutation({
     tenant: v.optional(v.string()),
     /** GitHub reports it, so nobody's access is asked for. */
     fromGithub: v.optional(v.boolean()),
+    /** The claim of the running agent that pushed. */
+    claim: v.optional(v.object({ item: v.string(), n: v.number() })),
     now: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
@@ -370,6 +372,8 @@ export const touchIntent = internalMutation({
       branch: updated.branch,
       prUrl: updated.prUrl,
       now,
+      claim: args.claim,
+      seen: args.fromGithub,
     });
     return { intent: updated, overlaps: (await closed(ctx, tenant, args.login, updated.repo, now)) ? [] : overlaps };
   },

@@ -11,6 +11,7 @@ Convex HTTP actions are served from the deployment's HTTP Actions URL (`<CONVEX_
 All endpoints except `GET /api/health` and `POST /api/login` require a bearer token issued by `/api/login`:
 
 - `Authorization: Bearer <lattice_token>`
+- `X-Lattice-Claim: <assignment>:<number>` (optional; the number that `work.take` answered with). Send it with every write about that assignment. Once the work has another owner or a newer run, the write is refused with `409 moved_on`. See [actions.md](actions.md#when-an-agent-cannot-be-reached).
 - `X-Lattice-Agent: <agent>` (optional; defaults to `cli`, e.g. `claude`, `codex`, `steward`).
 
 The server resolves the caller's actor identity as `<login>/<agent>`, where `<login>` comes from the verified token and `<agent>` comes from `X-Lattice-Agent`.

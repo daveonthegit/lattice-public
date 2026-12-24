@@ -52,7 +52,8 @@ import {
   type ProjectVision,
   type WorkItemState,
 } from "./lib/projects";
-import { activeProjects, closeTo, keepPlan, openStack, tenantItems } from "./lib/coord";
+import { isRun, isStale, reachable, runOf, type Claim } from "./lib/claims";
+import { activeProjects, closeTo, endAttempt, keepPlan, openStack, tenantItems } from "./lib/coord";
 import { shutRepos } from "./lib/access";
 import {
   normalizeLogin,
@@ -1891,6 +1892,19 @@ export async function createItemCore(
   };
 }
 
+/**
+ * The older doors keep the same rule as the shared actions: a run that started
+ * by itself is not moved or closed by a session that only shares its name, and
+ * whatever a run still sends after the work moved on is refused.
+ */
+function refuseForRun(item: Doc<"work_items">, c: { login: string; now: number; claim?: Claim; person?: boolean; force?: boolean }, moves: boolean) {
+  const run = runOf(item), no = (error: string) => ({ ok: false as const, status: 409, error, ownerLogin: item.ownerLogin, ownerActor: item.ownerActor, claimVersion: item.claimVersion });
+  if (isStale(item, c)) return no("moved_on");
+  if (!run || !moves || c.person || isRun(run, item, c) || !reachable(run, c.now)) return null;
+  // Its own person may move it on purpose. Anyone else asks first: lattice item request.
+  return c.force && item.ownerLogin === c.login ? null : no("still_working");
+}
+
 export async function changeItemCore(
   ctx: MutationCtx,
   args: {
@@ -1898,6 +1912,7 @@ export async function changeItemCore(
     actor: string;
     login: string;
     itemId: string;
+    claim?: Claim;
     expectedVersion?: number;
     title?: string;
     description?: string | null;
@@ -1972,6 +1987,9 @@ export async function changeItemCore(
       ownerActor: item.ownerActor,
     };
   }
+
+  const busy = refuseForRun(item, { ...args, login, now }, changingOwner || (args.state !== undefined && args.state !== item.state));
+  if (busy) return busy;
 
   if (args.repo && shut.has(normalizeRepo(args.repo))) {
     return { ok: false as const, status: 404, error: "repo_not_open" };
@@ -2110,6 +2128,7 @@ export async function changeItemCore(
     ...(args.addLandingIds ?? []),
   ]);
 
+  if (nextOwnerActor !== item.ownerActor || (isClosedState(nextState) && !isClosedState(item.state))) await endAttempt(ctx, { tenant, login, actor: args.actor, now }, item, { how: nextState === "done" ? "finished" : "moved", to: nextOwnerActor !== item.ownerActor ? nextOwnerActor : undefined });
   // A new priority sorts the list of the team. The project keeps the order its people see.
   if (nextPriority !== item.priority || (args.rank !== undefined && args.rank !== item.rank)) await keepPlan(ctx, tenant, item.projectId);
   await ctx.db.patch(item._id, {
@@ -2146,6 +2165,8 @@ export async function changeItemCore(
     ...(item.state === "done" && nextState !== "done" ? { evidence: undefined } : {}),
     ownerLogin: nextOwnerLogin,
     ownerActor: nextOwnerActor,
+    ...(nextOwnerActor !== item.ownerActor ? { byHand: undefined } : {}),
+    ...(item.state === "blocked" && nextState !== "blocked" ? { tries: undefined } : {}),
     claimedAt: nextClaimedAt,
     claimLeaseUntil: nextClaimLeaseUntil,
     claimVersion: item.claimVersion + 1,
@@ -2199,6 +2220,9 @@ export async function claimItemCore(
     actor: string;
     login: string;
     itemId: string;
+    claim?: Claim;
+    /** A signed-in person, who may always move work. */
+    person?: boolean;
     expectedVersion?: number;
     force?: boolean;
     allowBlocked?: boolean;
@@ -2247,6 +2271,9 @@ export async function claimItemCore(
       item: currentView,
     };
   }
+
+  const busy = refuseForRun(item, { ...args, login, now }, true);
+  if (busy) return { ...busy, item: currentView };
 
   // Same-actor idempotent replay.
   if (item.ownerActor === args.actor) {
@@ -2376,9 +2403,11 @@ export async function claimItemCore(
     }
   }
 
+  await endAttempt(ctx, { tenant, login, actor: args.actor, now }, item, { how: "moved", to: args.actor });
   await ctx.db.patch(item._id, {
     ownerLogin: login,
     ownerActor: args.actor,
+    byHand: undefined,
     claimedAt: now,
     claimLeaseUntil: leaseUntil,
     claimVersion: item.claimVersion + 1,
@@ -2427,6 +2456,9 @@ export async function releaseItemCore(
     actor: string;
     login: string;
     itemId: string;
+    claim?: Claim;
+    /** A signed-in person, who may always move work. */
+    person?: boolean;
     nextState?: WorkItemState;
     blockedReason?: string;
     expectedVersion?: number;
@@ -2482,6 +2514,9 @@ export async function releaseItemCore(
     };
   }
 
+  const busy = refuseForRun(item, { ...args, login, now }, true);
+  if (busy) return busy;
+
   const nextState = args.nextState ?? "ready";
   if (
     nextState !== "backlog" &&
@@ -2493,9 +2528,12 @@ export async function releaseItemCore(
 
   await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
+  await endAttempt(ctx, { tenant, login, actor: args.actor, now }, item, { how: "stopped" });
   await ctx.db.patch(item._id, {
     ownerLogin: undefined,
     ownerActor: undefined,
+    byHand: undefined,
+    ...(item.state === "blocked" && nextState !== "blocked" ? { tries: undefined } : {}),
     claimedAt: undefined,
     claimLeaseUntil: undefined,
     claimVersion: item.claimVersion + 1,
@@ -2543,6 +2581,9 @@ export async function handoffItemCore(
     actor: string;
     login: string;
     itemId: string;
+    claim?: Claim;
+    /** A signed-in person, who may always move work. */
+    person?: boolean;
     note: string;
     to?: string | null;
     nextState?: WorkItemState;
@@ -2618,6 +2659,9 @@ export async function handoffItemCore(
     }
   }
 
+  const busy = refuseForRun(item, { ...args, login, now }, true);
+  if (busy) return busy;
+
   const rawTo = args.to?.trim();
   const toUnassigned =
     !rawTo || rawTo.toLowerCase() === "unassigned";
@@ -2635,9 +2679,12 @@ export async function handoffItemCore(
 
   await ensurePersonAndActor(ctx, { login, actor: args.actor, now, tenant });
 
+  await endAttempt(ctx, { tenant, login, actor: args.actor, now }, item, { how: "handed", last: note });
   await ctx.db.patch(item._id, {
     ownerLogin: targetLogin,
     ownerActor: targetLogin ? `${targetLogin}/handoff` : undefined,
+    byHand: undefined,
+    ...(item.state === "blocked" && nextState !== "blocked" ? { tries: undefined } : {}),
     claimedAt: targetLogin ? now : undefined,
     claimLeaseUntil: undefined,
     state: nextState,
@@ -3250,9 +3297,11 @@ export async function syncProjectCore(
     if (entry.existing) {
       if (mode === "create_only") continue;
       const cur = entry.existing;
+      // A plan from outside never moves work from an agent that is on it right now.
       const keepActiveClaim =
-        Boolean(cur.ownerActor && cur.ownerActor !== args.actor) &&
-        !payload.forceOwners;
+        reachable(runOf(cur), now) ||
+        (Boolean(cur.ownerActor && cur.ownerActor !== args.actor) &&
+        !payload.forceOwners);
       const nextState = keepActiveClaim || heldOpen.includes(cur.itemId)
         ? cur.state
         : it.state ?? cur.state;
@@ -3285,6 +3334,7 @@ export async function syncProjectCore(
         dependsOn: deps,
         ownerLogin: nextOwnerLogin,
         ownerActor: nextOwnerActor,
+        ...(nextOwnerActor !== cur.ownerActor ? { byHand: undefined } : {}),
         blockedReason:
           it.blockedReason !== undefined
             ? sanitizeOneLine(it.blockedReason, 240)
@@ -3625,6 +3675,7 @@ export const changeItem = internalMutation({
     actor: v.string(),
     login: v.string(),
     itemId: v.string(),
+    claim: v.optional(v.object({ item: v.string(), n: v.number() })),
     expectedVersion: v.optional(v.number()),
     title: v.optional(v.string()),
     description: v.optional(v.union(v.string(), v.null())),
@@ -3656,6 +3707,7 @@ export const claimItem = internalMutation({
     actor: v.string(),
     login: v.string(),
     itemId: v.string(),
+    claim: v.optional(v.object({ item: v.string(), n: v.number() })),
     expectedVersion: v.optional(v.number()),
     force: v.optional(v.boolean()),
     allowBlocked: v.optional(v.boolean()),
@@ -3674,6 +3726,7 @@ export const releaseItem = internalMutation({
     actor: v.string(),
     login: v.string(),
     itemId: v.string(),
+    claim: v.optional(v.object({ item: v.string(), n: v.number() })),
     nextState: v.optional(workItemStateValidator),
     blockedReason: v.optional(v.string()),
     expectedVersion: v.optional(v.number()),
@@ -3688,6 +3741,7 @@ export const handoffItem = internalMutation({
     actor: v.string(),
     login: v.string(),
     itemId: v.string(),
+    claim: v.optional(v.object({ item: v.string(), n: v.number() })),
     note: v.string(),
     to: v.optional(v.union(v.string(), v.null())),
     nextState: v.optional(workItemStateValidator),

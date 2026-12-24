@@ -9,6 +9,7 @@
 import type { Doc } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { shutRepos } from "./access";
+import { holdOf, isRun, reachable, runOf, type Claim } from "./claims";
 import { HOUR_MS, MAX_ASK_LENGTH } from "./constants";
 import { appendEvent } from "./dbHelpers";
 import { compareWorkItems, isClosedState } from "./projects";
@@ -31,6 +32,8 @@ export interface Ident {
   login: string;
   actor: string;
   now: number;
+  /** The claim of the running agent this call comes from, when it was started by a watcher. */
+  claim?: Claim;
 }
 
 export function newId(prefix: string, size = 5): string {
@@ -44,7 +47,8 @@ export function newId(prefix: string, size = 5): string {
 export const AUTOMATIONS = {
   next: ["Take the next assignment", "A free agent takes the highest one that nothing is holding up.", "Agents wait until someone gives them work."],
   files: ["Share files safely", "An agent starts on the files nobody else has, and leaves a shared one until the other work merges.", "Shared files are only pointed out, never held."],
-  resume: ["Pick up work that went silent", "When an agent has not reported for a day, another can carry on. The responsible person is told, not asked.", "Silent work waits until someone moves it."],
+  pickup: ["Start work without its person", "An agent that a watcher keeps ready starts what was given to its person, or the highest free work, by itself.", "Agents start only when a person starts them."],
+  resume: ["Pick up work that went silent", "When an agent has not reported for a day, or a run that started by itself stopped checking in, another can carry on. The responsible person is told, not asked.", "Silent work waits until someone moves it."],
   close: ["Finish work when it merges", "When GitHub says the pull request merged and every part of the request was shown, the assignment is done and whatever waited for it can start.", "Someone marks each one done."],
   asks: ["Deal with questions", "A running agent takes a question sent to you, does it and answers. What needs a person is brought to you with the whole text.", "Every question waits for a person."],
   chase: ["Notice missing answers", "If a request is not confirmed in 30 minutes, whoever asked is told.", "Requests stay open until someone looks."],
@@ -190,11 +194,35 @@ export type Presence = "reporting" | "away" | "silent" | "none";
 export function presenceOf(item: Item, now: number): Presence {
   if (!item.ownerLogin) return "none";
   if (!agentOf(item.ownerActor)) return "none";
-  const last = lastHeard(item);
+  const last = lastHeard(item), run = runOf(item);
+  // A run checks in by itself. When that stops, it is gone, unless its person says otherwise.
+  if (run) return reachable(run, now) ? "reporting" : now - (item.vouched?.at ?? 0) <= SILENT_MS ? "away" : "silent";
   return now - last <= FRESH_MS ? "reporting" : now - last <= SILENT_MS ? "away" : "silent";
 }
 export function lastHeard(item: Item): number {
-  return Math.max(item.claimedAt ?? 0, item.progress?.at ?? 0, item.vouched?.at ?? 0);
+  return Math.max(item.claimedAt ?? 0, item.progress?.at ?? 0, item.vouched?.at ?? 0, holdOf(item)?.at ?? 0);
+}
+
+// ---- who had it before ----------------------------------------------------
+
+export const attemptsOf = (ctx: Db, tenant: string, itemId: string): Promise<Doc<"attempts">[]> =>
+  ctx.db.query("attempts").withIndex("by_item", (q) => q.eq("tenant", tenant).eq("itemId", itemId)).order("desc").collect();
+
+/** Keeps what the present agent did, before the assignment leaves it. */
+export async function endAttempt(ctx: MutationCtx, c: Ident, item: Item, a: { how: Doc<"attempts">["how"]; why?: string; to?: string; last?: string }): Promise<void> {
+  if (!item.ownerActor || !agentOf(item.ownerActor)) return;
+  const hold = holdOf(item), went = a.to ? { toActor: a.to, movedAt: c.now } : {}, why = a.why ? sanitizeOneLine(a.why, 200) : undefined;
+  if (hold?.ended !== undefined) {
+    // It had stopped in good order, and that is written down already. Only who got it is new.
+    const last = (await attemptsOf(ctx, c.tenant, item.itemId))[0];
+    if (last && last.actor === hold.actor && a.to) await ctx.db.patch(last._id, { ...went, why: why ?? last.why });
+    return;
+  }
+  const last = a.last ?? (item.progress?.by === item.ownerActor ? item.progress.text : undefined);
+  await ctx.db.insert("attempts", {
+    tenant: c.tenant, itemId: item.itemId, login: parseActor(item.ownerActor).login, actor: item.ownerActor, runner: hold?.runner, startedAt: hold?.since ?? item.claimedAt ?? c.now, endedAt: c.now, how: a.how, why, ...went,
+    branch: item.branch, sha: item.head?.sha, last: last ? sanitizeOneLine(last, 400) : undefined,
+  });
 }
 
 export function closeTo(item: Item, others: Item[]): Array<{ item: Item; score: number }> {
@@ -385,11 +413,12 @@ export async function finish(
 ): Promise<{ unblocked: Item[] }> {
   if (item.state === "done" && (item.proof?.kind === "merged" || proof.kind === "said")) return { unblocked: [] };
   const already = item.state === "done";
+  if (!already) await endAttempt(ctx, c, item, { how: "finished" });
   await ctx.db.patch(item._id, {
     state: "done", completedAt: item.completedAt ?? c.now, completedBy: item.completedBy ?? c.actor,
     completedSummary: summary ? sanitizeOneLine(summary, 280) : item.completedSummary,
     proof: { ...proof, at: c.now }, offer: undefined, blockedReason: undefined, claimLeaseUntil: undefined,
-    updatedBy: c.actor, updatedAt: c.now, claimVersion: item.claimVersion + 1,
+    updatedBy: c.actor, updatedAt: c.now, claimVersion: item.claimVersion + 1, tries: undefined, byHand: undefined, hold: undefined,
   });
   if (already) return { unblocked: [] };
   // A second version of a file must now settle on top of the merged one.
@@ -425,7 +454,7 @@ export async function finish(
 /** An intent tied to an assignment was touched: keep the assignment's facts current. */
 export async function onIntentTouched(
   ctx: MutationCtx,
-  t: { tenant?: string; itemId?: string; repo: string; actor: string; login: string; files: string[]; branch?: string; prUrl?: string; now: number },
+  t: { tenant?: string; itemId?: string; repo: string; actor: string; login: string; files: string[]; branch?: string; prUrl?: string; now: number; claim?: Claim; /** GitHub saw it: that needs no claim. */ seen?: boolean },
 ): Promise<Collision[]> {
   if (!t.tenant || !t.itemId) return [];
   const item = await getItem(ctx, t.tenant, t.itemId);
@@ -433,6 +462,9 @@ export async function onIntentTouched(
   const c: Ident = { tenant: t.tenant, login: t.login, actor: t.actor, now: t.now };
   const isHelper = item.helpers?.some((h) => h.actor === t.actor);
   if (item.ownerActor !== t.actor && !isHelper) return []; // an earlier agent: its reports no longer move this
+  // The same name on another machine, or from a run that has ended, is an earlier agent too.
+  const run = runOf(item);
+  if (run && !isHelper && !t.seen && !isRun(run, item, { login: t.login, claim: t.claim })) return [];
   const opened = t.prUrl && !item.linkedPrUrls.includes(t.prUrl);
   const text = opened ? `Opened ${prRef(t.prUrl!)}` : t.files.length ? `Pushed ${t.files.length} ${t.files.length === 1 ? "file" : "files"}` : undefined;
   await ctx.db.patch(item._id, {

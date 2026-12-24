@@ -21,7 +21,7 @@ export interface Inbox {
   requests: Array<{ id: string; kind: string; text: string; about: About; from: string; late: boolean; at: number }>;
   offers: Array<{ id: string; title: string; note?: string; from: string; at: number }>;
   approvals: Array<{ id: string; /** The work it is about, where it is about work. */ itemId?: string; project?: string; text: string; why?: string; link?: string; yes: string; byActor: string; mine: boolean; at: number; /** The question it is about, whole. */ question?: { id: string; from: string; text: string; cut: boolean } }>;
-  yours?: Array<{ id: string; n: number | null; title: string; kind: string }>;
+  yours?: Array<{ id: string; n: number | null; title: string; kind: string; start?: { how: string } }>;
   /** Conversations where someone waits for this person. */ talks: Array<{ id: string; title: string; project: string; by: string; text: string; at: number }>; /** What an agent was unsure about. Nobody else sees it. */ held: HeldFact[];
   exceptions: Array<{ id: string; guard: string; title: string; repo: string; path: string; why: string; by: string; until: number }>;
   notices: Array<{ id: string; kind: string; text: string; itemId?: string; link?: string; at: number; read: boolean; by: string; needsYou?: boolean }>; newsNext?: string;
@@ -106,15 +106,15 @@ export function Ask({ a, now, here }: { a: Inbox["asks"][number]; now: number; h
   );
 }
 
-function Request({ r, now }: { r: Inbox["requests"][number]; now: number }) {
-  const act = useAct(), named = useNamed(), [busy, run] = useBusy(), [cannot, setCannot] = useState(false), [note, setNote] = useState("");
+export function Request({ r, now, here }: { r: Inbox["requests"][number]; now: number; here?: boolean }) {
+  const act = useAct(), named = useNamed(), give = r.kind === "hand_over", [busy, run] = useBusy(), [cannot, setCannot] = useState(false), [note, setNote] = useState("");
   return (
     <article className="ycard">
-      <Head by={r.from} verb={r.late ? "still needs this" : "needs this from you"} at={r.at} now={now} />
-      <p className="ctext">{named(r.text)}</p><About a={r.about} />
-      {cannot ? <div className="own"><label htmlFor={`c-${r.id}`}>Why not? They then choose another way.</label><input id={`c-${r.id}`} className="field" autoFocus maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} />
+      <Head by={r.from} verb={give ? "asks for this work" : r.late ? "still needs this" : "needs this from you"} at={r.at} now={now} />
+      <p className="ctext">{give ? r.text.replace(/^[^“]*“.*?”: /, "") : named(r.text)}</p>{give ? <p className="cwhy">If you hand it over, your agent stops and theirs goes on from what it pushed. With no answer, theirs may take it half an hour after asking.</p> : null}{here ? null : <About a={r.about} />}
+      {cannot ? <div className="own"><label htmlFor={`c-${r.id}`}>{give ? "Why do you keep it?" : "Why not? They then choose another way."}</label><input id={`c-${r.id}`} className="field" autoFocus maxLength={280} value={note} onChange={(e) => setNote(e.target.value)} />
         <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => void run(() => act("request.answer", { request: r.id, answer: "cannot", note }))}>Send</button><button className="btn ghost" onClick={() => setCannot(false)}>Cancel</button></div></div>
-        : <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => void run(() => act("request.answer", { request: r.id, answer: "done" }))}>Done</button><button className="btn" onClick={() => setCannot(true)}>I can’t</button></div>}
+        : <div className="btnrow"><button className="btn primary" aria-disabled={busy} onClick={() => void run(() => act("request.answer", { request: r.id, answer: "done" }))}>{give ? "Hand it over" : "Done"}</button><button className="btn" onClick={() => setCannot(true)}>{give ? "Keep it" : "I can’t"}</button></div>}
     </article>
   );
 }
@@ -143,10 +143,10 @@ const Exception = ({ e }: { e: Inbox["exceptions"][number] }) => {
 };
 
 /** Your own work that stands still until you do something. */
-const YOURS: Record<string, [string, string]> = { connect: ["No agent is on it yet", "Start your agent"], silent: ["Your agent went quiet", "Look at it"] };
-const Yours = ({ y }: { y: NonNullable<Inbox["yours"]>[number] }) => { const { workAt } = useApp(); return (
-  <article className="ycard"><div className="chead"><Icon name={y.kind === "silent" ? "clock-circle" : "code-square"} /><span><b>{workAt ? "This" : y.n ? `#${y.n}` : ""} is yours</b> {YOURS[y.kind]?.[0].toLowerCase()}</span></div><p className="ctext">{y.title}</p>
-    <div className="btnrow"><Link className="btn primary" to={`${workAt ?? "/a/"}${y.id}`}>{YOURS[y.kind]?.[1] ?? "Open"}</Link></div></article>
+const YOURS: Record<string, [string, string]> = { connect: ["No agent is on it yet", "Start your agent"], silent: ["Your agent went quiet", "Look at it"], waiting: ["Your agent is away, and starts it when it is back", "Look at it"], stuck: ["Agents tried, none finished", "Decide"] };
+const Yours = ({ y }: { y: NonNullable<Inbox["yours"]>[number] }) => { const { workAt } = useApp(), kind = y.start?.how === "waiting" ? "waiting" : y.kind; return (
+  <article className="ycard"><div className="chead"><Icon name={kind !== "connect" ? "clock-circle" : "code-square"} /><span><b>{kind === "stuck" ? "Stands still." : `${workAt || !y.n ? "This" : `#${y.n}`} is yours`}</b> {kind === "stuck" ? YOURS.stuck![0] : YOURS[kind]?.[0].toLowerCase()}</span></div><p className="ctext">{y.title}</p>
+    <div className="btnrow"><Link className="btn primary" to={`${workAt ?? "/a/"}${y.id}`}>{YOURS[kind]?.[1] ?? "Open"}</Link></div></article>
 ); };
 
 /** A branch of yours nobody announced: which assignment is it? */

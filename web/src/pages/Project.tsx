@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ago, count, day, Empty, Face, Fold, kindName, Missing, pageUrl, Waiting, type ItemView, type PageRef } from "../bits";
+import { KeepReady, useStart } from "../Handoff";
 import { told, useApp, useNamed, useWho, useWhose } from "../ctx";
 import { initial, avClass } from "../format";
 import { keepLast, lastProject } from "../lastProject";
@@ -22,7 +23,7 @@ import { Answer } from "./Vault";
 type Filter = "all" | "active" | "ready" | "free";
 interface Goal { id: string; title: string; target?: string; reached: boolean; open: number; total: number; under: boolean }
 interface Change { id: string; at: number; by: string; op: string; text: string; said?: boolean; item?: { id: string; title: string } }
-interface Person { login: string; lead: boolean; you: boolean; open: number; helping: number; done: number; agents: Array<{ agent: string; heardAt: number; presence: string; on: Array<{ id: string; title: string }>; onTotal: number }> }
+interface Person { login: string; lead: boolean; you: boolean; open: number; helping: number; done: number; agents: Array<{ agent: string; heardAt: number; presence: string; /** It can start work by itself: there now, or away since `seenAt`. */ there?: boolean; seenAt?: number; busy?: boolean; on: Array<{ id: string; title: string }>; onTotal: number }> }
 interface Opened {
   at: number; project: { id: string; name: string; status: string; goal?: string; /** Who last wrote the goal, person or agent. */ goalBy?: string; goalAt?: number; lead?: string }; now?: Goal; goals: Goal[]; counts: Record<Filter, number>; finished: number;
   plan: ItemView[]; total: number; next?: string; needs: Pick<Inbox, "asks" | "requests" | "offers" | "approvals" | "yours" | "talks" | "held" | "count">;
@@ -139,13 +140,17 @@ function Way({ d, road }: { d: Opened; road: string }) {
   </ol>;
 }
 
-/** Who is part of it, and when each agent was last heard. Nothing is known in between, so nobody is called available. */
+type OneAgent = Person["agents"][number];
+/** One that is kept ready checks in by itself, so it is known whether it can start. Of the others only the last report is. */
+const heardOf = (a: OneAgent, now: number) => (a.there ? (a.busy ? `at work, checked in ${ago(a.seenAt!, now)}` : "ready to start work") : a.seenAt !== undefined ? `away, last seen ${ago(Math.max(a.seenAt, a.heardAt), now)}` : a.presence === "silent" ? `no report for ${ago(a.heardAt, now).replace(" ago", "")}` : `last report ${ago(a.heardAt, now)}`);
+const quiet1 = (a: OneAgent) => !a.there && (a.presence === "silent" || a.seenAt !== undefined);
+/** Who is part of it, and which agents can start work without them. */
 function Around({ d, base }: { d: Opened; base: string }) {
   const who = useWho(), some = d.people.slice(0, 5), more = d.people.length - some.length;
   return (
     <section className="around"><h2><Link to={`${base}/people`}>People and agents<Icon name="alt-arrow-right" size="sm" /></Link></h2>
       {some.length ? <ul>{some.map((x) => <li key={x.login}><Link to={`/people/${x.login}`}><Face login={x.login} /><span><b>{who(x.login)}{x.lead ? <span className="quiet"> leads</span> : null}</b>
-        {x.agents.length ? x.agents.slice(0, 3).map((a) => <small key={a.agent} className={a.presence === "silent" ? "warnish" : ""}>{a.agent}, {a.presence === "silent" ? "no report for" : "last report"} {a.presence === "silent" ? ago(a.heardAt, d.at).replace(" ago", "") : ago(a.heardAt, d.at)}</small>) : <small>{x.open ? `Has ${count(x.open, "thing")}, no agent started` : x.helping ? `Helps with ${count(x.helping, "thing")}` : x.done ? `Finished ${x.done} in two weeks` : "Nothing open here"}</small>}</span></Link></li>)}</ul>
+        {x.agents.length ? x.agents.slice(0, 3).map((a) => <small key={a.agent} className={quiet1(a) ? "warnish" : ""}>{a.agent}, {heardOf(a, d.at)}</small>) : <small>{x.open ? `Has ${count(x.open, "thing")}, no agent started` : x.helping ? `Helps with ${count(x.helping, "thing")}` : x.done ? `Finished ${x.done} in two weeks` : "Nothing open here"}</small>}</span></Link></li>)}</ul>
         : <p className="calm">Whoever takes something from the plan stands here.</p>}
       {more > 0 ? <Link className="lnk small" to={`${base}/people`}>{more} more</Link> : null}
     </section>
@@ -308,16 +313,20 @@ function useGlide(box: React.RefObject<HTMLOListElement>, order: string, dropped
 
 /** Where it stands and why, in words that need no other list to be understood. */
 export function useStanding() {
-  const { viewer } = useApp(), who = useWho(), whose = useWhose();
-  return (i: ItemView): [tone: string, name: string, why: string] => {
-    const n = i.next, says = i.progress?.text ?? "";
+  const { viewer } = useApp(), who = useWho(), whose = useWhose(), startOf = useStart();
+  return (i: ItemView, now: number): [tone: string, name: string, why: string] => {
+    const n = i.next, start = startOf(i, now), says = i.progress?.text ?? "";
     if (n.kind === "wait") return ["warn", "Blocked", i.waitsOn.length ? i.waitsOn.some((r) => r.dropped) ? n.text : `Starts when “${i.waitsOn[0]!.title}” is done${i.waitsOn.length > 1 ? `, and ${count(i.waitsOn.length - 1, "other")}` : ""}` : n.text];
     if (n.kind === "ask") return ["warn", "Waits", n.who === viewer ? "for your answer" : n.who ? `for ${who(n.who, false)}’s answer` : "for anyone’s answer"];
     if (n.kind === "settle") return ["warn", "Waits", n.text];
     if (i.offer) return ["", "Offered", `to ${who(i.offer.to, "you")}`];
-    if (i.earlier) return ["warn", "Handing over", `${whose(i.earlier.actor)} ${i.earlier.actor.split("/")[1]} was asked to stop and has not confirmed`];
+    if (start) return start.there ? ["", i.owner ? "Taken" : "Ready", start.line] : ["warn", "Waiting", start.line];
+    // Once the next agent checks in, how far it is matters more than the one before.
+    if (i.earlier && !i.earlier.alone && !i.run?.alive) return ["warn", "Handing over", `${whose(i.earlier.actor)} ${i.earlier.actor.split("/")[1]} was asked to stop and has not confirmed`];
     if (n.kind === "free") return i.state === "ready" ? ["", "Ready", "Anyone can take it"] : ["", "Not ready", "It is still being described"];
+    if (n.kind === "silent" && i.run) return ["warn", "Not reachable", `Last checked in ${ago(i.run.at, now)}${says ? `. Last: ${says}` : ""}`];
     if (n.kind === "silent") return ["warn", n.text, says ? `Last: ${says}` : ""];
+    if (i.byHand) return ["info", "In progress", says || "Done without an agent"];
     if (n.kind === "connect") return ["", "Taken", "No agent has started"];
     if (i.state === "in_review") return ["info", "In review", says || n.text];
     return i.state === "in_progress" ? ["info", "In progress", says || "Nothing reported yet"] : ["", "Taken", says || n.text];
@@ -325,7 +334,7 @@ export function useStanding() {
 }
 
 function Row({ i, now, place, total, open, moved, base, goal, reach, onGrab, onMove }: { i: ItemView; now: number; place: number; total: number; open: boolean; moved: boolean; base: string; /** Its milestone, where no heading says it. */ goal?: string; /** The one row the Tab key stops at. */ reach: boolean; onGrab: (e: React.PointerEvent, id: string) => void; onMove: (id: string, to: number) => void }) {
-  const { search } = window.location, who = useWho(), whose = useWhose(), standing = useStanding(), [menu, setMenu] = useState(false), grip = useRef<HTMLButtonElement>(null), pressed = useRef(0), [tone, name, why] = standing(i), here = (e: { clientY: number; currentTarget: Element }) => e.clientY + scrollerOf(e.currentTarget).top();
+  const { search } = window.location, who = useWho(), whose = useWhose(), standing = useStanding(), [menu, setMenu] = useState(false), grip = useRef<HTMLButtonElement>(null), pressed = useRef(0), [tone, name, why] = standing(i, now), here = (e: { clientY: number; currentTarget: Element }) => e.clientY + scrollerOf(e.currentTarget).top();
   return (
     <li className={`srow prow1${open ? " open" : ""}${moved ? " justmoved" : ""}`} data-id={i.id}>
       <button ref={grip} className="grip" tabIndex={reach ? 0 : -1} aria-expanded={menu} aria-label={`${i.title}, ${place} of ${total} in this project. Press up or down to change the order.`} title="Drag to move, or press for choices"
@@ -333,12 +342,12 @@ function Row({ i, now, place, total, open, moved, base, goal, reach, onGrab, onM
         onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); const el = e.currentTarget; onMove(i.id, place + (e.key === "ArrowUp" ? -1 : 1)); requestAnimationFrame(() => el.focus()); } }}><span className="rank">{place}</span></button>
       {menu ? <MoveMenu place={place} total={total} title={i.title} onMove={(to) => onMove(i.id, to)} onClose={(back) => { setMenu(false); if (back) grip.current?.focus(); }} grip={grip} /> : null}
       <Link id={`i-${i.id}`} className="planbody" tabIndex={reach ? 0 : -1} aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown" to={{ pathname: `${base}/a/${i.id}`, search }} aria-current={open || undefined}>
-        <Seat login={i.owner} parts={i.proofs} />
+        <Seat login={i.owner} parts={i.proofs} there={i.run?.alive} />
         <span className="planwhat">
           <span className="what">{i.title}</span>
           <span className="standing"><b className={tone}>{name}{i.proofs ? <span className="howmuch">, {shownOf(i.proofs)} of {i.proofs.length} shown</span> : null}</b> {why}</span>
         </span>
-        <span className="whose">{i.owner ? <>{i.agent ? `${whose(i.owner)} ${i.agent}` : who(i.owner)}{i.heardAt && i.next.kind !== "silent" ? <span className="heard"><span className="comma">, </span>last report {ago(i.heardAt, now)}</span> : null}</> : <span className={name === "Ready" ? "sr-only" : undefined}>Nobody has it</span>}{goal ? <span className="ofgoal">Milestone: {goal}</span> : null}</span>
+        <span className="whose">{i.owner ? <>{i.agent ? `${whose(i.owner)} ${i.agent}` : who(i.owner)}{i.heardAt && i.next.kind !== "silent" ? <span className="heard"><span className="comma">, </span>{i.run?.alive ? "checked in" : "last report"} {ago(i.heardAt, now)}</span> : null}</> : <span className={name === "Ready" ? "sr-only" : undefined}>Nobody has it</span>}{goal ? <span className="ofgoal">Milestone: {goal}</span> : null}</span>
       </Link>
     </li>
   );
@@ -378,13 +387,14 @@ function People({ d }: { d: Opened }) {
   const who = useWho(), base = `/p/${d.project.id}`;
   return (
     <>
-      <p className="hint lead1">An agent acts for the person it belongs to. Lattice knows when it last reported, not whether it is running.</p>
+      <p className="hint lead1">An agent acts for the person it belongs to. One that is kept ready starts work without them and checks in. Of any other, Lattice knows only the last report.</p>
       {d.people.length ? <ul className="folks">{d.people.map((x) => <li key={x.login}>
         <Link className="folk" to={`/people/${x.login}`}><span className={`avatar lg ${avClass(x.login)}`} aria-hidden="true">{initial(who(x.login, false))}</span><span><b>{who(x.login)}{x.lead ? <span className="tag1">Leads it</span> : null}</b><small>{[x.open ? `Has ${x.open} open.` : "", x.helping ? `Helps with ${x.helping}.` : "", x.done ? `Finished ${x.done} in two weeks.` : ""].filter(Boolean).join(" ") || "Nothing open here"}</small></span></Link>
-        {x.agents.map((a) => <div key={a.agent} className="folkagent"><span><b>{a.agent}</b> <span className={a.presence === "silent" ? "warnish" : "quiet"}>last report {ago(a.heardAt, d.at)}</span><ul>{a.on.map((o) => <li key={o.id}><Link className="lnk" to={`${base}/a/${o.id}`}>{o.title}</Link></li>)}{a.onTotal > a.on.length ? <li className="quiet">and {a.onTotal - a.on.length} more</li> : null}</ul></span></div>)}
+        {x.agents.map((a) => <div key={a.agent} className="folkagent"><span><b>{a.agent}</b> <span className={quiet1(a) ? "warnish" : "quiet"}>{heardOf(a, d.at)}</span><ul>{a.on.map((o) => <li key={o.id}><Link className="lnk" to={`${base}/a/${o.id}`}>{o.title}</Link></li>)}{a.onTotal > a.on.length ? <li className="quiet">and {a.onTotal - a.on.length} more</li> : null}</ul></span></div>)}
       </li>)}</ul> : <Empty title="Nobody takes part yet"><p>Whoever takes something from the plan stands here.</p></Empty>}
       <h2 className="sech">Repositories</h2>
       {d.repos.length ? <ul className="srcs">{d.repos.map((x) => { const [tone, icon, name] = ACCESS[x.access]!; return <li key={x.repo}><Link to={`/repos/${encodeURIComponent(x.repo)}`}><b className="mono">{x.repo}</b>{x.what ? <span className="srcwhere">{x.what}</span> : null}</Link><p className="srctrust"><span className={`chip1 ${tone}`}><Icon name={icon} size="sm" />{name}</span>{x.say ? <span className="quiet">{x.say}</span> : null}</p></li>; })}</ul> : <p className="calm">No repository belongs to this project yet.</p>}
+      <Fold title="Let your agents start work by themselves"><KeepReady project={d.project.id} /></Fold>
       <Fold title="Use it from an agent"><p className="hint">An agent finds this project by its name, before it has the code: <code>lattice project find "{d.project.name}"</code></p></Fold>
     </>
   );

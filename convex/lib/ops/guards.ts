@@ -5,7 +5,7 @@ import type { Doc } from "../../_generated/dataModel";
 import type { QueryCtx } from "../../_generated/server";
 import { accessOf, atLeast, openPage, shutRepos as closedRepos, type Level } from "../access";
 import { reachOf } from "../shared";
-import { getItem, newId, notify, record } from "../coord";
+import { attemptsOf, getItem, newId, notify, record } from "../coord";
 import { DAY_MS } from "../constants";
 import { badRule, BUILTINS, enforcement, LEVEL_NAME, LEVELS, METHOD_NAME, METHODS, missingFor, needsFor, recurring, type Guard, type GuardLevel, type Rule } from "../guards";
 import { normalizeFilePath, normalizeRepo, parseActor, sanitizeOneLine } from "../sanitize";
@@ -397,7 +397,9 @@ export const GUARDS: Op[] = [
       const k = (await shutRepos(ctx, c)).has(repo) ? null : await ctx.db.query("change_checks").withIndex("by_sha", (q) => q.eq("tenant", c.tenant).eq("repo", repo).eq("sha", a.sha)).first();
       if (!k) return fail(404, "not_found", "Nothing was reported for that exact revision. Run lattice-guard on it first.");
       const item = k.itemId ? await getItem(ctx, c.tenant, k.itemId) : null;
-      const made = new Set([k.by, item?.ownerActor, item?.earlier?.actor, ...(item?.helpers ?? []).map((h) => h.actor)].filter(Boolean));
+      // Whoever did any part of it, also long ago, cannot judge it.
+      const before = k.itemId ? await attemptsOf(ctx, c.tenant, k.itemId) : [];
+      const made = new Set([k.by, item?.ownerActor, item?.earlier?.actor, ...before.map((x) => x.actor), ...(item?.helpers ?? []).map((h) => h.actor)].filter(Boolean));
       if (made.has(c.actor) || (c.person && item?.ownerLogin === c.login)) return fail(403, "not_independent", "You worked on this change. Someone else, or a different agent, has to review it.");
       const view = await changeView(ctx, c, k);
       if (view.old) return fail(409, "old_revision", `There are newer commits. Review ${view.newest!.slice(0, 7)} instead.`, { newest: view.newest });

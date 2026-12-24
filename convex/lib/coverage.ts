@@ -83,7 +83,7 @@ function judge(part: Part, all: Part[], e?: Evidence): PartState {
 }
 
 export interface Coverage {
-  parts: Array<Part & { state: PartState; evidence?: Pick<Evidence, "where" | "shows" | "ref" | "left" | "by" | "at"> }>;
+  parts: Array<Part & { state: PartState; evidence?: Pick<Evidence, "where" | "shows" | "ref" | "left" | "by" | "at" | "sha"> }>;
   /** The brief was longer than Lattice keeps, so part of the request is not here. */
   cut: boolean;
   /** One line for each thing that stands in the way of "done". */
@@ -95,7 +95,7 @@ export function coverageOf(item: Pick<Item, "title" | "description" | "evidence"
   const cut = item.description?.length === MAX_DESCRIPTION && item.description.endsWith("…");
   const parts = all.map((p) => {
     const e = item.evidence?.find((x) => isFor(x, p));
-    return { ...p, state: judge(p, all, e), ...(e ? { evidence: { where: e.where, shows: e.shows, ref: e.ref, left: e.left, by: e.by, at: e.at } } : {}) };
+    return { ...p, state: judge(p, all, e), ...(e ? { evidence: { where: e.where, shows: e.shows, ref: e.ref, left: e.left, by: e.by, at: e.at, sha: e.sha } } : {}) };
   });
   const lines = parts.filter((p) => p.state !== "shown").map((p) => {
     const name = `Part ${p.n}${p.where ? ` on ${sanitizeOneLine(p.where, 60)}` : ""} (“${sanitizeOneLine(p.text, 80)}”)`;
@@ -138,7 +138,7 @@ export async function requestFor(ctx: Db, item: Item, login: string) {
 export const EVIDENCE_ABOUT = "What proves each part: {part: its number, where: the screen or place you checked, shows: what it does there, ref: link or file (optional), left: what is still missing (optional)}";
 
 /** Puts new evidence with what was given before, or says what is wrong with it. */
-export function withEvidence(item: Pick<Item, "title" | "description" | "evidence">, rows: Array<Record<string, unknown>> | undefined, by: string, at: number): { evidence?: Evidence[] } | { wrong: string } {
+export function withEvidence(item: Pick<Item, "title" | "description" | "evidence">, rows: Array<Record<string, unknown>> | undefined, by: string, at: number, sha?: string): { evidence?: Evidence[] } | { wrong: string } {
   if (!rows) return { evidence: item.evidence };
   const parts = partsOf(item.title, item.description);
   if (!parts.length) return { wrong: "This assignment is one thing, so it has no numbered parts. Say what exists in the text instead." };
@@ -155,7 +155,7 @@ export function withEvidence(item: Pick<Item, "title" | "description" | "evidenc
     }
     if (!words(text("where")) || !text("shows")) return { wrong: `Part ${part.n} needs “where” you checked it and what it “shows” there.` };
     evidence = [...evidence.filter((e) => !isFor(e, part)), {
-      part: part.text, place: part.where, where: text("where"), shows: text("shows"), ...(text("ref") ? { ref: text("ref") } : {}), ...(text("left") ? { left: text("left") } : {}), by, at,
+      part: part.text, place: part.where, where: text("where"), shows: text("shows"), ...(text("ref") ? { ref: text("ref") } : {}), ...(text("left") ? { left: text("left") } : {}), by, at, ...(sha ? { sha } : {}),
     }];
   }
   return { evidence };

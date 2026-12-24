@@ -13,6 +13,7 @@ const state = (s: string) => STATE[s] ?? s.replace(/_/g, " ");
 
 const row = (v: ItemView, now: number) => cut(`${v.n ? `#${v.n} ` : ""}${v.id} · ${v.title} · [${state(v.state)}, ${v.owner ? `${v.owner}${v.agent ? `/${v.agent}` : ""}` : "free"}${v.heardAt ? `, ${ago(v.heardAt, now)}` : ""}] · ${v.next.text}`, 260);
 
+const ENDED: Record<string, string> = { finished: "finished its part", handed: "handed it over", stopped: "stopped before the end", quiet: "could not be reached any more", moved: "someone else took it" };
 function item(r: any): Short {
   const v: ItemView = r.item, now: number = r.at, lines: string[] = [];
   const put = (name: string, value?: string | null | false) => { if (value) lines.push(cut(`${name}: ${value}`, 400)); };
@@ -25,7 +26,12 @@ function item(r: any): Short {
   put("next", v.next.text);
   put("branch", v.branch);
   put("start from", v.startFrom !== v.branch && `the last commit on ${v.startFrom}`);
-  put("earlier agent", v.earlier && `${v.earlier.actor} was asked to stop and has not confirmed${v.earlier.branch ? `; its branch is ${v.earlier.branch}` : ""}`);
+  put("last commit", v.head && `${v.head.sha.slice(0, 12)}${v.head.branch ? ` on ${v.head.branch}` : ""} (${ago(v.head.at, now)})`);
+  put("agent", v.run && v.run.ended === undefined && (v.run.alive ? `started it by itself, checked in ${ago(v.run.at, now)}` : `cannot be reached, last checked in ${ago(v.run.at, now)}; to carry on: lattice item takeover ${v.id}`));
+  put("starts", v.start?.agent && (v.start.how === "soon" ? `${v.start.login}/${v.start.agent} is there and starts it${v.start.busy ? " after its present work" : ""}` : `when ${v.start.login}/${v.start.agent} is back, last seen ${ago(v.start.at!, now)}; any other agent may take it before`));
+  put("done by hand", v.byHand && `${v.owner} does it without an agent`);
+  put("earlier agent", v.earlier && `${v.earlier.actor} ${v.earlier.alone ? "stops when it checks in next" : "was asked to stop and has not confirmed"}${v.earlier.branch ? `; its branch is ${v.earlier.branch}` : ""}`);
+  for (const t of ((r.attempts ?? []) as any[]).slice(0, 3)) put("had it before", `${t.by}, ${ENDED[t.how]} ${ago(t.to, now)}${t.why ? ` (${t.why})` : ""}${t.branch ? `; ${t.branch}${t.sha ? ` at ${t.sha.slice(0, 7)}` : ""}` : ""}${t.last ? `; last: ${cut(t.last, 140)}` : ""}`);
   put("note", v.note && `${v.note.text} (${v.note.by})`);
   put("waits for", v.waitsOn.map((x) => `${x.id} ${x.title}`).join("; "));
   put("holds up", v.holdingUp.map((x) => `${x.id} ${x.title}`).join("; "));
@@ -114,6 +120,10 @@ const SHORT: Record<string, (r: any) => Short> = {
     say: `“${r.talk.title}”: ${TALKS[r.talk.state]!(r.talk)}.${r.next ? " This is the newest part." : ""}`,
     lines: [...[...r.lines].reverse().map((l: any) => l.kind === "said" ? `${l.by}, ${ago(l.at, r.at)}: ${l.gone ? "[taken back]" : cut(l.text, MAX)}` : `${l.by}, ${ago(l.at, r.at)}: [${{ work: `tracked as ${l.item?.id} ${l.item?.title}`, apart: `taken apart from ${l.item?.id}`, closed: `closed${l.text ? `: ${l.text}` : ""}`, opened: "opened again" }[l.kind as "work"]}]`), ...r.facts.map((f: any) => fact(f, r.at))],
   }),
+  "agent.list": (r) => ({
+    say: r.say,
+    lines: r.agents.map((x: any) => cut(`${x.login}/${x.agent}${x.runner ? ` on ${x.runner}` : ""} · ${x.there ? (x.busy ? `at work${x.on ? ` on ${x.on.id} ${x.on.title}` : ""}, checked in ${ago(x.at, r.at)}` : "ready to start work") : `away, last seen ${ago(x.at, r.at)}`}${x.projects.length ? ` · only ${x.projects.join(", ")}` : ""}`, 260)),
+  }),
   "project.plan": (r) => ({ say: r.items.length ? `${some(r.total, "assignment")}, in the order of the project.` : "Nothing in this part of the plan.", lines: r.items.map((v: ItemView) => planned(v, r.at)) }),
   "project.knowledge": (r) => ({ say: r.pages.length ? `${some(r.total, "page")}, ${r.counts.check} to check.` : "Nothing is written down here yet.", lines: r.pages.map(known) }),
   "project.mine": (r) => ({ say: r.projects.length ? `${some(r.total, "project")}, yours first.` : "No open project.", lines: r.projects.map((p: any) => cut(`${p.id} · ${p.name} · ${p.open} open, ${p.active} active${p.needs ? ` · ${some(p.needs, "thing")} for you` : ""}`, 260)) }),
@@ -156,7 +166,7 @@ const SHORT: Record<string, (r: any) => Short> = {
         ...r.held.map((f: any) => cut(`for a person ${f.id}: may the team know this about “${f.about}”? ${f.text}`, 420)),
         ...r.requests.map((q: any) => `request ${q.id} from ${q.from}: ${cut(q.text, MAX)} (lattice request answer ${q.id} done|cannot)`),
         ...r.offers.map((o: any) => cut(`offer ${o.id} from ${o.from}: ${o.title} (lattice item accept ${o.id})`, 320)),
-        ...(r.yours ?? []).map((y: any) => cut(`yours ${y.id}: ${y.title} · ${y.kind === "silent" ? "its agent went quiet" : "no agent has started"}`, 320)),
+        ...(r.yours ?? []).map((y: any) => cut(`yours ${y.id}: ${y.title} · ${y.kind === "stuck" ? `agents tried several times and none finished it; look at what they left, then lattice item unwait ${y.id}` : y.kind === "silent" ? "its agent went quiet" : "no agent has started"}`, 320)),
         ...r.approvals.map((a: any) => cut(`for a person ${a.id}: ${a.text ?? a.title ?? a.op}`, 320)),
         ...r.exceptions.map((e: any) => cut(`for a person ${e.id}: an exception for ${e.path}. ${e.why}`, 320)),
         ...news.slice(0, 12).map((n: any) => `news: ${cut(n.text, 700)} (${ago(n.at, r.at)})`),

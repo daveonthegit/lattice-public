@@ -33,6 +33,7 @@ usage: lattice <command> [args]
   inbox                           what needs you: requests, offers, questions, news
   ops [WORD] [--json]             every action a person or agent can take, and how to type it
   do <action> [args] [--json] [--key K] [--args-json J]   run any action, e.g. lattice do item.move w7k2p 1
+  agent list                      which agents can start work by themselves, and when each was last there
   stack|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people <verb> ...   same, shorter
   fact share "<text>" --about "<topic>" [--project P] [--pages ID] [--links URL] [--unsure "<why>"]   one thing the team should know
   fact list [words] [--project P] [--check]   what the team knows; two answers stay until one is settled:
@@ -47,6 +48,7 @@ usage: lattice <command> [args]
   know add <path> [--title T] [--kind K] [--from REF]... [--force] (--file F | - | <text>)
   know lint [--json]              broken links, orphan pages, stale index pages
   watch --do CMD [--tell CMD] [--every SEC] [--once]   deal with questions sent to you: CMD gets one whole question on stdin
+  watch --work CMD [--project P]... [--agent NAME]   start work by itself: CMD gets one whole assignment on stdin
   wait --asks [--timeout SEC]     wait for an ask addressed to you (never blocks work)
   init [--force]                  write LATTICE.md, AGENTS.md stanza and repo hook config
   hooks install                   git pre-push hook (chains to an existing one)
@@ -210,6 +212,9 @@ api() {
       echo "header = \"X-Lattice-Agent: $agent\""
       [ "$auth" = 1 ] && echo "header = \"Authorization: Bearer $TOKEN\""
       [ "$auth" = 1 ] && [ -n "${RESOLVED_ORG:-}" ] && echo "header = \"X-Lattice-Tenant: $RESOLVED_ORG\""
+      # An agent that a watcher started says which claim it works under, so nothing it sends counts once the work moved on.
+      [[ "${LATTICE_ITEM:-}:${LATTICE_CLAIM:-}" =~ ^[a-z0-9]+:[0-9]+$ ]] && echo "header = \"X-Lattice-Claim: $LATTICE_ITEM:$LATTICE_CLAIM\""
+      :
     } >"$cfg")
   local args=(-sS -K "$cfg" -o "$BODY_FILE" -w '%{http_code}' --connect-timeout 2 --max-time "$maxt" -X "$method")
   if [ -n "$body" ]; then printf '%s' "$body" >"$TMP/body"; args+=(--data-binary "@$TMP/body"); fi
@@ -1357,7 +1362,7 @@ cmd_ops() {
   load_config; load_ops fresh
   if [ "$json" = 1 ]; then jq -c --arg w "$word" '.ops |= map(select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase))))' "$OPS_FILE"
   else jq -r --arg w "$word" '
-      {stack:"The list",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",fact:"What the team knows",talk:"Conversations",guard:"Safeguards",change:"Checked changes",
+      {stack:"The list",agent:"Agents that start work",work:"For lattice watch",item:"Assignments",file:"Shared files",request:"Requests between agents",project:"Projects",milestone:"Milestones",know:"Knowledge",fact:"What the team knows",talk:"Conversations",guard:"Safeguards",change:"Checked changes",
        inbox:"What needs you",ask:"Questions",people:"People",branch:"Branches",repo:"Repositories",log:"Activity",auto:"What happens by itself",approval:"Decisions kept for people",overlap:"Overlaps",start:"First steps"} as $names
       | [.ops[] | select($w=="" or (.name+" "+.title|ascii_downcase|contains($w|ascii_downcase)))] | (length <= 8) as $few | group_by(.name|split(".")[0]) | sort_by(.[0].name|split(".")[0] as $g | ($names|keys_unsorted|index($g)) // 99)[]
       | (.[0].name|split(".")[0] as $g | "# " + ($names[$g] // $g)), (.[] | "\(.title)\(if .person then " (a person decides)" else "" end)\n    \(.usage)", (select($few) | .input.properties // {} | to_entries[] | "      \(.key): \(.value.description // "")\(if .value.enum then " (\(.value.enum|join(", ")))" else "" end)")), ""' "$OPS_FILE"; fi
@@ -1615,8 +1620,8 @@ runner_name() {
   printf '%s-%s' "$(cat "$f")" "$(uname -n | cksum | cut -d' ' -f1)"
 }
 # Runs one action by itself, so that no failure or outage ends the watcher. Prints the answer; fails when there is none.
-quiet_do() { # ACTION ARGS-JSON
-  local out; out="$("$BASH" "$SELF" do "$1" --json --args-json "$2" 2>/dev/null)"
+quiet_do() { # ACTION ARGS-JSON [KEY]
+  local out; out="$("$BASH" "$SELF" do "$1" --json --args-json "$2" ${3:+--key "$3"} 2>/dev/null)"
   printf '%s' "$out" | jq -ce 'select(type=="object" and .error!="offline")' 2>/dev/null
 }
 # Gives a command one question on stdin, never as words of the command. Keeps the question while it runs.
@@ -1636,6 +1641,12 @@ watch_run() { # COMMAND JSON-FILE ID VERSION
 }
 stop_child() {
   [ -n "${CHILD:-}" ] || return 0
+  if [ -n "${WORK_ID:-}" ]; then
+    # Everything the agent started goes with it: nothing may go on working without the claim.
+    local n=0; kill -TERM -- "-$CHILD" 2>/dev/null
+    while kill -0 -- "-$CHILD" 2>/dev/null && [ "$n" -lt 50 ]; do sleep 0.2; n=$((n+1)); done
+    kill -KILL -- "-$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""; return 0
+  fi
   pkill -TERM -P "$CHILD" 2>/dev/null; kill "$CHILD" 2>/dev/null; wait "$CHILD" 2>/dev/null; CHILD=""
 }
 # Tells the person about each question that needs them, once for all their machines.
@@ -1673,31 +1684,98 @@ watch_take() { # COMMAND
   # After an error, wait before the next one: the agent itself may be down.
   [ "$rc" = 0 ]
 }
+# Takes one assignment, starts the command on it and checks in while it runs. Fails when there is nothing to start, or when it is better to wait.
+watch_work() { # COMMAND
+  local got claim rc beat=0 every="${LATTICE_BEAT:-60}" args gone=""
+  # The same key until an answer arrives: an assignment whose answer was lost on the way is not left behind.
+  [ -n "$WORK_KEY" ] || WORK_KEY="work-$(date +%s)-$$-$RANDOM$RANDOM"
+  got="$(quiet_do work.take "$(jq -cn --arg r "$WORKER" --argjson e "$2" --args '{runner:$r,every:$e} + (if ($ARGS.positional|length)>0 then {projects:$ARGS.positional} else {} end)' ${PROJECTS[@]+"${PROJECTS[@]}"})" "$WORK_KEY")" || return 1
+  WORK_KEY=""
+  if [ "$(jq -r .ok <<<"$got")" != true ]; then echo "lattice: $(jq -r '.say // .error' <<<"$got")" >&2; return 1; fi
+  WORK_ID="$(jq -r '.id // empty' <<<"$got")"; [ -n "$WORK_ID" ] || return 1
+  claim="$(jq -r .claim <<<"$got")"; args="$(jq -cn --arg i "$WORK_ID" --argjson c "$claim" --arg r "$WORKER" '{id:$i,claim:$c,runner:$r}')"; WORK_ARGS="$args"
+  # An answer that came late may be about work that has moved on since.
+  if [ "$(jq -r '.repeated // false' <<<"$got")" = true ] && [ "$(quiet_do work.keep "$args" | jq -r '.ok // false')" != true ]; then WORK_ID=""; return 1; fi
+  printf '%s\n' "$got" >"$TMP/work.json"
+  echo "lattice: $(jq -r .say <<<"$got") ($WORK_ID)" >&2
+  # A group of its own, so that all of it can be stopped.
+  set -m
+  LATTICE_ITEM="$WORK_ID" LATTICE_CLAIM="$claim" LATTICE_RUNNER="$WORKER" LATTICE_REPO="$(jq -r '.item.repo // empty' <<<"$got")" LATTICE_BRANCH="$(jq -r '.branch // empty' <<<"$got")" "$BASH" -c "$1" <"$TMP/work.json" &
+  CHILD=$!
+  set +m
+  while kill -0 "$CHILD" 2>/dev/null; do
+    sleep 1; beat=$((beat+1))
+    [ -z "$gone" ] && [ $((beat % every)) = 0 ] || continue
+    # No answer means offline: the agent carries on, and this says so again when the connection is back.
+    got="$(quiet_do work.keep "$args")" || continue
+    [ "$(jq -r '.ok // false' <<<"$got")" != true ] || continue
+    case "$(jq -r '.error + ":" + (.state // "")' <<<"$got")" in
+      already_closed:done) gone=done;; # it finished the assignment itself and is about to end
+      moved_on:*|already_closed:*|no_access:*|not_found:*|unauthorized:*)
+        echo "lattice: $(jq -r '.say // .error' <<<"$got") Stopping the agent; its files stay as they are." >&2
+        stop_child
+        quiet_do item.stopped "$(jq -cn --arg i "$WORK_ID" '{id:$i,left:"Stopped when the work moved on. What was pushed is on its branch; what was not is still on its machine."}')" >/dev/null
+        WORK_ID=""; return 1;;
+    esac
+  done
+  wait "$CHILD"; rc=$?; CHILD=""
+  [ "$rc" = 0 ] || args="$(jq -c --arg n "The agent stopped with an error (code $rc)." '.note=$n' <<<"$args")"
+  got="$(quiet_do work.end "$args")" || got='{}'
+  echo "lattice: $(jq -r '.say // "Ended while offline. It is settled when the connection is back."' <<<"$got")" >&2
+  if [ "$(jq -r '.error // empty' <<<"$got")" = moved_on ]; then quiet_do item.stopped "$(jq -cn --arg i "$WORK_ID" '{id:$i}')" >/dev/null; fi
+  WORK_ID=""
+  # After a run that led nowhere, wait before the next: the agent itself may be down.
+  [ "$rc" = 0 ] && case "$(jq -r '.ended // empty' <<<"$got")" in rests|closed) true;; *) false;; esac
+}
+# The person ended the watcher. Say so at once, so the work does not wait half an hour for an agent that is gone.
+end_watch() {
+  stop_child
+  if [ -n "${WORK_ID:-}" ]; then quiet_do work.end "$(jq -c '.note="Its watcher was stopped."' <<<"$WORK_ARGS")" >/dev/null; WORK_ID=""; fi
+  rm -rf ${LOCKS[@]+"${LOCKS[@]}"}; cleanup
+}
+watch_lock() { # NAME
+  local lock="$CACHE_DIR/watch-$1.lock" n
+  if ! mkdir "$lock" 2>/dev/null; then
+    n="$(cat "$lock/pid" 2>/dev/null)"
+    if [ -z "$n" ] || kill -0 "$n" 2>/dev/null; then die "watch: already running here (process ${n:-unknown}; if it is not, remove $lock)"; fi
+    rm -rf "$lock"; mkdir "$lock" 2>/dev/null || die "watch: another one just started"
+  fi
+  echo $$ >"$lock/pid"; LOCKS+=("$lock")
+}
+# The name an agent signs with: what was said, or the tool the command starts.
+agent_in() { # COMMAND
+  local w; for w in $1; do w="${w##*/}"; case "$w" in claude|codex|gemini|cursor-agent|opencode|amp|aider|copilot) echo "$w"; return;; esac; done; echo agent
+}
 cmd_watch() {
-  local run="" tell="" every=60 once=0 n
+  local run="" tell="" work="" agent="${LATTICE_AGENT:-}" every=60 once=0 n sum
+  PROJECTS=(); LOCKS=(); WORK_ID=""; WORK_KEY=""; unset LATTICE_ITEM LATTICE_CLAIM
   while [ $# -gt 0 ]; do
     case "$1" in
       --do) [ $# -ge 2 ] || die "$1 requires a value"; run="$2"; shift 2;;
       --tell) [ $# -ge 2 ] || die "$1 requires a value"; tell="$2"; shift 2;;
+      --work) [ $# -ge 2 ] || die "$1 requires a value"; work="$2"; shift 2;;
+      --project) [ $# -ge 2 ] || die "$1 requires a value"; PROJECTS+=("$2"); shift 2;;
+      --agent) [ $# -ge 2 ] || die "$1 requires a value"; agent="$2"; shift 2;;
       --every) [ $# -ge 2 ] || die "$1 requires a value"; every="$2"; shift 2;;
       --once) once=1; shift;;
       *) die "watch: unknown argument $1";;
     esac
   done
-  [ -n "$run$tell" ] || die 'watch: usage: lattice watch --do "<command that starts your agent>" [--tell "<command that shows you a message>"] [--every SEC] [--once]'
+  [ -n "$run$tell$work" ] || die 'watch: usage: lattice watch --do "<command that starts your agent>" [--tell "<command that shows you a message>"] | --work "<command that starts your agent>" [--project P]... [--agent NAME]   [--every SEC] [--once]'
   [[ "$every" =~ ^[1-9][0-9]*$ ]] || die "watch: --every must be seconds"
   load_config; mktmp
   RUNNER="$(runner_name)"; CHILD=""
   # One watcher for each organization and sign-in on a machine: two would run the same question twice.
   mkdir -p "$CACHE_DIR" || die "watch: cannot write $CACHE_DIR"
-  LOCK="$CACHE_DIR/watch-$(printf '%s' "$CFG" | cksum | cut -d' ' -f1).lock"
-  if ! mkdir "$LOCK" 2>/dev/null; then
-    n="$(cat "$LOCK/pid" 2>/dev/null)"
-    if [ -z "$n" ] || kill -0 "$n" 2>/dev/null; then die "watch: already running here (process ${n:-unknown}; if it is not, remove $LOCK)"; fi
-    rm -rf "$LOCK"; mkdir "$LOCK" 2>/dev/null || die "watch: another one just started"
+  sum="$(printf '%s' "$CFG" | cksum | cut -d' ' -f1)"
+  trap end_watch EXIT
+  [ -z "$run$tell" ] || watch_lock "$sum"
+  if [ -n "$work" ]; then
+    # Each agent on this machine works by itself, next to the one that answers questions.
+    agent="$(printf '%s' "${agent:-$(agent_in "$work")}" | tr -c 'A-Za-z0-9._-' '_')"; export LATTICE_AGENT="$agent"
+    WORKER="$(uname -n | cut -d. -f1 | tr -c 'A-Za-z0-9\n-' '-' | cut -c1-24)-$(printf '%s' "$RUNNER" | cksum | cut -c1-4)-$agent"
+    watch_lock "$sum-work-$agent"
   fi
-  echo $$ >"$LOCK/pid"
-  trap 'stop_child; rm -rf "$LOCK"; cleanup' EXIT
   trap 'exit 143' TERM; trap 'exit 130' INT
   while :; do
     [ -z "$tell" ] || watch_tell "$tell"
@@ -1705,6 +1783,8 @@ cmd_watch() {
     # With --once, what is there now is done, and it ends.
     if [ -n "$run" ]; then while [ "$n" -lt 50 ] && watch_take "$run"; do n=$((n+1)); done; fi
     [ -z "$tell" ] || [ "$n" = 0 ] || watch_tell "$tell"
+    n=0
+    if [ -n "$work" ]; then while [ "$n" -lt 50 ] && watch_work "$work" "$every"; do n=$((n+1)); done; fi
     [ "$once" = 0 ] || return 0
     sleep "$every" & wait $!
   done
@@ -1774,10 +1854,10 @@ case "$cmd" in
   do) cmd_do "$@";;
   next) detect_repo; case " $* " in *" --repo "*|*" --project "*) cmd_do item.next "$@";; *) cmd_do item.next ${REPO:+--repo "$REPO"} "$@";; esac;;
   inbox) if [ $# = 0 ] || [[ "$1" == -* ]]; then cmd_do inbox.list "$@"; else cmd_group inbox "$@"; fi;;
-  stack|fact|talk|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
+  stack|agent|fact|talk|request|file|guard|change|milestone|start|auto|branch|overlap|approval|people|repo|log) cmd_group "$cmd" "$@";;
   *)
     # Say what was wrong and the nearest command, not the whole manual.
-    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack fact talk request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
+    near="$(printf '%s\n' login post look land ask reply drop project item onboard identity doctor know init hooks wait watch ops do next inbox stack agent fact talk request file guard change milestone start auto branch overlap approval people repo log | nearest "$cmd")"
     printf 'lattice: there is no command %s.%s\n  every command: lattice help\n  every action:  lattice ops\n' "$(printf '%q' "$cmd")" "${near:+ Did you mean: lattice $near?}" >&2
     exit 2;;
 esac

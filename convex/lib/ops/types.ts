@@ -1,6 +1,7 @@
 // The shape of one shared action. People press it on the web page and agents run
 // it from a command, an HTTP call or an MCP tool; all of them reach the same
 // `run`, so nothing can be possible for one and not the other.
+import type { Claim } from "../claims";
 import type { MutationCtx, QueryCtx } from "../../_generated/server";
 
 export interface Caller {
@@ -11,6 +12,8 @@ export interface Caller {
   /** True only for a signed-in web session. Tokens belong to agents. */
   person: boolean;
   now: number;
+  /** The claim this call was made under, when a watcher started the agent. */
+  claim?: Claim;
 }
 
 type Kind = "string" | "number" | "boolean" | "string[]" | "object[]";
