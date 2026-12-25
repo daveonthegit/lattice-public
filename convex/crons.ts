@@ -31,4 +31,11 @@ crons.interval(
   {},
 );
 
+crons.interval(
+  "confirm that signed-in people are still members",
+  { hours: 1 },
+  internal.sessions.checkMembers,
+  {},
+);
+
 export default crons;

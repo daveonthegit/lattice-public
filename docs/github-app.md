@@ -19,11 +19,11 @@ Set by the manifest (`buildAppManifest` in `convex/lib/github.ts`):
 | Contents | read | `create` and `push` payloads |
 | Pull requests | read | `pull_request` payloads |
 | Checks | write | the `lattice` check run |
-| Members | read | org membership (used by phase 5 sign-in) |
+| Members | read | org membership, at web sign-in and about every three hours after it |
 
 Events: `create`, `push`, `pull_request`.
 
-Set `LATTICE_APP_FULL_EVENTS=1` before the setup to also subscribe to `pull_request_review`, `check_run`, `member`, `membership`, `organization` and `repository`. Lattice then hears about reviews, the `lattice-safeguards` result and lost access at once, not at the next hourly look. For an App that exists, tick these events on its settings page. Permissions stay the same, and nothing extra is written.
+Set `LATTICE_APP_FULL_EVENTS=1` before the setup to also subscribe to `pull_request_review`, `check_run`, `member`, `membership`, `organization` and `repository`. Lattice then hears about reviews, the `lattice-safeguards` result, lost access and people who left the organization at once, not at the next hourly look. For an App that exists, tick these events on its settings page. Permissions stay the same, and nothing extra is written.
 
 Letting agents merge finished work needs these events: without `check_run` no required check is ever seen to pass, and every merge waits for a person on GitHub. Which checks are required is read for the default branch of a connected repository, from its protection and its rulesets, each time it is read. Legacy commit statuses are not events here; a branch that requires one keeps waiting. See [actions.md](actions.md#merging-finished-work).
 
@@ -56,4 +56,4 @@ A push to the instance repo's default branch also re-indexes `knowledge/` (see [
 
 ## Web sign-in (phase 5)
 
-The web UI signs people in with this App's user access token. The manifest registers `callback_urls: [<web>/auth/github/callback]` (`LATTICE_WEB_URL`, defaulting to the Convex site URL). For an App you already created, add `https://board.example.com/auth/github/callback` (and any staging callback URL) in the App's settings; see [deploy.md](deploy.md). The web page calls `webAuth.completeSignIn`, which exchanges the `code`, checks org membership (Members permission) and mints an 8-hour session. The manifest setup page now also prints `LATTICE_GITHUB_CLIENT_ID` and `LATTICE_GITHUB_CLIENT_SECRET`; set them with `LATTICE_GITHUB_ORG`. See [web-ui.md](web-ui.md).
+The web UI signs people in with this App's user access token. The manifest registers `callback_urls: [<web>/auth/github/callback]` (`LATTICE_WEB_URL`, defaulting to the Convex site URL). For an App you already created, add `https://board.example.com/auth/github/callback` (and any staging callback URL) in the App's settings; see [deploy.md](deploy.md). The web page calls `webAuth.completeSignIn`, which exchanges the `code`, checks org membership (Members permission) and mints a session of 30 days (`LATTICE_WEB_SESSION_DAYS`). The App then keeps confirming the membership with the same permission; see [how long a sign-in lasts](deploy.md#how-long-a-web-sign-in-lasts). The manifest setup page now also prints `LATTICE_GITHUB_CLIENT_ID` and `LATTICE_GITHUB_CLIENT_SECRET`; set them with `LATTICE_GITHUB_ORG`. See [web-ui.md](web-ui.md).

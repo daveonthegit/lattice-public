@@ -260,13 +260,14 @@ export const coordTables = {
   // assignment, so that is done a few times a day (vaultSync.accessPlan).
   rosters: defineTable({ tenant: v.string(), logins: v.array(v.string()), at: v.number() }).index("by_tenant", ["tenant"]),
 
-  // When a sign-in was last used and a repository last looked at. Kept apart from
+  // When a sign-in was last used, a repository last looked at, and a person with a
+  // web session last confirmed by GitHub as a member. Kept apart from
   // the rows they are about: almost every page reads those, and would load again
   // each time an agent calls or nothing new was found.
   stamps: defineTable({
     tenant: v.string(), // "" for a sign-in without an organization
-    kind: v.union(v.literal("token"), v.literal("source")),
-    ref: v.string(), // the id of the sign-in, or the name of the repository
+    kind: v.union(v.literal("token"), v.literal("source"), v.literal("member")),
+    ref: v.string(), // the id of the sign-in, the name of the repository, or the login
     at: v.number(),
   }).index("by_ref", ["tenant", "kind", "ref"]),
 

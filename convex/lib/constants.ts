@@ -30,4 +30,13 @@ export const DEFAULT_IGNORED_FILENAMES = new Set([
   "flake.lock",
 ]);
 
-export const SESSION_TTL_MS = 8 * HOUR_MS; // GitHub App user-token lifetime
+/** How long a web sign-in lasts when LATTICE_WEB_SESSION_DAYS does not say. */
+export const DEFAULT_SESSION_DAYS = 30;
+export const MAX_SESSION_DAYS = 365;
+/**
+ * How long GitHub's word that someone is a member counts. A web session older
+ * than this works only while GitHub keeps confirming it (sessions.checkMembers).
+ */
+export const MEMBER_TTL_MS = 8 * HOUR_MS;
+/** A confirmation is asked for again at this age, so several hourly rounds may fail before it runs out. */
+export const MEMBER_RENEW_MS = 2.5 * HOUR_MS;

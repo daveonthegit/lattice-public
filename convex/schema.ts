@@ -158,8 +158,9 @@ export default defineSchema({
     .index("by_login", ["login"])
     .index("by_tenant", ["tenant"]),
 
-  // Web sessions (8 h, the GitHub App user-token lifetime). Only a SHA-256
-  // hash of the session secret is stored; the GitHub user token is never kept.
+  // Web sessions (30 days, or LATTICE_WEB_SESSION_DAYS). They work only while
+  // GitHub keeps confirming the membership (lib/session.ts). Only a SHA-256 hash
+  // of the session secret is stored; the GitHub user token is never kept.
   sessions: defineTable({
     tokenHash: v.string(),
     login: v.string(),
