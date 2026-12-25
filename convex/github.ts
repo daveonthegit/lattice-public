@@ -11,6 +11,7 @@ import {
 import { appendEvent } from "./lib/dbHelpers";
 import {
   buildCheckRun,
+  readAppCredentials,
   signAppJwt,
   type CheckContext,
   type ParsedGithubEvent,
@@ -290,6 +291,8 @@ export const recordSignal = internalMutation({
     if (!tenant) return { handled: "ignored" };
     if (s.kind === "access") {
       await ctx.runMutation(internal.vaultSync.accessChanged, { tenant, repo: s.repo && normalizeRepo(s.repo), login: s.login });
+      // Whoever left the organization loses the web session now, not at the next hourly round.
+      if (s.login && !s.repo && readAppCredentials(process.env)) await ctx.scheduler.runAfter(0, internal.sessions.checkMembers, { login: s.login });
       return { handled: "access_checked" };
     }
     if (s.kind === "installed") {

@@ -27,6 +27,7 @@ Free plan is enough (see README, "Convex Free Plan Limits"). Every deployment ha
 | `LATTICE_SETUP_TOKEN` | temporary, GitHub App manifest setup only; unset afterwards |
 | `LATTICE_GITHUB_APP_ID`, `LATTICE_GITHUB_WEBHOOK_SECRET`, `LATTICE_GITHUB_APP_PRIVATE_KEY` | from the App setup callback / App settings |
 | `LATTICE_GITHUB_CLIENT_ID`, `LATTICE_GITHUB_CLIENT_SECRET` | required for web GitHub sign-in (`webAuth.completeSignIn`); from the App setup callback / App settings |
+| `LATTICE_WEB_SESSION_DAYS` | optional: how many days a web sign-in lasts, 30 when unset; see below |
 
 Keep secret values in your own secret manager, not in the repository, and copy them into the Convex deployment environment with `npx convex env set`. The example below assumes a helper named `secret-run`; substitute your own tool.
 
@@ -39,6 +40,14 @@ secret-run lattice prod --only LATTICE_GITHUB_ORG,LATTICE_GITHUB_CLIENT_ID,LATTI
 ```
 
 `secret-sync` has no Convex destination, so this copy is a manual step after each change. Rotate by writing your secret store first, then re-running it. Never set `LATTICE_ALLOW_DEMO_SEED` or `LATTICE_ALLOW_ANY_GITHUB_USER` on a production deployment.
+
+### How long a web sign-in lasts
+
+A web sign-in lasts 30 days from the moment of signing in. Set another number of days, up to 365, with `npx convex env set --prod LATTICE_WEB_SESSION_DAYS 14`. Parts of a day work too (`0.5`); anything that is not a positive number counts as unset. The setting applies to new sign-ins: those from before keep the end they were given.
+
+Being a member is checked separately. Every hour the server asks GitHub, as the App, about each signed-in person whose last confirmation is more than two and a half hours old. Whoever has left the organization loses their web sessions then, or at once when the App also sends `organization` events ([github-app.md](github-app.md#permissions-and-events)). CLI and agent tokens are not part of this.
+
+A session without a confirmation from the last 8 hours stops working, and goes on by itself when GitHub confirms the person again. **So sign-ins longer than 8 hours need the App:** `LATTICE_GITHUB_APP_ID` and `LATTICE_GITHUB_APP_PRIVATE_KEY` set, the App installed on the organization, and its **Members: Read-only** permission. Without them everyone signs in again after 8 hours. `npx convex run --prod sessions:checkMembers` asks right away; when it cannot, the reason is in the deployment's log.
 
 > **Upgrading a server that already has data?** Run the one-time labeling step right after deploying: see [legacy-org-labeling.md](legacy-org-labeling.md).
 
@@ -74,7 +83,7 @@ Convex custom domains need the Pro plan. On Cloudflare's free tier, `deploy/clou
 | `/auth`, `/auth/*` (including `/auth/github/callback`) | Serves SPA `index.html` (`200`) on `GET`/`HEAD` | `Cache-Control: no-store`, `CDN-Cache-Control: no-store` | `Referrer-Policy: no-referrer` prevents OAuth `code`/`state` leakage; strict CSP + `X-Frame-Options: DENY` |
 | `/`, `/asks`, `/i/*`, `/people/*`, `/repos/*`, `/unannounced`, `/knowledge`, `/text`, other UI deep links | Exact non-HTML static file (e.g. `/robots.txt`) if present, else SPA `index.html` (`200`) on `GET`/`HEAD` | `Cache-Control: no-cache`, `CDN-Cache-Control: no-store` | Strict CSP (`script-src 'self'`, `connect-src` pinned to exact `CONVEX_CLOUD_URL` `https:`/`wss:`), `X-Frame-Options: DENY`, `X-Robots-Tag: noindex, nofollow`; non-`GET`/`HEAD` returns `405` |
 
-All org data stays gated in Convex (`convex/web.ts` requires a verified 8-hour `lws_...` session minted only after active `LATTICE_GITHUB_ORG` membership is verified in `convex/webAuth.ts`). The static bundle contains no org records or secrets.
+All org data stays gated in Convex (`convex/web.ts` requires a live `lws_...` session minted only after active `LATTICE_GITHUB_ORG` membership is verified in `convex/webAuth.ts`). The static bundle contains no org records or secrets.
 
 ### Staging deployment and verification
 

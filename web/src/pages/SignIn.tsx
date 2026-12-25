@@ -45,7 +45,7 @@ export function SignIn({ cfg, org, expired }: { cfg: Cfg | undefined; org: strin
         <h2>{expired ? "Your session ended" : "Sign in to Lattice"}</h2>
         <p>
           {expired
-            ? "Sessions last 8 hours. Sign in again to pick up where you were."
+            ? "Sign in again to pick up where you were."
             : `See who's working on what across ${orgLabel}, answer asks and search knowledge.`}
         </p>
         <button className="btn primary" style={{ width: "100%", height: 34 }} disabled={!cfg?.configured} onClick={() => cfg && startGithub(cfg)}>

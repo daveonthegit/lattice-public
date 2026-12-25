@@ -15,6 +15,9 @@ export async function stamp(ctx: MutationCtx, tenant: string | undefined, kind: 
   else await ctx.db.insert("stamps", { tenant: tenant ?? "", kind, ref, at });
 }
 
+export const stampedAt = async (ctx: Db, tenant: string | undefined, kind: Kind, ref: string): Promise<number | undefined> =>
+  (await rowOf(ctx, tenant, kind, ref))?.at;
+
 /** The same sign-ins, each with the time it was really last used. */
 export const withLastUse = (ctx: Db, rows: Doc<"tokens">[]): Promise<Doc<"tokens">[]> =>
   Promise.all(rows.map(async (r) => ({ ...r, lastUsedAt: Math.max(r.lastUsedAt, (await rowOf(ctx, r.tenant, "token", r._id))?.at ?? 0) })));
